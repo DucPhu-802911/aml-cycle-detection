@@ -1,0 +1,75 @@
+{
+  "cores": 14,
+  "spark": "3.5.10",
+  "driver_memory": "8g",
+  "scaling": [
+    {
+      "subset": "1 day",
+      "transactions": 422525,
+      "seconds": 3.08,
+      "paths2": 374767,
+      "cycles2": 77,
+      "cycles3": 0
+    },
+    {
+      "subset": "3 days",
+      "transactions": 1267233,
+      "seconds": 4.46,
+      "paths2": 1831214,
+      "cycles2": 359,
+      "cycles3": 17
+    },
+    {
+      "subset": "9 days",
+      "transactions": 3849610,
+      "seconds": 10.07,
+      "paths2": 6058434,
+      "cycles2": 1213,
+      "cycles3": 63
+    },
+    {
+      "subset": "18 days (full)",
+      "transactions": 4034373,
+      "seconds": 10.1,
+      "paths2": 6307479,
+      "cycles2": 1322,
+      "cycles3": 63
+    }
+  ],
+  "caching": [
+    {
+      "config": "Nothing cached",
+      "seconds": 65.14
+    },
+    {
+      "config": "Edges only",
+      "seconds": 9.8
+    },
+    {
+      "config": "2-step paths only",
+      "seconds": 37.51
+    },
+    {
+      "config": "Edges + 2-step paths",
+      "seconds": 10.73
+    }
+  ],
+  "partitions": [
+    {
+      "shuffle_partitions": 4,
+      "seconds": 12.8
+    },
+    {
+      "shuffle_partitions": 16,
+      "seconds": 9.84
+    },
+    {
+      "shuffle_partitions": 64,
+      "seconds": 12.39
+    },
+    {
+      "shuffle_partitions": 200,
+      "seconds": 27.67
+    }
+  ]
+}

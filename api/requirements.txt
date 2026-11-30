@@ -1,0 +1,4 @@
+# Serving side only (Render): no Spark, no pandas.
+fastapi==0.165.*
+uvicorn[standard]==0.55.*
+duckdb==2.0.*

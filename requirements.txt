@@ -1,0 +1,7 @@
+# Batch pipeline + tests (needs Java 8/11/17 for Spark). The API alone needs only api/requirements.txt.
+-r api/requirements.txt
+pyspark==3.5.*
+pyarrow==26.*
+pandas==3.*
+setuptools>=70   # provides distutils, removed from Python 3.12 but still imported by PySpark 3.5
+pytest==9.*

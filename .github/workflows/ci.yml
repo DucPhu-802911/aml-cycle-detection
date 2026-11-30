@@ -1,0 +1,43 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  pipeline-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -r requirements.txt
+      - name: Cycle-detection tests (Spark, tiny known graph)
+        run: pytest -q tests
+      - name: API smoke test on the committed processed data
+        run: |
+          uvicorn api.main:app --port 8765 &
+          for i in $(seq 1 30); do curl -sf localhost:8765/api/health && break; sleep 1; done
+          curl -sf "localhost:8765/api/overview?window=24" | python -c "import json,sys; d=json.load(sys.stdin); assert d['metrics']['cycles2'] > 0; print(d['metrics'])"
+
+  web-build:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci
+      - run: npm run build

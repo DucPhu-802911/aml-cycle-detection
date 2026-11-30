@@ -1,0 +1,46 @@
+# Render Blueprint: Dashboard -> New -> Blueprint -> pick this repo.
+# Two free services: the FastAPI app (sleeps when idle) and the static React site (always on, CDN).
+services:
+  - type: web
+    name: aml-cycle-api
+    runtime: python
+    plan: free
+    rootDir: .
+    buildCommand: pip install -r api/requirements.txt
+    startCommand: uvicorn api.main:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /api/health
+    autoDeploy: true
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.12.10
+      - key: DATA_DIR
+        value: data/processed
+      - key: CORS_ORIGINS
+        value: "*"
+
+  - type: web
+    name: aml-cycle-web
+    runtime: static
+    rootDir: web
+    buildCommand: npm ci && npm run build
+    staticPublishPath: dist
+    autoDeploy: true
+    pullRequestPreviewsEnabled: false
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
+      - key: VITE_API_URL
+        fromService:
+          type: web
+          name: aml-cycle-api
+          property: host
+      - key: VITE_GITHUB_URL
+        value: https://github.com/DucPhu-802911/aml-cycle-detection
+    routes:
+      - type: rewrite
+        source: /*
+        destination: /index.html
+    headers:
+      - path: /assets/*
+        name: Cache-Control
+        value: public, max-age=31536000, immutable

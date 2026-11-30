@@ -1,0 +1,35 @@
+# Python
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# Raw data (download from Kaggle, see README) - never committed
+data/raw/
+*.csv
+!web/**/*.csv
+HI-Small_*
+
+# Local runs
+logs/
+scratch/
+spark-warehouse/
+metastore_db/
+derby.log
+
+# Web
+web/node_modules/
+web/dist/
+web/.tanstack/
+
+# Editors / OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+.env
+.env.*
+
+# JVM crash dumps
+hs_err_pid*.log
+replay_pid*.log

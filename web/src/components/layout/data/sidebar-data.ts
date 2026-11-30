@@ -1,0 +1,35 @@
+import {
+  BellRing,
+  Info,
+  LayoutDashboard,
+  Network,
+  Repeat,
+  SlidersHorizontal,
+  UserSearch,
+  Workflow,
+} from 'lucide-react'
+import { type SidebarData } from '../types'
+
+export const sidebarData: SidebarData = {
+  navGroups: [
+    {
+      title: 'Analysis',
+      items: [
+        { title: 'Overview', url: '/', icon: LayoutDashboard },
+        { title: 'Alert queue', url: '/alerts', icon: BellRing },
+        { title: 'Cycle explorer', url: '/cycles', icon: Repeat },
+        { title: 'Account lookup', url: '/accounts', icon: UserSearch },
+        { title: 'Window sensitivity', url: '/sensitivity', icon: SlidersHorizontal },
+      ],
+    },
+    {
+      title: 'Engineering',
+      items: [
+        { title: 'Data pipeline', url: '/pipeline', icon: Workflow },
+        { title: 'About', url: '/about', icon: Info },
+      ],
+    },
+  ],
+}
+
+export const brand = { name: 'RoundTrip AML', tagline: 'Cycle detection · 5 M tx', icon: Network }
