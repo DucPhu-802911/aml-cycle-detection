@@ -4,7 +4,7 @@
 
 A batch data pipeline (PySpark) over **5.08 million synthetic transactions** that detects 2- and 3-hop round trips, evaluates them against a single-transaction baseline, ranks them for review with an explainable risk score, and serves everything through a FastAPI + DuckDB API to an interactive React dashboard.
 
-**Live demo:** `https://<your-static-site>.onrender.com` · **API:** `https://<your-api>.onrender.com/docs`
+**Live demo:** https://aml-cycle-web.onrender.com · **API:** https://aml-cycle-api.onrender.com/docs
 
 > Free hosting: the API sleeps after 15 minutes idle and takes ~30–60 s to wake up. The dashboard shows pre-computed snapshots meanwhile, so the main pages load instantly.
 
