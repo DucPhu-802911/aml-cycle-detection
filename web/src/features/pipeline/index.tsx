@@ -11,6 +11,7 @@ import {
 } from 'recharts'
 import { type PatternCoverage, type Pipeline as PipelineT, useApi } from '@/lib/api'
 import { fmtInt } from '@/lib/format'
+import { Badge } from '@/components/ui/badge'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import {
   Table,
@@ -51,23 +52,23 @@ export function Pipeline() {
 
 function Architecture() {
   const steps = [
-    ['HI-Small CSV', '5.08 M transactions · 476 MB', 'raw'],
-    ['PySpark batch', 'clean 6 layers · self-join 2–3 hops · baseline', 'spark'],
-    ['Parquet', '9 small tables · ~3 MB', 'store'],
-    ['DuckDB marts', 'cycle features · risk score', 'store'],
-    ['FastAPI', 'SQL on DuckDB in memory', 'api'],
-    ['React (shadcn/ui)', 'this dashboard', 'web'],
+    ['Bronze', 'HI-Small CSV', '5.08 M transactions · 476 MB raw'],
+    ['Silver', 'PySpark', 'clean 6 layers · 2–3 hop cycles · fan-out / pass-through'],
+    ['Gold', 'dbt-duckdb', '5 models · 32 tests · PIT & batch risk scores'],
+    ['Serving', 'FastAPI + Docker', 'SQL on DuckDB in memory'],
+    ['App', 'React dashboard', 'shadcn/ui · this site'],
   ]
   return (
     <Card>
       <CardHeader>
-        <CardTitle>Architecture</CardTitle>
+        <CardTitle>Architecture · Medallion flow</CardTitle>
       </CardHeader>
       <CardContent>
         <ol className='flex flex-col gap-2 lg:flex-row lg:items-stretch'>
-          {steps.map(([t, s], i) => (
+          {steps.map(([layer, t, s], i) => (
             <li key={t} className='flex items-center gap-2 lg:flex-1'>
               <div className='flex-1 rounded-lg border bg-muted/30 p-3'>
+                <div className='text-[11px] font-semibold tracking-wider text-muted-foreground uppercase'>{layer}</div>
                 <div className='text-sm font-semibold'>{t}</div>
                 <div className='text-xs text-muted-foreground'>{s}</div>
               </div>
@@ -76,7 +77,8 @@ function Architecture() {
           ))}
         </ol>
         <p className='mt-3 text-xs text-muted-foreground'>
-          Batch side (left of Parquet) runs on a laptop or VM; serving side runs on Render. The Spark job never runs per request.
+          Bronze → Gold runs in batch on a laptop or VM and writes small Parquet tables; serving runs on Render or locally with{' '}
+          <code className='rounded bg-muted px-1'>docker compose up --build</code>. The Spark job never runs per request.
         </p>
       </CardContent>
     </Card>
@@ -147,6 +149,8 @@ function Body({ d }: { d: PipelineT }) {
         </Card>
       </div>
 
+      {d.dbt_models?.length ? <DbtCard models={d.dbt_models} /> : null}
+
       {b.scaling && (
         <div className='grid gap-4 lg:grid-cols-3'>
           <BenchCard
@@ -168,6 +172,67 @@ function Body({ d }: { d: PipelineT }) {
         </div>
       )}
     </>
+  )
+}
+
+function DbtCard({ models }: { models: NonNullable<PipelineT['dbt_models']> }) {
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle>dbt-duckdb Medallion & data contracts</CardTitle>
+        <CardDescription>
+          Silver staging views and Gold marts are built and tested by dbt on DuckDB; a failing test stops the build
+          before anything is served.
+        </CardDescription>
+      </CardHeader>
+      <CardContent className='space-y-3'>
+        <div className='overflow-x-auto'>
+          <Table>
+            <TableHeader>
+              <TableRow>
+                <TableHead>Layer</TableHead>
+                <TableHead>Model</TableHead>
+                <TableHead>Description</TableHead>
+                <TableHead className='text-end'>Tests</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {models.map((m) => (
+                <TableRow key={m.name}>
+                  <TableCell>
+                    <Badge
+                      variant='outline'
+                      className={m.layer === 'Gold' ? 'border-status-warning/60 text-foreground' : 'text-muted-foreground'}
+                    >
+                      {m.layer}
+                    </Badge>
+                  </TableCell>
+                  <TableCell className='font-mono text-xs'>{m.name}</TableCell>
+                  <TableCell className='text-sm'>{m.desc}</TableCell>
+                  <TableCell className='text-end tabular-nums'>{m.tests}</TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+        </div>
+        <div className='grid gap-2 border-t pt-3 text-xs text-muted-foreground sm:grid-cols-2'>
+          <div className='flex items-start gap-2'>
+            <CheckCircle2 className='mt-0.5 size-3.5 shrink-0 text-status-good' />
+            <span>
+              Singular test <code className='rounded bg-muted px-1 text-foreground'>assert_pit_never_exceeds_batch</code>{' '}
+              guarantees zero leakage: the 7-day trailing cycle count can never exceed the whole-period count.
+            </span>
+          </div>
+          <div className='flex items-start gap-2'>
+            <CheckCircle2 className='mt-0.5 size-3.5 shrink-0 text-status-good' />
+            <span>
+              Reproducible locally: <code className='rounded bg-muted px-1 text-foreground'>docker compose up --build</code>{' '}
+              starts the FastAPI service and the nginx-served dashboard.
+            </span>
+          </div>
+        </div>
+      </CardContent>
+    </Card>
   )
 }
 

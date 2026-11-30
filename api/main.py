@@ -126,6 +126,11 @@ def patterns():
     return service.pattern_coverage()
 
 
+@app.get("/api/typologies")
+def typologies(typology: str | None = None, limit: int = Query(150, ge=1, le=500)):
+    return service.typologies(typology, limit)
+
+
 # JSON encoder fallbacks for DuckDB values
 from fastapi.encoders import ENCODERS_BY_TYPE  # noqa: E402
 

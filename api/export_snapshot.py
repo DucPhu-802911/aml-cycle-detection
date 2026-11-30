@@ -29,6 +29,7 @@ def main_():
         "accounts_top.json": service.top_accounts(),
         "patterns_coverage.json": service.pattern_coverage(),
         "cycles_default.json": service.list_cycles(default_filters, 1, 20, "risk_score", "desc"),
+        "typologies.json": service.typologies(),
     }
     for name, data in snaps.items():
         path = os.path.join(OUT, name)

@@ -1,4 +1,4 @@
-"""DuckDB access layer. The processed Parquet files (~3 MB) are loaded into an in-memory database at
+"""DuckDB access layer. The processed Parquet files (~3.5 MB) are loaded into an in-memory database at
 start-up, so every request is a local SQL query (no Spark, no network)."""
 import json
 import os
@@ -7,8 +7,18 @@ import threading
 import duckdb
 
 DATA_DIR = os.environ.get("DATA_DIR", os.path.join(os.path.dirname(__file__), "..", "data", "processed"))
-TABLES = ["cycles", "cycle_edges", "account_transactions", "accounts", "baseline_rank",
-          "daily", "payment_formats", "patterns"]
+TABLES = [
+    "cycles",
+    "cycle_edges",
+    "account_transactions",
+    "accounts",
+    "baseline_rank",
+    "daily",
+    "payment_formats",
+    "patterns",
+    "typology_alerts",
+    "typology_summary",
+]
 
 _con: duckdb.DuckDBPyConnection | None = None
 _lock = threading.Lock()
@@ -21,7 +31,9 @@ def init():
     d = os.path.abspath(DATA_DIR).replace("\\", "/")
     con = duckdb.connect(":memory:")
     for t in TABLES:
-        con.execute(f"CREATE TABLE {t} AS SELECT * FROM read_parquet('{d}/{t}.parquet')")
+        p = f"{d}/{t}.parquet"
+        if os.path.exists(p):
+            con.execute(f"CREATE TABLE {t} AS SELECT * FROM read_parquet('{p}')")
     con.execute("CREATE INDEX idx_ce_key ON cycle_edges(cycle_key)")
     con.execute("CREATE INDEX idx_at_src ON account_transactions(src)")
     con.execute("CREATE INDEX idx_at_dst ON account_transactions(dst)")

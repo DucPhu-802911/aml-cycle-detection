@@ -21,6 +21,7 @@ const SNAPSHOTS: Record<string, string> = {
   '/api/cycles/facets': 'facets.json',
   '/api/accounts/top': 'accounts_top.json',
   '/api/patterns/coverage': 'patterns_coverage.json',
+  '/api/typologies': 'typologies.json',
   '/api/cycles?window=24&page=1&page_size=20&sort=risk_score&order=desc':
     'cycles_default.json',
 }
@@ -129,6 +130,10 @@ export type Overview = {
     max_window_hours: number
     hub_threshold: number
     dev_day: string
+    hops?: number[]
+    fan_out_min_peers?: number
+    pass_through_min_in?: number
+    pass_through_min_out?: number
   }
   raw_rows: number
   clean_rows: number
@@ -149,6 +154,61 @@ export type Overview = {
     laundering: number
   }[]
   laundering_cycle_patterns: { pattern_type: string; cycles: number }[]
+  featured_cycle_id?: string | null
+  typologies?: TypologySummaryRow[]
+  pit_summary?: {
+    batch_p200: number
+    pit_p200: number
+    random_base: number
+    usd_flagged: number
+    usd_laundering: number
+  }
+  note?: string
+}
+
+export type TypologyCode = 'ROUND_TRIP' | 'FAN_OUT' | 'PASS_THROUGH' | 'COMBINED'
+
+export type TypologySummaryRow = {
+  typology: TypologyCode
+  name: string
+  rule: string
+  alerts: number
+  flagged_tx: number
+  true_pos: number
+  precision: number
+  recall: number
+  lift: number
+  amount_usd_flagged: number
+  amount_usd_laundering: number
+  baseline_precision: number
+  vs_baseline: number | null
+}
+
+export type TypologyAlertRow = {
+  alert_id: string
+  typology: 'FAN_OUT' | 'PASS_THROUGH'
+  account: string
+  day: string
+  in_peers: number
+  out_peers: number
+  tx_count: number
+  amount_usd: number
+  start_ts: string
+  end_ts: string
+  laundering_tx: number
+  is_laundering: boolean
+  precision_tx: number
+}
+
+export type TypologiesResponse = {
+  summary: TypologySummaryRow[]
+  alerts: TypologyAlertRow[]
+  params: {
+    fan_out_min_peers: number
+    pass_through_min_in: number
+    pass_through_min_out: number
+    dev_day: string
+  }
 }
 
 export type CycleRow = {
@@ -170,6 +230,10 @@ export type CycleRow = {
   risk_score: number
   is_laundering: boolean
   pattern_types: string[]
+  amount_usd?: number
+  account_cycles_pit?: number
+  risk_score_pit?: number
+  start_day?: string
 }
 
 export type CyclePage = {
@@ -204,6 +268,7 @@ export type CycleDetail = {
     pts_ach: number
     pts_three_hops: number
     pts_fast: number
+    pts_repeat_pit?: number
     laundering_steps: number
     start_day: string
   }
@@ -213,6 +278,7 @@ export type CycleDetail = {
     hops: number
     start_ts: string
     risk_score: number
+    risk_score_pit?: number
     is_laundering: boolean
     max_gap_h: number
   }[]
@@ -285,14 +351,39 @@ export type AlertRow = CycleRow & {
   pts_ach: number
   pts_three_hops: number
   pts_fast: number
+  amount_usd?: number
+  account_cycles_pit?: number
+  pts_repeat_pit?: number
+  risk_score_pit?: number
+}
+
+export type ScoreBand = { band: string; cycles: number; precision: number }
+
+/** One alert-pool cycle with binary rule flags, for client-side what-if re-ranking. */
+export type SimPoolRow = {
+  cycle_id: string
+  rep_batch: number
+  rep_pit: number
+  ach: number
+  h3: number
+  fast: number
+  usd: number
+  laund: number
 }
 
 export type Alerts = {
   total: number
   rows: AlertRow[]
-  precision_curve: { k: number; precision_at_k: number; base: number }[]
-  bands: { band: string; cycles: number; precision: number }[]
-  scoring: { rule: string; points: number }[]
+  precision_curve: {
+    k: number
+    precision_at_k: number
+    precision_at_k_pit?: number
+    base: number
+  }[]
+  bands: ScoreBand[]
+  bands_pit?: ScoreBand[]
+  sim_pool?: SimPoolRow[]
+  scoring: { key?: string; rule: string; points: number }[]
 }
 
 export type Pipeline = {
@@ -301,6 +392,8 @@ export type Pipeline = {
   orphan_accounts: number
   hubs: { acc: string; out_deg: number; in_deg: number }[]
   cycle_search: { paths2: number; cycles2: number; cycles3: number }
+  typology_counts?: Record<string, number>
+  dbt_models?: { layer: string; name: string; tests: number; desc: string }[]
   runtime: {
     spark: string
     cores: number

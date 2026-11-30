@@ -1,5 +1,5 @@
 {
-  "generated_at": "2026-12-01 00:04:05",
+  "generated_at": "2026-12-01 01:27:03",
   "dataset": "IBM Transactions for Anti Money Laundering - HI-Small (synthetic)",
   "params": {
     "window_hours": 24,
@@ -9,7 +9,10 @@
       2,
       3
     ],
-    "dev_day": "2022-09-05"
+    "dev_day": "2022-09-05",
+    "fan_out_min_peers": 5,
+    "pass_through_min_in": 3,
+    "pass_through_min_out": 2
   },
   "raw_rows": 5078345,
   "clean_rows": 4034373,
@@ -146,6 +149,12 @@
     "cycles2": 3584,
     "cycles3": 648
   },
+  "typology_counts": {
+    "ROUND_TRIP": 1385,
+    "FAN_OUT": 565,
+    "PASS_THROUGH": 76,
+    "COMBINED": 2026
+  },
   "runtime": {
     "spark": "3.5.10",
     "cores": 14,
@@ -153,12 +162,13 @@
     "shuffle_partitions": 16,
     "os": "Windows-11-10.0.26300-SP0",
     "timings_s": {
-      "ingest_clean": 36.3,
-      "cycle_search": 16.9,
-      "patterns": 3.0,
-      "baseline": 2.3,
-      "export": 10.7
+      "ingest_clean": 37.6,
+      "cycle_search": 19.2,
+      "multi_typology": 10.7,
+      "patterns": 0.4,
+      "baseline": 2.6,
+      "export": 10.2
     },
-    "total_s": 70.5
+    "total_s": 82.0
   }
 }

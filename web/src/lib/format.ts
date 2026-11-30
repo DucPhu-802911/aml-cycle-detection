@@ -1,5 +1,15 @@
 const nf = new Intl.NumberFormat('en-US')
 
+/** Compact USD: $950 · $12.3K · $12.3M · $1.52B */
+export function fmtUsd(n: number | null | undefined) {
+  if (n === null || n === undefined || Number.isNaN(n)) return '–'
+  const a = Math.abs(n)
+  if (a >= 1e9) return `$${(n / 1e9).toFixed(2)}B`
+  if (a >= 1e6) return `$${(n / 1e6).toFixed(1)}M`
+  if (a >= 1e3) return `$${(n / 1e3).toFixed(1)}K`
+  return `$${n.toFixed(0)}`
+}
+
 export const fmtInt = (n: number | null | undefined) =>
   n === null || n === undefined ? '–' : nf.format(Math.round(n))
 

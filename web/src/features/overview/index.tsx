@@ -2,9 +2,13 @@ import { Link } from '@tanstack/react-router'
 import {
   ArrowRight,
   Database,
+  Gauge,
+  Layers,
   Repeat,
   ShieldAlert,
+  ShieldCheck,
   Target,
+  TrendingUp,
 } from 'lucide-react'
 import {
   Bar,
@@ -17,7 +21,7 @@ import {
   YAxis,
 } from 'recharts'
 import { type Overview as OverviewT, buildPath, useApi } from '@/lib/api'
-import { fmtInt, fmtPct, fmtX } from '@/lib/format'
+import { fmtInt, fmtPct, fmtUsd, fmtX } from '@/lib/format'
 import { useAppStore } from '@/stores/app-store'
 import { Button } from '@/components/ui/button'
 import {
@@ -74,6 +78,7 @@ function Body({ d }: { d: OverviewT }) {
   const laundering = m.laundering2 + m.laundering3
   return (
     <>
+      <ExecutiveSummary d={d} />
       <Answer d={d} />
 
       <div className='grid gap-4 sm:grid-cols-2 lg:grid-cols-4'>
@@ -184,9 +189,10 @@ function Body({ d }: { d: OverviewT }) {
         <CardHeader>
           <CardTitle>Explore the results</CardTitle>
         </CardHeader>
-        <CardContent className='grid gap-3 sm:grid-cols-2 lg:grid-cols-4'>
+        <CardContent className='grid gap-3 sm:grid-cols-2 lg:grid-cols-5'>
           {[
             ['/alerts', 'Alert queue', 'Ranked cases with a label-free risk score — the analyst workflow'],
+            ['/typologies', 'Multi-typology', 'Round-trip + fan-out + pass-through ensemble vs each rule alone'],
             ['/cycles', 'Cycle explorer', 'Filter, sort and export all detected cycles'],
             ['/sensitivity', 'Window sensitivity', 'Precision vs coverage trade-off from 1 h to 72 h'],
             ['/pipeline', 'Data pipeline', 'Cleaning funnel, quality checks and Spark benchmarks'],
@@ -211,6 +217,97 @@ function Body({ d }: { d: OverviewT }) {
         </CardContent>
       </Card>
     </>
+  )
+}
+
+/** HR / exec "first 30 seconds": three numbers that matter and where to click next. */
+function ExecutiveSummary({ d }: { d: OverviewT }) {
+  const m = d.metrics
+  const rt = d.typologies?.find((t) => t.typology === 'ROUND_TRIP')
+  const all = d.typologies?.find((t) => t.typology === 'COMBINED')
+  const pit = d.pit_summary
+  const bullets = [
+    {
+      icon: <Target className='size-4' />,
+      text: (
+        <>
+          <b>{fmtX(m.vs_baseline)} more precise</b> than flagging the largest
+          transfers: {fmtPct(m.precision)} vs {fmtPct(m.baseline_precision)} of
+          the same {fmtInt(m.flagged)} alerts are laundering.
+        </>
+      ),
+    },
+    rt &&
+      all && {
+        icon: <TrendingUp className='size-4' />,
+        text: (
+          <>
+            <b>{fmtX(all.recall / Math.max(rt.recall, 1e-9))} the recall</b>{' '}
+            with the multi-typology ensemble ({fmtPct(rt.recall)} →{' '}
+            {fmtPct(all.recall)}) at {fmtPct(all.precision)} precision —{' '}
+            {fmtUsd(all.amount_usd_laundering)} laundering flagged.
+          </>
+        ),
+      },
+    pit && {
+      icon: <ShieldCheck className='size-4' />,
+      text: (
+        <>
+          <b>{fmtPct(pit.pit_p200, 0)} Precision@200</b> with a zero-leakage
+          point-in-time (7-day trailing) score, vs {fmtPct(pit.batch_p200, 1)}{' '}
+          batch and {fmtPct(pit.random_base, 0)} random order.
+        </>
+      ),
+    },
+  ].filter(Boolean) as { icon: React.ReactNode; text: React.ReactNode }[]
+
+  return (
+    <Card className='border-l-4 border-l-viz-method'>
+      <CardContent className='grid gap-5 lg:grid-cols-5 lg:items-center'>
+        <div className='space-y-3 lg:col-span-3'>
+          <div className='text-xs font-semibold tracking-wider text-muted-foreground uppercase'>
+            Executive summary · 30-second tour
+          </div>
+          <ul className='space-y-2'>
+            {bullets.map((b, i) => (
+              <li key={i} className='flex gap-2.5 text-sm leading-relaxed'>
+                <span className='mt-0.5 text-viz-method'>{b.icon}</span>
+                <span>{b.text}</span>
+              </li>
+            ))}
+          </ul>
+        </div>
+        <div className='flex flex-col gap-2 lg:col-span-2'>
+          {d.featured_cycle_id && (
+            <Button asChild className='justify-between'>
+              <Link to='/cycles/$cycleId' params={{ cycleId: d.featured_cycle_id }}>
+                <span className='inline-flex items-center gap-2'>
+                  <Repeat className='size-4' /> Inspect top 3-hop case
+                  <span className='font-mono text-xs opacity-80'>{d.featured_cycle_id}</span>
+                </span>
+                <ArrowRight className='size-4' />
+              </Link>
+            </Button>
+          )}
+          <Button asChild variant='outline' className='justify-between'>
+            <Link to='/alerts'>
+              <span className='inline-flex items-center gap-2'>
+                <Gauge className='size-4' /> Open Risk Simulator
+              </span>
+              <ArrowRight className='size-4' />
+            </Link>
+          </Button>
+          <Button asChild variant='outline' className='justify-between'>
+            <Link to='/typologies'>
+              <span className='inline-flex items-center gap-2'>
+                <Layers className='size-4' /> Multi-Typology Lift
+              </span>
+              <ArrowRight className='size-4' />
+            </Link>
+          </Button>
+        </div>
+      </CardContent>
+    </Card>
   )
 }
 

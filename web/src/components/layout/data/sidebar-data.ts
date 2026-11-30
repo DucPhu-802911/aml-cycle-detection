@@ -2,6 +2,7 @@ import {
   BellRing,
   Info,
   LayoutDashboard,
+  Layers,
   Network,
   Repeat,
   SlidersHorizontal,
@@ -17,6 +18,7 @@ export const sidebarData: SidebarData = {
       items: [
         { title: 'Overview', url: '/', icon: LayoutDashboard },
         { title: 'Alert queue', url: '/alerts', icon: BellRing },
+        { title: 'Multi-typology', url: '/typologies', icon: Layers },
         { title: 'Cycle explorer', url: '/cycles', icon: Repeat },
         { title: 'Account lookup', url: '/accounts', icon: UserSearch },
         { title: 'Window sensitivity', url: '/sensitivity', icon: SlidersHorizontal },

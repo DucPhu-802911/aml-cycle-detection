@@ -1,10 +1,11 @@
-"""Run the batch pipeline: clean -> detect cycles -> export small analytical tables.
+"""Run the batch pipeline: clean -> detect cycles & multi-typologies -> export small analytical tables.
 
     python -m pipeline.run --transactions data/raw/HI-Small_Trans.csv \
         --accounts data/raw/HI-Small_accounts.csv --patterns data/raw/HI-Small_Patterns.txt
 
-Spark does the heavy lifting (5M rows, multi-step self-joins). Outputs are small Parquet/JSON files
-that the API serves through DuckDB; the marts step (pipeline.marts) then builds cycle-level tables.
+Spark does the heavy lifting (5M rows, multi-step self-joins, multi-typology aggregations). Outputs
+are small Parquet/JSON files that the API serves through DuckDB; the marts step (pipeline.marts or
+dbt-duckdb) then builds cycle-level and typology analytical marts.
 """
 import argparse
 import json
@@ -12,13 +13,15 @@ import os
 import platform
 import time
 
+import pandas as pd
 from pyspark.sql import Window, functions as F
 
 from .clean import clean, orphan_accounts, read_raw
-from .config import Config
+from .config import Config, FX_TO_USD
 from .cycles import find_cycles, to_long
 from .patterns import read_patterns
 from .spark import get_spark
+from .typologies import detect_typologies
 
 
 def parse_args() -> Config:
@@ -83,6 +86,30 @@ def main():
     ce = cycle_edges.withColumn("ts", F.date_format("ts", "yyyy-MM-dd HH:mm")).toPandas()
     write(ce, cfg.out_dir, "cycle_edges.parquet")
 
+    # 2b. Multi-typology detectors (Fan-Out & Pass-Through) -----------------------------------
+    typ_alerts_df, typ_tx_df = detect_typologies(
+        edges,
+        fan_out_min_peers=cfg.fan_out_min_peers,
+        pass_through_min_in=cfg.pass_through_min_in,
+        pass_through_min_out=cfg.pass_through_min_out,
+    )
+    typ_alerts_pd = typ_alerts_df.orderBy(F.desc("laundering_tx"), F.desc("tx_count"), "day", "account").toPandas()
+    if len(typ_alerts_pd) > 0:
+        typ_alerts_pd.insert(
+            0,
+            "alert_id",
+            [
+                f"{'FO' if t == 'FAN_OUT' else 'PT'}-{i:05d}"
+                for i, t in enumerate(typ_alerts_pd["typology"], 1)
+            ],
+        )
+    else:
+        typ_alerts_pd.insert(0, "alert_id", pd.Series(dtype="str"))
+    write(typ_alerts_pd, cfg.out_dir, "typology_alerts.parquet")
+
+    typ_tx_pd = typ_tx_df.toPandas()
+    lap("multi_typology")
+
     # 3. Labelled patterns (only used for evaluation) -----------------------------------------
     if cfg.patterns:
         pat = read_patterns(spark, cfg.patterns)
@@ -92,7 +119,9 @@ def main():
     lap("patterns")
 
     # 4. Baseline: rank single transactions by amount within currency (no network information)
-    budget = int(ce["tx_id"].nunique() * 1.5) + 100
+    # Budget covers combined multi-typology flagged transactions as well as cycles up to 72h
+    all_flagged_budget = int(ce["tx_id"].nunique() + typ_tx_pd["tx_id"].nunique())
+    budget = int(all_flagged_budget * 1.3) + 200
     w_amt = Window.partitionBy("currency_paid").orderBy(F.col("amount_paid").desc())
     base = (edges.withColumn("pct_rank", F.percent_rank().over(w_amt))
                  .orderBy("pct_rank", "tx_id").limit(budget)
@@ -100,6 +129,53 @@ def main():
     base.insert(0, "rank", range(1, len(base) + 1))
     write(base, cfg.out_dir, "baseline_rank.parquet")
     lap("baseline")
+
+    # 4b. Multi-typology transaction-level comparison (at default 24h cycle rule + Fan-Out + Pass-Through)
+    ce_max_gap = ce.groupby("cycle_key")["gap_h"].max()
+    c24_keys = set(ce_max_gap[ce_max_gap <= cfg.window_hours].index)
+    rt_tx = ce[ce["cycle_key"].isin(c24_keys)][["tx_id", "label", "amount_paid", "currency_paid"]].drop_duplicates("tx_id").copy()
+    rt_tx["amount_usd"] = rt_tx["amount_paid"] * rt_tx["currency_paid"].map(FX_TO_USD).fillna(1.0)
+    rt_tx = rt_tx[["tx_id", "label", "amount_usd"]]
+    rt_tx["typology"] = "ROUND_TRIP"
+
+    all_typ_tx = pd.concat([rt_tx, typ_tx_pd], ignore_index=True)
+    base_rate = N_LAUNDERING / N
+    base_cum_tp = base.set_index("rank")["label"].cumsum()
+
+    summary_rows = []
+    for key, label_name, rule_desc, n_alerts in [
+        ("ROUND_TRIP", "Round-trip cycles (2–3 hops, ≤ 24 h)", "Bounded self-join returning to origin within 24h/step", len(c24_keys)),
+        ("FAN_OUT", f"Fan-out structuring (ACH ≥ {cfg.fan_out_min_peers} peers/day)", f"Single account sends ACH to ≥ {cfg.fan_out_min_peers} distinct recipients in 1 day", int((typ_alerts_pd["typology"] == "FAN_OUT").sum())),
+        ("PASS_THROUGH", f"Gather-scatter mule (ACH ≥ {cfg.pass_through_min_in} in, ≥ {cfg.pass_through_min_out} out)", f"Account receives ACH from ≥ {cfg.pass_through_min_in} senders and sends to ≥ {cfg.pass_through_min_out} recipients same day", int((typ_alerts_pd["typology"] == "PASS_THROUGH").sum())),
+        ("COMBINED", "Combined multi-typology ensemble", "Union of Round-trip + Fan-out + Gather-scatter (deduplicated by tx_id)", len(c24_keys) + len(typ_alerts_pd)),
+    ]:
+        sub = all_typ_tx if key == "COMBINED" else all_typ_tx[all_typ_tx["typology"] == key]
+        sub = sub.drop_duplicates("tx_id")
+        flagged = int(len(sub))
+        tp = int(sub["label"].sum()) if flagged else 0
+        prec = tp / flagged if flagged else 0.0
+        rec = tp / N_LAUNDERING if N_LAUNDERING else 0.0
+        lift = prec / base_rate if base_rate else 0.0
+        usd_flagged = float(sub["amount_usd"].sum()) if flagged else 0.0
+        usd_laund = float(sub.loc[sub["label"] == 1, "amount_usd"].sum()) if flagged else 0.0
+        base_tp = int(base_cum_tp.get(flagged, base_cum_tp.iloc[-1])) if flagged else 0
+        base_prec = base_tp / flagged if flagged else 0.0
+        summary_rows.append({
+            "typology": key,
+            "name": label_name,
+            "rule": rule_desc,
+            "alerts": int(n_alerts),
+            "flagged_tx": flagged,
+            "true_pos": tp,
+            "precision": round(prec, 6),
+            "recall": round(rec, 6),
+            "lift": round(lift, 2),
+            "amount_usd_flagged": round(usd_flagged, 2),
+            "amount_usd_laundering": round(usd_laund, 2),
+            "baseline_precision": round(base_prec, 6),
+            "vs_baseline": round(prec / base_prec, 2) if base_prec > 0 else None,
+        })
+    write(pd.DataFrame(summary_rows), cfg.out_dir, "typology_summary.parquet")
 
     # 5. Descriptive aggregates for the dashboard ---------------------------------------------
     daily = (edges.groupBy(F.date_format("ts", "yyyy-MM-dd").alias("day"))
@@ -135,13 +211,19 @@ def main():
     meta = {
         "generated_at": time.strftime("%Y-%m-%d %H:%M:%S"),
         "dataset": "IBM Transactions for Anti Money Laundering - HI-Small (synthetic)",
-        "params": {"window_hours": cfg.window_hours, "max_window_hours": cfg.max_window_hours,
-                   "hub_threshold": cfg.hub_threshold, "hops": [2, 3], "dev_day": cfg.dev_day},
+        "params": {
+            "window_hours": cfg.window_hours, "max_window_hours": cfg.max_window_hours,
+            "hub_threshold": cfg.hub_threshold, "hops": [2, 3], "dev_day": cfg.dev_day,
+            "fan_out_min_peers": cfg.fan_out_min_peers,
+            "pass_through_min_in": cfg.pass_through_min_in,
+            "pass_through_min_out": cfg.pass_through_min_out,
+        },
         "raw_rows": funnel[0]["rows"], "clean_rows": N, "clean_laundering": N_LAUNDERING,
         "accounts_in_clean_data": deg.count(),
         "time_range": [str(span["a"]), str(span["b"])],
         "funnel": funnel, "checks": checks, "orphan_accounts": n_orphans,
         "hubs": hubs, "cycle_search": counts,
+        "typology_counts": {r["typology"]: r["alerts"] for r in summary_rows},
         "runtime": {"spark": spark.version, "cores": sc.defaultParallelism,
                     "driver_memory": cfg.driver_memory, "shuffle_partitions": cfg.shuffle_partitions,
                     "os": platform.platform(), "timings_s": timings,

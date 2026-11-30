@@ -1,0 +1,86 @@
+version: 2
+
+models:
+  - name: stg_cycle_edges
+    description: "Silver layer: cleaned 2-hop and 3-hop cycle step edges from PySpark."
+    columns:
+      - name: cycle_key
+        tests: [not_null]
+      - name: hops
+        tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: [2, 3]
+      - name: step
+        tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: [1, 2, 3]
+      - name: tx_id
+        tests: [not_null]
+      - name: amount_usd
+        tests: [not_null]
+
+  - name: stg_accounts
+    description: "Silver layer: account metadata and clean transaction degree statistics."
+    columns:
+      - name: account
+        tests: [unique, not_null]
+      - name: bank_name
+        tests: [not_null]
+
+  - name: stg_typology_alerts
+    description: "Silver layer: Fan-Out and Gather-Scatter Pass-Through daily alerts."
+    columns:
+      - name: alert_id
+        tests: [unique, not_null]
+      - name: typology
+        tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ["FAN_OUT", "PASS_THROUGH"]
+      - name: account
+        tests: [not_null]
+      - name: tx_count
+        tests: [not_null]
+
+  - name: mart_cycles
+    description: "Gold layer: cycle-level features with batch and point-in-time (trailing 7d) risk scores."
+    columns:
+      - name: cycle_id
+        tests: [unique, not_null]
+      - name: cycle_key
+        tests: [unique, not_null]
+      - name: origin
+        tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('stg_accounts')
+                field: account
+      - name: risk_score
+        tests: [not_null]
+      - name: risk_score_pit
+        tests: [not_null]
+      - name: amount_usd
+        tests: [not_null]
+
+  - name: mart_typology_summary
+    description: "Gold layer: transaction-level comparison across AML typologies and combined ensemble."
+    columns:
+      - name: typology
+        tests:
+          - unique
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ["ROUND_TRIP", "FAN_OUT", "PASS_THROUGH", "COMBINED"]
+      - name: flagged_tx
+        tests: [not_null]
+      - name: precision
+        tests: [not_null]
+      - name: recall
+        tests: [not_null]

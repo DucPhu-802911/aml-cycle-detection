@@ -1,13 +1,16 @@
 import { Link, useNavigate } from '@tanstack/react-router'
-import { ArrowLeft } from 'lucide-react'
+import { ArrowLeft, ClipboardCopy, FileDown } from 'lucide-react'
+import { toast } from 'sonner'
 import { type CycleDetail as Detail, useApi } from '@/lib/api'
 import {
   currencyShort,
   fmtAmount,
   fmtHours,
+  fmtUsd,
   shortAccount,
   splitAccount,
 } from '@/lib/format'
+import { cn } from '@/lib/utils'
 import { useAppStore } from '@/stores/app-store'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -54,7 +57,12 @@ export function CycleDetail({ cycleId }: { cycleId: string }) {
           Cycle <span className='font-mono'>{cycleId}</span>
         </span>
       }
-      actions={<LabelToggle />}
+      actions={
+        <>
+          {q.data && <SarActions d={q.data} />}
+          <LabelToggle />
+        </>
+      }
     >
       {!q.data && q.isLoading && <Loading />}
       {!q.data && q.isError && <ErrorBox error={q.error} />}
@@ -87,17 +95,33 @@ function Body({ d }: { d: Detail }) {
     ],
     title: `${s.src} → ${s.dst}`,
   }))
+  const s = scores(d)
   const score = [
-    ['Account in 4+ cycles', c.pts_repeat, `largest: ${c.account_cycles} cycles`],
-    ['ACH payment', c.pts_ach, c.payment_formats.join(', ')],
-    ['Three hops', c.pts_three_hops, `${c.hops} hops`],
-    ['Returns in < 8 h', c.pts_fast, fmtHours(c.duration_h)],
+    [
+      'Account in 4+ cycles',
+      s.pitRepeat,
+      c.pts_repeat,
+      s.hasPit
+        ? `largest: ${s.pitCycles} in trailing 7 d · ${c.account_cycles} whole period`
+        : `largest: ${c.account_cycles} cycles`,
+    ],
+    ['ACH payment', c.pts_ach, c.pts_ach, c.payment_formats.join(', ')],
+    ['Three hops', c.pts_three_hops, c.pts_three_hops, `${c.hops} hops`],
+    ['Returns in < 8 h', c.pts_fast, c.pts_fast, fmtHours(c.duration_h)],
   ] as const
 
   return (
     <>
       <div className='grid gap-4 sm:grid-cols-2 lg:grid-cols-4'>
-        <Stat label='Risk score' value={<RiskBadge score={c.risk_score} />} hint='label-free, 0–100' />
+        <Stat
+          label='Risk score · Point-in-Time (7d)'
+          value={<RiskBadge score={s.pit} />}
+          hint={
+            s.hasPit
+              ? `Whole-period batch: ${c.risk_score} · label-free, 0–100`
+              : 'label-free, 0–100'
+          }
+        />
         <Stat label='Duration' value={fmtHours(c.duration_h)} hint={`largest step gap ${fmtHours(c.max_gap_h)}`} />
         <Stat
           label='Sent → returned'
@@ -160,21 +184,36 @@ function Body({ d }: { d: Detail }) {
             </CardDescription>
           </CardHeader>
           <CardContent className='space-y-3'>
-            {score.map(([rule, pts, note]) => (
+            <div className='flex justify-end gap-3 text-[11px] font-medium text-muted-foreground uppercase'>
+              <span className='w-12 text-end'>PIT 7d</span>
+              <span className='w-12 text-end'>Batch</span>
+            </div>
+            {score.map(([rule, pit, batch, note]) => (
               <div key={rule} className='flex items-start justify-between gap-3 text-sm'>
                 <div>
-                  <div className={pts ? 'font-medium' : 'text-muted-foreground'}>{rule}</div>
+                  <div className={pit || batch ? 'font-medium' : 'text-muted-foreground'}>{rule}</div>
                   <div className='text-xs text-muted-foreground'>{note}</div>
                 </div>
-                <span className={pts ? 'font-semibold tabular-nums' : 'text-muted-foreground tabular-nums'}>
-                  +{pts}
-                </span>
+                <div className='flex shrink-0 gap-3'>
+                  {[pit, batch].map((p, i) => (
+                    <span key={i} className={cn('w-12 text-end tabular-nums', p ? 'font-semibold' : 'text-muted-foreground')}>
+                      +{p}
+                    </span>
+                  ))}
+                </div>
               </div>
             ))}
             <div className='flex justify-between border-t pt-3 text-sm font-semibold'>
               <span>Total</span>
-              <span className='tabular-nums'>{c.risk_score}</span>
+              <div className='flex gap-3 tabular-nums'>
+                <span className='w-12 text-end'>{s.pit}</span>
+                <span className='w-12 text-end text-muted-foreground'>{c.risk_score}</span>
+              </div>
             </div>
+            <p className='text-xs text-muted-foreground'>
+              Point-in-time counts only cycles in the 7 days before this one started — what an analyst could know on
+              the day. Batch counts the whole 18-day period (uses the future).
+            </p>
           </CardContent>
         </Card>
       </div>
@@ -245,11 +284,129 @@ function Body({ d }: { d: Detail }) {
             <span key={r.cycle_id} className='inline-flex items-center gap-2 rounded-md border px-2 py-1'>
               <CycleLink id={r.cycle_id} />
               <span className='text-xs text-muted-foreground'>{r.start_ts.slice(5)}</span>
-              <RiskBadge score={r.risk_score} />
+              <RiskBadge score={r.risk_score_pit ?? r.risk_score} />
             </span>
           ))}
         </CardContent>
       </Card>
+    </>
+  )
+}
+
+/* ---------------- Scores & SAR export ---------------- */
+
+/** Point-in-time (7d trailing) score, falling back to batch when the API predates it. */
+function scores(d: Detail) {
+  const c = d.cycle
+  const hasPit = c.risk_score_pit !== undefined
+  return {
+    hasPit,
+    pit: c.risk_score_pit ?? c.risk_score,
+    pitRepeat: c.pts_repeat_pit ?? c.pts_repeat,
+    pitCycles: c.account_cycles_pit ?? c.account_cycles,
+  }
+}
+
+function triggered(d: Detail, repeatPts: number, cycles: number, window: string) {
+  const c = d.cycle
+  return [
+    repeatPts && `Account in 4+ cycles (${cycles}, ${window}) +${repeatPts}`,
+    c.pts_ach && `ACH payment +${c.pts_ach}`,
+    c.pts_three_hops && `Three-hop cycle +${c.pts_three_hops}`,
+    c.pts_fast && `Funds return in < 8 h (${fmtHours(c.duration_h)}) +${c.pts_fast}`,
+  ].filter(Boolean) as string[]
+}
+
+/** Draft Suspicious Activity Report narrative (Markdown). Ground-truth labels are deliberately excluded. */
+function buildSar(d: Detail) {
+  const c = d.cycle
+  const s = scores(d)
+  const parties = new Map<string, { entity: string; bank: string }>()
+  d.steps.forEach((x) => {
+    parties.set(x.src, { entity: x.src_entity, bank: x.src_bank })
+    parties.set(x.dst, { entity: x.dst_entity, bank: x.dst_bank })
+  })
+  const banks = [...new Set([...parties.values()].map((p) => p.bank).filter(Boolean))]
+  const list = (xs: string[]) => (xs.length ? xs.map((x) => `- ${x}`).join('\n') : '- none')
+
+  return `# Suspicious Activity Report — draft
+
+**Case ID:** ${c.cycle_id}
+**Typology:** Round-trip funds flow (${c.hops}-hop cycle returning to origin)
+**Generated:** ${new Date().toISOString().slice(0, 16).replace('T', ' ')} UTC (RoundTrip AML, automated draft — requires analyst review)
+
+## 1. Detection window
+- Start: ${c.start_ts}
+- End: ${c.end_ts}
+- Duration: ${fmtHours(c.duration_h)} · largest gap between steps: ${fmtHours(c.max_gap_h)}
+
+## 2. Risk assessment
+- **Point-in-Time (7d trailing) risk score: ${s.pit} / 100**${s.hasPit ? '' : ' (point-in-time score unavailable; batch shown)'}
+${list(triggered(d, s.pitRepeat, s.pitCycles, 'trailing 7 d')).replace(/^/gm, '  ')}
+- Whole-period batch risk score: ${c.risk_score} / 100
+${list(triggered(d, c.pts_repeat, c.account_cycles, 'whole period')).replace(/^/gm, '  ')}
+
+## 3. Entities & banks involved
+${[...parties.entries()]
+  .map(([acc, p], i) => `- ${acc}${i === 0 ? ' (origin)' : ''} — ${p.entity || 'unknown entity'} · ${p.bank || 'unknown bank'}`)
+  .join('\n')}
+- Banks: ${banks.join(', ') || '–'}
+
+## 4. Chronological transfer chain
+${d.steps
+  .map(
+    (x) =>
+      `- Step ${x.step} · ${x.ts} · ${x.src} → ${x.dst} · ${fmtAmount(x.amount_paid, x.currency_paid)}` +
+      `${x.currency_received !== x.currency_paid ? ` (received ${fmtAmount(x.amount_received, x.currency_received)})` : ''}` +
+      ` · ${x.payment_format} · gap ${x.step === 1 ? '–' : fmtHours(x.gap_h)} · tx ${x.tx_id}`
+  )
+  .join('\n')}
+
+## 5. Funds flow
+- Sent by origin: ${fmtAmount(c.amount_out, c.currency_out)}${c.amount_usd !== undefined ? ` (approx. ${fmtUsd(c.amount_usd)})` : ''}
+- Returned to origin: ${fmtAmount(c.amount_back, c.currency_back)}${c.return_ratio !== null ? ` (${Math.round(c.return_ratio * 100)}% of amount sent)` : ''}
+- Payment formats: ${c.payment_formats.join(', ')}
+
+## 6. Investigator review checklist
+- [ ] Confirm KYC / beneficial ownership of every account above; check for common control
+- [ ] Establish an economic purpose for funds returning to the originator within ${fmtHours(c.duration_h)}
+- [ ] Review related cycles: the busiest account here was in ${s.pitCycles} cycle(s) over the trailing 7 days
+- [ ] Check counterparties against sanctions, PEP and adverse-media lists
+- [ ] Request supporting documentation (invoices, contracts) from the originating bank
+- [ ] Decide: file SAR / escalate / close with rationale
+
+_Score is rule-based and label-free; this draft is not a determination of wrongdoing._
+`
+}
+
+function SarActions({ d }: { d: Detail }) {
+  const id = d.cycle.cycle_id
+  const download = () => {
+    const url = URL.createObjectURL(new Blob([buildSar(d)], { type: 'text/markdown;charset=utf-8' }))
+    const a = document.createElement('a')
+    a.href = url
+    a.download = `SAR_${id}.md`
+    document.body.appendChild(a)
+    a.click()
+    a.remove()
+    URL.revokeObjectURL(url)
+  }
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(buildSar(d))
+      toast.success(`SAR narrative for ${id} copied to clipboard`)
+    } catch {
+      toast.error('Clipboard unavailable — use Export SAR instead')
+    }
+  }
+  return (
+    <>
+      <Button variant='outline' size='sm' onClick={download}>
+        <FileDown className='size-4' /> Export SAR (.md)
+      </Button>
+      <Button variant='outline' size='sm' onClick={copy}>
+        <ClipboardCopy className='size-4' /> Copy SAR
+      </Button>
     </>
   )
 }

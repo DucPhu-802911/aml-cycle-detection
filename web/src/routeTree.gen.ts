@@ -15,6 +15,7 @@ import { Route as AppAboutRouteImport } from './routes/_app/about'
 import { Route as AppAlertsRouteImport } from './routes/_app/alerts'
 import { Route as AppPipelineRouteImport } from './routes/_app/pipeline'
 import { Route as AppSensitivityRouteImport } from './routes/_app/sensitivity'
+import { Route as AppTypologiesRouteImport } from './routes/_app/typologies'
 import { Route as AppAccountsIndexRouteImport } from './routes/_app/accounts/index'
 import { Route as AppAccountsAccountIdRouteImport } from './routes/_app/accounts/$accountId'
 import { Route as AppCyclesIndexRouteImport } from './routes/_app/cycles/index'
@@ -49,6 +50,11 @@ const AppSensitivityRoute = AppSensitivityRouteImport.update({
   path: '/sensitivity',
   getParentRoute: () => AppRouteRoute,
 } as any)
+const AppTypologiesRoute = AppTypologiesRouteImport.update({
+  id: '/typologies',
+  path: '/typologies',
+  getParentRoute: () => AppRouteRoute,
+} as any)
 const AppAccountsIndexRoute = AppAccountsIndexRouteImport.update({
   id: '/accounts/',
   path: '/accounts/',
@@ -76,6 +82,7 @@ export interface FileRoutesByFullPath {
   '/alerts': typeof AppAlertsRoute
   '/pipeline': typeof AppPipelineRoute
   '/sensitivity': typeof AppSensitivityRoute
+  '/typologies': typeof AppTypologiesRoute
   '/accounts/$accountId': typeof AppAccountsAccountIdRoute
   '/cycles/$cycleId': typeof AppCyclesCycleIdRoute
   '/accounts/': typeof AppAccountsIndexRoute
@@ -86,6 +93,7 @@ export interface FileRoutesByTo {
   '/alerts': typeof AppAlertsRoute
   '/pipeline': typeof AppPipelineRoute
   '/sensitivity': typeof AppSensitivityRoute
+  '/typologies': typeof AppTypologiesRoute
   '/': typeof AppIndexRoute
   '/accounts/$accountId': typeof AppAccountsAccountIdRoute
   '/cycles/$cycleId': typeof AppCyclesCycleIdRoute
@@ -99,6 +107,7 @@ export interface FileRoutesById {
   '/_app/alerts': typeof AppAlertsRoute
   '/_app/pipeline': typeof AppPipelineRoute
   '/_app/sensitivity': typeof AppSensitivityRoute
+  '/_app/typologies': typeof AppTypologiesRoute
   '/_app/': typeof AppIndexRoute
   '/_app/accounts/$accountId': typeof AppAccountsAccountIdRoute
   '/_app/cycles/$cycleId': typeof AppCyclesCycleIdRoute
@@ -113,6 +122,7 @@ export interface FileRouteTypes {
     | '/alerts'
     | '/pipeline'
     | '/sensitivity'
+    | '/typologies'
     | '/accounts/$accountId'
     | '/cycles/$cycleId'
     | '/accounts/'
@@ -123,6 +133,7 @@ export interface FileRouteTypes {
     | '/alerts'
     | '/pipeline'
     | '/sensitivity'
+    | '/typologies'
     | '/'
     | '/accounts/$accountId'
     | '/cycles/$cycleId'
@@ -135,6 +146,7 @@ export interface FileRouteTypes {
     | '/_app/alerts'
     | '/_app/pipeline'
     | '/_app/sensitivity'
+    | '/_app/typologies'
     | '/_app/'
     | '/_app/accounts/$accountId'
     | '/_app/cycles/$cycleId'
@@ -190,6 +202,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppSensitivityRouteImport
       parentRoute: typeof AppRouteRoute
     }
+    '/_app/typologies': {
+      id: '/_app/typologies'
+      path: '/typologies'
+      fullPath: '/typologies'
+      preLoaderRoute: typeof AppTypologiesRouteImport
+      parentRoute: typeof AppRouteRoute
+    }
     '/_app/accounts/': {
       id: '/_app/accounts/'
       path: '/accounts'
@@ -226,6 +245,7 @@ interface AppRouteRouteChildren {
   AppAlertsRoute: typeof AppAlertsRoute
   AppPipelineRoute: typeof AppPipelineRoute
   AppSensitivityRoute: typeof AppSensitivityRoute
+  AppTypologiesRoute: typeof AppTypologiesRoute
   AppIndexRoute: typeof AppIndexRoute
   AppAccountsAccountIdRoute: typeof AppAccountsAccountIdRoute
   AppCyclesCycleIdRoute: typeof AppCyclesCycleIdRoute
@@ -238,6 +258,7 @@ const AppRouteRouteChildren: AppRouteRouteChildren = {
   AppAlertsRoute: AppAlertsRoute,
   AppPipelineRoute: AppPipelineRoute,
   AppSensitivityRoute: AppSensitivityRoute,
+  AppTypologiesRoute: AppTypologiesRoute,
   AppIndexRoute: AppIndexRoute,
   AppAccountsAccountIdRoute: AppAccountsAccountIdRoute,
   AppCyclesCycleIdRoute: AppCyclesCycleIdRoute,

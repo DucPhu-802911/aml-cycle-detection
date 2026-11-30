@@ -1,0 +1,28 @@
+services:
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    ports:
+      - "8765:8000"
+    environment:
+      DATA_DIR: /app/data/processed
+      CORS_ORIGINS: "*"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/health', timeout=3)"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+
+  web:
+    build:
+      context: ./web
+      dockerfile: Dockerfile
+      args:
+        VITE_API_URL: ""
+        VITE_GITHUB_URL: "https://github.com/DucPhu-802911/aml-cycle-detection"
+    ports:
+      - "8080:80"
+    depends_on:
+      api:
+        condition: service_healthy

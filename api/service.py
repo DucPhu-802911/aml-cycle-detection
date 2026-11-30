@@ -55,12 +55,35 @@ def overview(w: float) -> dict:
         FROM (SELECT unnest(pattern_types) AS pt FROM cycles WHERE max_gap_h <= ? AND is_laundering)
         GROUP BY 1 ORDER BY 2 DESC
     """, [w])
+    featured = db.scalar("""
+        SELECT cycle_id FROM cycles
+        WHERE max_gap_h <= ? AND hops = 3 AND is_laundering
+        ORDER BY risk_score_pit DESC, risk_score DESC, duration_h ASC
+        LIMIT 1
+    """, [w]) or db.scalar(
+        "SELECT cycle_id FROM cycles WHERE max_gap_h <= ? ORDER BY risk_score_pit DESC LIMIT 1", [w]
+    )
+    typology_rows = db.query("SELECT * FROM typology_summary")
+    pit_holdout = db.query("""
+        WITH c AS (SELECT is_laundering, risk_score, risk_score_pit, start_ts, amount_usd
+                   FROM cycles WHERE max_gap_h <= ? AND start_day <> ?),
+        rb AS (SELECT is_laundering, row_number() OVER (ORDER BY risk_score DESC, start_ts) AS k FROM c),
+        rp AS (SELECT is_laundering, row_number() OVER (ORDER BY risk_score_pit DESC, start_ts) AS k FROM c)
+        SELECT
+            (SELECT avg(is_laundering::INT) FROM rb WHERE k <= 200) AS batch_p200,
+            (SELECT avg(is_laundering::INT) FROM rp WHERE k <= 200) AS pit_p200,
+            (SELECT avg(is_laundering::INT) FROM c) AS random_base,
+            (SELECT coalesce(sum(amount_usd), 0) FROM cycles WHERE max_gap_h <= ?) AS usd_flagged,
+            (SELECT coalesce(sum(amount_usd), 0) FROM cycles WHERE max_gap_h <= ? AND is_laundering) AS usd_laundering
+    """, [w, m["params"]["dev_day"], w, w])[0]
     return {
         "dataset": m["dataset"], "time_range": m["time_range"], "params": m["params"],
         "raw_rows": m["raw_rows"], "clean_rows": m["clean_rows"], "clean_laundering": m["clean_laundering"],
         "accounts": m["accounts_in_clean_data"], "base_rate": _base_rate(),
         "metrics": window_metrics(w), "daily": daily, "payment_formats": formats,
-        "laundering_cycle_patterns": patterns, "note": LABEL_NOTE,
+        "laundering_cycle_patterns": patterns, "featured_cycle_id": featured,
+        "typologies": typology_rows, "pit_summary": pit_holdout,
+        "note": LABEL_NOTE,
     }
 
 
@@ -69,7 +92,10 @@ def sensitivity() -> list[dict]:
     return [window_metrics(h) for h in hours]
 
 
-SORTS = {"risk_score", "start_ts", "duration_h", "amount_out", "hops", "account_cycles", "max_gap_h"}
+SORTS = {
+    "risk_score", "risk_score_pit", "start_ts", "duration_h",
+    "amount_out", "amount_usd", "hops", "account_cycles", "max_gap_h",
+}
 
 
 def _cycle_filters(f: dict) -> tuple[str, list]:
@@ -101,8 +127,8 @@ def list_cycles(f: dict, page: int, page_size: int, sort: str, order: str) -> di
     total = db.scalar(f"SELECT count(*) FROM cycles WHERE {where}", params)
     rows = db.query(f"""
         SELECT cycle_id, hops, origin, path, start_ts, end_ts, duration_h, max_gap_h, amount_out,
-               currency_out, amount_back, currency_back, return_ratio, payment_formats,
-               account_cycles, risk_score, is_laundering, pattern_types
+               currency_out, amount_usd, amount_back, currency_back, return_ratio, payment_formats,
+               account_cycles, account_cycles_pit, risk_score, risk_score_pit, is_laundering, pattern_types
         FROM cycles WHERE {where}
         ORDER BY {sort} {order}, start_ts, cycle_id LIMIT ? OFFSET ?
     """, params + [page_size, (page - 1) * page_size])
@@ -135,7 +161,7 @@ def cycle_detail(cycle_id: str) -> dict | None:
         WHERE e.cycle_key = ? ORDER BY e.step
     """, [c["cycle_key"]])
     related = db.query("""
-        SELECT cycle_id, hops, start_ts, risk_score, is_laundering, max_gap_h
+        SELECT cycle_id, hops, start_ts, risk_score, risk_score_pit, is_laundering, max_gap_h
         FROM cycles WHERE cycle_id <> ? AND len(list_intersect(path, ?)) > 0
         ORDER BY start_ts LIMIT 50
     """, [cycle_id, c["path"]])
@@ -167,7 +193,7 @@ def account_detail(account: str, w: float) -> dict | None:
         return None
     cycles = db.query("""
         SELECT cycle_id, hops, path, start_ts, duration_h, max_gap_h, amount_out, currency_out,
-               risk_score, is_laundering, pattern_types
+               amount_usd, risk_score, risk_score_pit, is_laundering, pattern_types
         FROM cycles WHERE list_contains(path, ?) AND max_gap_h <= ? ORDER BY start_ts
     """, [account, w])
     tx = db.query("""
@@ -175,7 +201,6 @@ def account_detail(account: str, w: float) -> dict | None:
                CASE WHEN src = ? THEN 'out' ELSE 'in' END AS direction
         FROM account_transactions WHERE src = ? OR dst = ? ORDER BY ts
     """, [account] * 3)
-    # Ego network: transactions between this account and its direct counterparties, plus all cycle steps
     keys = [c["cycle_id"] for c in cycles]
     in_cycle = db.query("""
         SELECT DISTINCT e.tx_id::VARCHAR AS tx_id FROM cycle_edges e JOIN cycles c USING (cycle_key)
@@ -211,41 +236,115 @@ def account_detail(account: str, w: float) -> dict | None:
 
 def alert_queue(w: float, limit: int) -> dict:
     rows = db.query("""
-        SELECT cycle_id, hops, origin, path, start_ts, duration_h, amount_out, currency_out,
-               payment_formats, account_cycles, pts_repeat, pts_ach, pts_three_hops, pts_fast,
-               risk_score, is_laundering
-        FROM cycles WHERE max_gap_h <= ? ORDER BY risk_score DESC, start_ts LIMIT ?
+        SELECT cycle_id, hops, origin, path, start_ts, start_day, duration_h, amount_out, currency_out,
+               amount_usd, payment_formats, account_cycles, account_cycles_pit,
+               pts_repeat, pts_repeat_pit, pts_ach, pts_three_hops, pts_fast,
+               risk_score, risk_score_pit, is_laundering
+        FROM cycles WHERE max_gap_h <= ? ORDER BY risk_score_pit DESC, risk_score DESC, start_ts LIMIT ?
     """, [w, limit])
-    # Precision of the top-k alerts on the hold-out days (everything except the development day)
+    dev_day = db.META["params"]["dev_day"]
+    # Precision curves on the 17 hold-out days: BOTH whole-period batch AND point-in-time trailing 7d
     curve = db.query("""
-        WITH r AS (
+        WITH rb AS (
           SELECT is_laundering, row_number() OVER (ORDER BY risk_score DESC, start_ts) AS k
           FROM cycles WHERE max_gap_h <= ? AND start_day <> ?
+        ),
+        rp AS (
+          SELECT is_laundering, row_number() OVER (ORDER BY risk_score_pit DESC, start_ts) AS k
+          FROM cycles WHERE max_gap_h <= ? AND start_day <> ?
+        ),
+        cb AS (
+          SELECT k, avg(is_laundering::INT) OVER (ORDER BY k) AS precision_at_k,
+                 avg(is_laundering::INT) OVER () AS base
+          FROM rb QUALIFY k IN (10, 25, 50, 100, 150, 200, 300, 400, 600, 800, 1000) OR k = max(k) OVER ()
+        ),
+        cp AS (
+          SELECT k, avg(is_laundering::INT) OVER (ORDER BY k) AS precision_at_k_pit
+          FROM rp QUALIFY k IN (10, 25, 50, 100, 150, 200, 300, 400, 600, 800, 1000) OR k = max(k) OVER ()
         )
-        SELECT k, avg(is_laundering::INT) OVER (ORDER BY k) AS precision_at_k,
-               avg(is_laundering::INT) OVER () AS base
-        FROM r QUALIFY k IN (10, 25, 50, 100, 150, 200, 300, 400, 600, 800, 1000) OR k = max(k) OVER ()
-    """, [w, db.META["params"]["dev_day"]])
+        SELECT cb.k, cb.precision_at_k, cp.precision_at_k_pit, cb.base
+        FROM cb JOIN cp USING (k) ORDER BY cb.k
+    """, [w, dev_day, w, dev_day])
     bands = db.query("""
         SELECT CASE WHEN risk_score >= 75 THEN 'High' WHEN risk_score >= 45 THEN 'Medium' ELSE 'Low' END AS band,
                count(*) AS cycles, avg(is_laundering::INT) AS precision
         FROM cycles WHERE max_gap_h <= ? GROUP BY 1
     """, [w])
+    bands_pit = db.query("""
+        SELECT CASE WHEN risk_score_pit >= 75 THEN 'High' WHEN risk_score_pit >= 45 THEN 'Medium' ELSE 'Low' END AS band,
+               count(*) AS cycles, avg(is_laundering::INT) AS precision
+        FROM cycles WHERE max_gap_h <= ? GROUP BY 1
+    """, [w])
+    # Compact simulation pool (hold-out days) so the UI What-If Simulator recomputes custom weights & USD impact instantaneously
+    sim_pool = db.query("""
+        SELECT cycle_id,
+               (account_cycles >= 4)::INT AS rep_batch,
+               (account_cycles_pit >= 4)::INT AS rep_pit,
+               (pts_ach > 0)::INT AS ach,
+               (hops = 3)::INT AS h3,
+               (duration_h < 8)::INT AS fast,
+               round(amount_usd, 2) AS usd,
+               is_laundering::INT AS laund
+        FROM cycles WHERE max_gap_h <= ? AND start_day <> ?
+        ORDER BY start_ts
+    """, [w, dev_day])
     total = db.scalar("SELECT count(*) FROM cycles WHERE max_gap_h <= ?", [w])
-    return {"total": total, "rows": rows, "precision_curve": curve, "bands": bands,
-            "scoring": [
-                {"rule": "An account in this cycle is part of 4+ cycles", "points": 45},
-                {"rule": "Uses ACH payments", "points": 30},
-                {"rule": "Three-hop cycle", "points": 15},
-                {"rule": "Money returns in under 8 hours", "points": 10},
-            ]}
+    return {
+        "total": total, "rows": rows, "precision_curve": curve,
+        "bands": bands, "bands_pit": bands_pit, "sim_pool": sim_pool,
+        "scoring": [
+            {"key": "repeat", "rule": "An account in this cycle is part of 4+ cycles (7-day trailing)", "points": 45},
+            {"key": "ach", "rule": "Uses ACH payments", "points": 30},
+            {"key": "hops", "rule": "Three-hop cycle", "points": 15},
+            {"key": "fast", "rule": "Money returns in under 8 hours", "points": 10},
+        ],
+    }
+
+
+def typologies(typology: str | None = None, limit: int = 150) -> dict:
+    summary = db.query("SELECT * FROM typology_summary")
+    if typology in ("FAN_OUT", "PASS_THROUGH"):
+        alerts = db.query("""
+            SELECT alert_id, typology, account, day, in_peers, out_peers, tx_count,
+                   amount_usd, start_ts, end_ts, laundering_tx, is_laundering, precision_tx
+            FROM typology_alerts WHERE typology = ?
+            ORDER BY laundering_tx DESC, tx_count DESC, day LIMIT ?
+        """, [typology, limit])
+    else:
+        alerts = db.query("""
+            SELECT alert_id, typology, account, day, in_peers, out_peers, tx_count,
+                   amount_usd, start_ts, end_ts, laundering_tx, is_laundering, precision_tx
+            FROM typology_alerts
+            ORDER BY laundering_tx DESC, tx_count DESC, day LIMIT ?
+        """, [limit])
+    return {
+        "summary": summary,
+        "alerts": alerts,
+        "params": {
+            "fan_out_min_peers": db.META["params"].get("fan_out_min_peers", 5),
+            "pass_through_min_in": db.META["params"].get("pass_through_min_in", 3),
+            "pass_through_min_out": db.META["params"].get("pass_through_min_out", 2),
+            "dev_day": db.META["params"].get("dev_day", "2022-09-05"),
+        },
+    }
 
 
 def pipeline_info() -> dict:
     m = db.META
-    return {"funnel": m["funnel"], "checks": m["checks"], "orphan_accounts": m["orphan_accounts"],
-            "hubs": m["hubs"], "cycle_search": m["cycle_search"], "runtime": m["runtime"],
-            "params": m["params"], "generated_at": m["generated_at"], "benchmark": db.BENCHMARK}
+    return {
+        "funnel": m["funnel"], "checks": m["checks"], "orphan_accounts": m["orphan_accounts"],
+        "hubs": m["hubs"], "cycle_search": m["cycle_search"],
+        "typology_counts": m.get("typology_counts", {}),
+        "runtime": m["runtime"], "params": m["params"],
+        "generated_at": m["generated_at"], "benchmark": db.BENCHMARK,
+        "dbt_models": [
+            {"layer": "Silver", "name": "stg_cycle_edges", "tests": 7, "desc": "Cleaned 2-3 hop edges + simulator USD FX rates"},
+            {"layer": "Silver", "name": "stg_accounts", "tests": 3, "desc": "Account directory & transaction degrees"},
+            {"layer": "Silver", "name": "stg_typology_alerts", "tests": 6, "desc": "Fan-Out & Gather-Scatter Pass-Through alerts"},
+            {"layer": "Gold", "name": "mart_cycles", "tests": 10, "desc": "Cycle features + batch & point-in-time (7d) risk scores (incl. singular zero-leakage test)"},
+            {"layer": "Gold", "name": "mart_typology_summary", "tests": 6, "desc": "Multi-typology ensemble precision/recall/USD summary"},
+        ],
+    }
 
 
 def pattern_coverage() -> list[dict]:

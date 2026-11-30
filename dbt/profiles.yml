@@ -1,0 +1,7 @@
+aml_duckdb:
+  target: dev
+  outputs:
+    dev:
+      type: duckdb
+      path: "target/aml_marts.duckdb"
+      threads: 4
