@@ -20,8 +20,10 @@ def main_():
     db.init()
     os.makedirs(OUT, exist_ok=True)
     default_filters = {"window": 24}
+    overview_24 = service.overview(24)
+    featured_id = overview_24.get("featured_cycle_id") or "C3-00289"
     snaps = {
-        "overview_24.json": service.overview(24),
+        "overview_24.json": overview_24,
         "sensitivity.json": service.sensitivity(),
         "pipeline.json": service.pipeline_info(),
         "alerts_24.json": service.alert_queue(24, 300),
@@ -30,6 +32,7 @@ def main_():
         "patterns_coverage.json": service.pattern_coverage(),
         "cycles_default.json": service.list_cycles(default_filters, 1, 20, "risk_score", "desc"),
         "typologies.json": service.typologies(),
+        f"cycle_{featured_id}.json": service.cycle_detail(featured_id),
     }
     for name, data in snaps.items():
         path = os.path.join(OUT, name)

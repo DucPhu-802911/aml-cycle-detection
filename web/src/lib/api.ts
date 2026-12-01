@@ -5,8 +5,17 @@ import { useQuery, keepPreviousData } from '@tanstack/react-query'
  * On Render the blueprint passes the bare host ("xyz.onrender.com"), so a scheme is added.
  */
 const RAW_API = (import.meta.env.VITE_API_URL ?? '').trim().replace(/\/$/, '')
-export const API_URL =
-  RAW_API && !/^https?:\/\//.test(RAW_API) ? `https://${RAW_API}` : RAW_API
+function normalizeApiUrl(raw: string): string {
+  if (!raw) return ''
+  if (/^https?:\/\//.test(raw)) return raw
+  // Render Blueprint `fromService.property: host` returns a bare service name without `.onrender.com`
+  const host =
+    !raw.includes('.') && !raw.startsWith('localhost')
+      ? `${raw}.onrender.com`
+      : raw
+  return `https://${host}`
+}
+export const API_URL = normalizeApiUrl(RAW_API)
 
 /**
  * Snapshots: the free Render instance sleeps after 15 min idle and needs ~30-60 s to wake up.
@@ -22,6 +31,7 @@ const SNAPSHOTS: Record<string, string> = {
   '/api/accounts/top': 'accounts_top.json',
   '/api/patterns/coverage': 'patterns_coverage.json',
   '/api/typologies': 'typologies.json',
+  '/api/cycles/C3-00289': 'cycle_C3-00289.json',
   '/api/cycles?window=24&page=1&page_size=20&sort=risk_score&order=desc':
     'cycles_default.json',
 }

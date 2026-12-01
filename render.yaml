@@ -30,10 +30,7 @@ services:
       - key: NODE_VERSION
         value: "22"
       - key: VITE_API_URL
-        fromService:
-          type: web
-          name: aml-cycle-api
-          property: host
+        value: https://aml-cycle-api.onrender.com
       - key: VITE_GITHUB_URL
         value: https://github.com/DucPhu-802911/aml-cycle-detection
     routes:
