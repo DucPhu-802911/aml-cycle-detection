@@ -26,6 +26,7 @@ web/.tanstack/
 dbt/target/
 dbt/dbt_packages/
 dbt/logs/
+dbt/.user.yml
 
 # Editors / OS
 .vscode/

@@ -1,5 +1,7 @@
 # RoundTrip AML — Multi-Typology Anti-Money Laundering Detection
 
+[![CI](https://github.com/DucPhu-802911/aml-cycle-detection/actions/workflows/ci.yml/badge.svg)](https://github.com/DucPhu-802911/aml-cycle-detection/actions/workflows/ci.yml) [![Live Demo](https://img.shields.io/badge/Live%20Demo-aml--cycle--web.onrender.com-46E3B7?logo=render&logoColor=white)](https://aml-cycle-web.onrender.com)
+
 **Can we detect money-laundering networks — round-trip cycles, fan-out structuring, and gather-scatter mules — across 5.08 million bank transactions with zero future leakage, and rank cases by real business impact?**
 
 A production-style Medallion data pipeline (**PySpark → Parquet → dbt-duckdb**) over **5.08 million synthetic transactions** (IBM AML HI-Small) that runs three label-free AML detectors, scores cases with a **point-in-time (trailing 7-day)** explainable risk model, and serves an interactive **FastAPI + DuckDB + React** investigation dashboard with a live What-If Risk Simulator and 1-click SAR report export.
@@ -68,8 +70,8 @@ The heavy PySpark job never runs per request. The serving layer reads ~3 MB of P
 
 | | |
 |---|---|
-| ![Alert queue](docs/screenshots/alerts.png) | ![Cycle detail](docs/screenshots/cycle-detail.png) |
-| ![Pipeline](docs/screenshots/pipeline.png) | ![Sensitivity](docs/screenshots/sensitivity.png) |
+| ![Alert queue — PIT vs Batch toggle + What-If simulator](docs/screenshots/alerts.png) | ![Multi-typology — recall 5.1% → 14.2%, $528M captured](docs/screenshots/typologies.png) |
+| ![Cycle C3-00289 — A → B → C → A flow, PIT/Batch score, SAR export](docs/screenshots/cycle-detail.png) | ![Data pipeline — Medallion + dbt-duckdb 32 tests](docs/screenshots/pipeline.png) |
 
 ## Run Locally
 
