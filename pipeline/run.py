@@ -17,7 +17,7 @@ import pandas as pd
 from pyspark.sql import Window, functions as F
 
 from .clean import clean, orphan_accounts, read_raw
-from .config import Config, FX_TO_USD
+from .config import Config, FX_TO_USD, RAW_DATA_DIR_ENV, raw_file_paths
 from .cycles import find_cycles, to_long
 from .patterns import read_patterns
 from .spark import get_spark
@@ -26,8 +26,9 @@ from .typologies import detect_typologies
 
 def parse_args() -> Config:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("--transactions", required=True)
-    p.add_argument("--accounts", required=True)
+    p.add_argument("--raw-dir", default=None, help=f"Directory with HI-Small raw files (default: ${RAW_DATA_DIR_ENV} or data/raw)")
+    p.add_argument("--transactions", default=None)
+    p.add_argument("--accounts", default=None)
     p.add_argument("--patterns", default=None)
     p.add_argument("--out-dir", default="data/processed")
     p.add_argument("--max-window-hours", type=int, default=72)
@@ -35,7 +36,11 @@ def parse_args() -> Config:
     p.add_argument("--shuffle-partitions", type=int, default=16)
     p.add_argument("--driver-memory", default="8g")
     a = p.parse_args()
-    return Config(transactions=a.transactions, accounts=a.accounts, patterns=a.patterns,
+    defaults = raw_file_paths(a.raw_dir)
+    transactions = a.transactions or defaults["transactions"]
+    accounts = a.accounts or defaults["accounts"]
+    patterns = a.patterns if a.patterns is not None else (defaults["patterns"] if os.path.exists(defaults["patterns"]) else None)
+    return Config(transactions=transactions, accounts=accounts, patterns=patterns,
                   out_dir=a.out_dir, max_window_hours=a.max_window_hours, hub_threshold=a.hub_threshold,
                   shuffle_partitions=a.shuffle_partitions, driver_memory=a.driver_memory)
 
@@ -207,7 +212,10 @@ def main():
     write(acc_pd, cfg.out_dir, "accounts.parquet")
     lap("export")
 
-    span = edges.agg(F.min("ts").alias("a"), F.max("ts").alias("b")).first()
+    span = edges.agg(
+        F.date_format(F.min("ts"), "yyyy-MM-dd HH:mm:ss").alias("a"),
+        F.date_format(F.max("ts"), "yyyy-MM-dd HH:mm:ss").alias("b"),
+    ).first()
     meta = {
         "generated_at": time.strftime("%Y-%m-%d %H:%M:%S"),
         "dataset": "IBM Transactions for Anti Money Laundering - HI-Small (synthetic)",

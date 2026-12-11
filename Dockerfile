@@ -9,6 +9,7 @@ COPY api/requirements.txt ./api/requirements.txt
 RUN pip install --no-cache-dir -r api/requirements.txt
 
 COPY api ./api
+COPY pipeline ./pipeline
 COPY data/processed ./data/processed
 
 EXPOSE 8000

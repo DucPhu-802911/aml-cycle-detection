@@ -21,16 +21,16 @@ A production-style Medallion data pipeline (**PySpark → Parquet → dbt-duckdb
 | **Fan-out structuring** (ACH ≥ 5 distinct recipients/day) | **565** alerts · precision **9.9%** (**13.0×** baseline) · recall **6.6%** |
 | **Gather-scatter mule** (ACH ≥ 3 in & ≥ 2 out/day) | **76** alerts · precision **32.8%** (**22.1×** baseline · **292×** lift) · recall **3.4%** |
 | **Combined multi-typology ensemble** | **2,026** alerts · precision **11.7%** (**23.0×** baseline) · recall **14.2%** (**2.8×** vs cycles alone) · **~$528.1M** USD laundering flow captured |
-| **Point-in-time risk score** (trailing 7-day, zero leakage) | Hold-out top 200 cases: **90.0%** laundering (outperforming whole-period batch **87.5%** vs **19.1%** random) |
-| **dbt-duckdb Medallion tests** | **5** Silver/Gold models · **32** automated schema + singular zero-leakage tests (**37/37 pass** in CI) |
+| **Point-in-time risk score** (trailing 7-day closed cycles, `end_ts <= t`) | Hold-out top 200 cases: **91.0%** laundering (outperforming whole-period batch **87.5%** vs **19.1%** random) |
+| **dbt-duckdb Medallion tests** | **5** Silver/Gold models · **34** automated schema + singular PIT-integrity tests (**39/39 pass** in CI) |
 
 ## Architecture (Medallion: Bronze → Silver → Gold)
 
 ```mermaid
 flowchart LR
-  A[Bronze: HI-Small CSV<br/>5.08 M rows · 476 MB] --> B[Silver: PySpark batch<br/>6-layer cleaning<br/>Cycles · Fan-Out · Pass-Through]
-  B --> C[(Parquet<br/>11 tables · ~3 MB)]
-  C --> D[Gold: dbt-duckdb<br/>5 models · 32 tests<br/>PIT 7d risk score]
+  A[Bronze: HI-Small CSV<br/>5.08 M rows · 475.7 MB] --> B[Silver: PySpark batch<br/>6-layer cleaning<br/>Cycles · Fan-Out · Pass-Through]
+  B --> C[(Parquet<br/>10 tables · 3.1 MB)]
+  C --> D[Gold: dbt-duckdb<br/>5 models · 34 tests<br/>PIT 7d closed-cycle score]
   D --> E[Serving: FastAPI + DuckDB<br/>Docker · Render]
   E --> F[React · shadcn/ui<br/>Simulator · SAR · Graphs]
 ```
@@ -39,12 +39,12 @@ The heavy PySpark job never runs per request. The serving layer reads ~3 MB of P
 
 ## Engineering Decisions Worth Discussing
 
-- **Zero-leakage Point-in-Time scoring (`risk_score_pit`).** Replacing whole-period account repeat counts with a strict trailing 7-day window (`start_ts - 7 days .. start_ts`) eliminates future leakage — enforced by the singular dbt test `assert_pit_never_exceeds_batch` — and actually improves hold-out Precision@200 from **87.5% → 90.0%**.
+- **Zero-leakage Point-in-Time scoring (`risk_score_pit`).** Replacing whole-period account repeat counts with a strict trailing 7-day window over **already-closed** cycles (`end_ts - 7 days .. end_ts`, since a cycle is knowable only when it closes) eliminates future leakage — enforced by the singular dbt test `assert_pit_closed_window_integrity` — and lifts hold-out Precision@200 from **87.5% → 91.0%**. Single-source-of-truth scoring logic lives in `pipeline/scoring.py`, and a parity test verifies `pipeline/marts.py` and `dbt` produce identical tables.
 - **Multi-typology recall without sacrificing precision.** Adding ACH Fan-Out and Gather-Scatter Pass-Through detectors calibrated solely on `2022-09-05` nearly triples transaction recall (**5.1% → 14.2%**) while lifting ensemble precision (**11.1% → 11.7%**, **23×** the equal-budget amount baseline).
 - **Bounded multi-step self-join + search once, filter forever.** Cycles are searched once at 72 h storing `max_gap_h`, so any window slider value `W ∈ [1, 72]` is an exact filter.
 - **Empirical FX normalization.** Simulator USD exchange rates for all 15 currencies are derived directly from cross-currency rows in the dataset, enabling dollar-impact simulation alongside Precision/Recall.
-- **Cleaning that drops 0 rows can still matter most.** Stripping leading zeros from bank codes (`010` → `10`) fixes a join that would otherwise match 0 of 225k accounts; dropping 15 hub accounts (> 1,000 tx) bounds join fan-out with its exact recall cost (633 laundering tx) disclosed transparently.
-- **Medallion data contracts (`dbt-duckdb`) + Docker.** Silver views and Gold marts are validated by 32 automated dbt tests in GitHub Actions CI alongside PySpark unit tests and Vite production builds.
+- **Cleaning that drops 0 rows can still matter most.** Stripping leading zeros from bank codes (`010` → `10`) fixes a join that would otherwise match 0 of 515,088 transacting accounts (518,581 in `HI-Small_accounts.csv`); dropping 15 hub accounts (> 1,000 tx) bounds join fan-out with its exact recall cost (633 laundering tx) disclosed transparently.
+- **Medallion data contracts (`dbt-duckdb`) + Docker.** Silver views and Gold marts are validated by 34 automated dbt tests in GitHub Actions CI alongside Python unit/parity tests and Vite production builds.
 
 ### Measured Spark Performance (`local[*]`, 14 cores, 8 GB driver)
 
@@ -71,7 +71,7 @@ The heavy PySpark job never runs per request. The serving layer reads ~3 MB of P
 | | |
 |---|---|
 | ![Alert queue — PIT vs Batch toggle + What-If simulator](docs/screenshots/alerts.png) | ![Multi-typology — recall 5.1% → 14.2%, $528M captured](docs/screenshots/typologies.png) |
-| ![Cycle C3-00289 — A → B → C → A flow, PIT/Batch score, SAR export](docs/screenshots/cycle-detail.png) | ![Data pipeline — Medallion + dbt-duckdb 32 tests](docs/screenshots/pipeline.png) |
+| ![Cycle C3-00289 — A → B → C → A flow, PIT/Batch score, SAR export](docs/screenshots/cycle-detail.png) | ![Data pipeline — Medallion + dbt-duckdb 34 tests](docs/screenshots/pipeline.png) |
 
 ## Run Locally
 
@@ -89,12 +89,17 @@ python -m venv .venv && .venv/Scripts/activate      # Linux/macOS: source .venv/
 pip install -r requirements.txt
 
 # 1. Batch pipeline (optional: data/processed is committed)
-python -m pipeline.run --transactions data/raw/HI-Small_Trans.csv \
-    --accounts data/raw/HI-Small_accounts.csv --patterns data/raw/HI-Small_Patterns.txt
-python -m pipeline.marts                           # DuckDB: cycle marts + PIT 7d risk score
+# Point AML_RAW_DATA_DIR at your read-only HI-Small directory (never copy raw CSVs into the repo):
+#   set AML_RAW_DATA_DIR=C:/path/to/hi-small
+python -m pipeline.run --raw-dir "$AML_RAW_DATA_DIR"
+python -m pipeline.marts                           # DuckDB: cycle marts + PIT 7d closed-cycle risk score
 python -m api.export_snapshot                      # static snapshots for instant frontend load
 
-# 2. dbt-duckdb Medallion build & tests (37/37 checks)
+# 1b. Reproducible raw data profile & detection quality evaluation (DuckDB, no Spark required)
+python scripts/profile_hi_small.py --raw-dir "$AML_RAW_DATA_DIR"
+python scripts/evaluate_detection.py --raw-dir "$AML_RAW_DATA_DIR"
+
+# 2. dbt-duckdb Medallion build & tests (39/39 checks)
 pip install dbt-duckdb
 cd dbt && dbt build --profiles-dir . && cd ..
 
@@ -113,6 +118,6 @@ pytest -q tests
 
 ## Data & Limitations
 
-- **Data:** [IBM Transactions for Anti Money Laundering](https://www.kaggle.com/datasets/ealtman2019/ibm-transactions-for-anti-money-laundering-aml), HI-Small subset (Altman et al., NeurIPS 2023), licence CDLA-Sharing-1.0. Raw files are not redistributed; only small analytical tables are committed.
+- **Data & profiling:** [IBM Transactions for Anti Money Laundering](https://www.kaggle.com/datasets/ealtman2019/ibm-transactions-for-anti-money-laundering-aml), HI-Small subset (Altman et al., NeurIPS 2023), licence CDLA-Sharing-1.0. Raw files are not redistributed; only small analytical tables are committed. See [docs/DATA_PROFILE.md](docs/DATA_PROFILE.md) for the raw dataset profile (including the 10-day active window vs 8-day simulator drain-out tail) and artifact audit.
 - **Synthetic simulator:** Labels are complete, which real banks never have; absolute precision/recall rates do not transfer 1:1 to production banking data.
-- **Recall trade-off:** Even with three typologies combined (14.2% recall), rules serve as a high-precision prioritisation layer alongside broader transaction monitoring models.
+- **Honest detection limits:** See [docs/EVALUATION.md](docs/EVALUATION.md) for full metrics and 60%/40% chronological time splits. Against the 54 labeled `CYCLE` attempts in `HI-Small_Patterns.txt` (31 of which span 4–12 hops), exact transaction-set match precision is **0.43%** at 24 h (6/54 recall, F1 0.83%) and **0.47%** at 72 h (20/54 recall, F1 0.93%); most laundering cycles detected come from accounts reused across other typologies. Even with three typologies combined (14.2% clean recall), rules serve as a high-precision prioritisation layer rather than a stand-alone detector.

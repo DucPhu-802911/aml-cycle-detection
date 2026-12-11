@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { Link, useNavigate } from '@tanstack/react-router'
 import { ArrowDownLeft, ArrowLeft, ArrowUpRight } from 'lucide-react'
 import { type AccountDetail as Detail, buildPath, useApi } from '@/lib/api'
+import { getRiskScore } from '@/lib/risk'
 import { fmtAmount, fmtHours, fmtInt, shortAccount } from '@/lib/format'
 import { useAppStore } from '@/stores/app-store'
 import { Badge } from '@/components/ui/badge'
@@ -92,7 +93,11 @@ function Body({ d, accountId, window }: { d: Detail; accountId: string; window: 
   return (
     <>
       <div className='grid gap-4 sm:grid-cols-2 lg:grid-cols-4'>
-        <Stat label='Highest risk score' value={<RiskBadge score={s.max_risk} />} hint={`across ${fmtInt(s.cycles)} cycles (≤ ${window} h)`} />
+        <Stat
+          label='Highest risk (PIT 7d)'
+          value={<RiskBadge score={s.max_risk_pit ?? s.max_risk} />}
+          hint={`across ${fmtInt(s.cycles)} cycles (≤ ${window} h)${s.max_risk_batch !== null && s.max_risk_batch !== undefined ? ` · batch max ${s.max_risk_batch}` : ''}`}
+        />
         <Stat label='Round trips' value={fmtInt(s.cycles)} hint={`${s.cycles_3hop} three-hop`} />
         <Stat label='Transactions (18 days)' value={fmtInt(s.transactions)} hint={`${fmtInt(d.account.out_degree)} sent · ${fmtInt(d.account.in_degree)} received`} />
         <Stat
@@ -159,7 +164,8 @@ function Body({ d, accountId, window }: { d: Detail; accountId: string; window: 
                 <TableHeader>
                   <TableRow>
                     <TableHead>Cycle</TableHead>
-                    <TableHead>Risk</TableHead>
+                    <TableHead>Risk (PIT 7d)</TableHead>
+                    <TableHead>Batch</TableHead>
                     <TableHead>Path</TableHead>
                     <TableHead>Start</TableHead>
                     <TableHead>Duration</TableHead>
@@ -171,7 +177,8 @@ function Body({ d, accountId, window }: { d: Detail; accountId: string; window: 
                   {d.cycles.map((c) => (
                     <TableRow key={c.cycle_id}>
                       <TableCell><CycleLink id={c.cycle_id} /></TableCell>
-                      <TableCell><RiskBadge score={c.risk_score} /></TableCell>
+                      <TableCell><RiskBadge score={getRiskScore(c, 'pit')} /></TableCell>
+                      <TableCell className='text-xs text-muted-foreground tabular-nums'>{getRiskScore(c, 'batch')}</TableCell>
                       <TableCell className='font-mono text-xs'>
                         {[...c.path, c.path[0]].map((a) => (a === accountId ? 'You' : a.slice(a.indexOf('_') + 1))).join(' → ')}
                       </TableCell>

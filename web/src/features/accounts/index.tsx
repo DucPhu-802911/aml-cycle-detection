@@ -58,7 +58,8 @@ function AccountTable({ rows }: { rows: AccountBrief[] }) {
             <TableHead>Entity</TableHead>
             <TableHead>Bank</TableHead>
             <TableHead className='text-end'>Cycles (≤ 24 h)</TableHead>
-            <TableHead>Highest risk</TableHead>
+            <TableHead>Highest risk (PIT 7d)</TableHead>
+            <TableHead className='text-end'>Batch</TableHead>
           </TableRow>
         </TableHeader>
         <TableBody>
@@ -72,7 +73,8 @@ function AccountTable({ rows }: { rows: AccountBrief[] }) {
               <TableCell>{r.entity_name}</TableCell>
               <TableCell className='text-muted-foreground'>{r.bank_name}</TableCell>
               <TableCell className='text-end tabular-nums'>{fmtInt(r.cycles_24h)}</TableCell>
-              <TableCell><RiskBadge score={r.max_risk} /></TableCell>
+              <TableCell><RiskBadge score={r.max_risk_pit ?? r.max_risk} /></TableCell>
+              <TableCell className='text-end text-xs text-muted-foreground tabular-nums'>{r.max_risk_batch ?? '–'}</TableCell>
             </TableRow>
           ))}
         </TableBody>

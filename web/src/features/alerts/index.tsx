@@ -11,11 +11,18 @@ import {
   YAxis,
 } from 'recharts'
 import {
-  type AlertRow,
   type Alerts as AlertsT,
   type SimPoolRow,
   useApi,
 } from '@/lib/api'
+import {
+  DEFAULT_RISK_MODE,
+  RISK_MODE_LABEL,
+  type RiskMode,
+  getAccountCycles,
+  getRepeatPoints,
+  getRiskScore,
+} from '@/lib/risk'
 import { fmtAmount, fmtHours, fmtInt, fmtPct, fmtUsd } from '@/lib/format'
 import { cn } from '@/lib/utils'
 import { type AlertStatus, useAppStore } from '@/stores/app-store'
@@ -52,16 +59,12 @@ const STATUS: Record<AlertStatus, { label: string; cls: string }> = {
   dismissed: { label: 'Dismissed', cls: 'text-muted-foreground line-through' },
 }
 
-/** Point-in-time = repeat rule counts only cycles in the 7 days before the case (no future leakage). */
-type Mode = 'pit' | 'batch'
-const MODE_LABEL: Record<Mode, string> = {
-  pit: 'Point-in-Time (7d trailing)',
-  batch: 'Whole-period batch',
-}
-
-const score = (r: AlertRow, m: Mode) => (m === 'pit' ? (r.risk_score_pit ?? r.risk_score) : r.risk_score)
-const accCycles = (r: AlertRow, m: Mode) => (m === 'pit' ? (r.account_cycles_pit ?? r.account_cycles) : r.account_cycles)
-const ptsRepeat = (r: AlertRow, m: Mode) => (m === 'pit' ? (r.pts_repeat_pit ?? r.pts_repeat) : r.pts_repeat)
+/** Point-in-time = repeat rule counts only cycles that already closed (end_ts <= t) in the trailing 7 days. */
+type Mode = RiskMode
+const MODE_LABEL = RISK_MODE_LABEL
+const score = getRiskScore
+const accCycles = getAccountCycles
+const ptsRepeat = getRepeatPoints
 
 export function Alerts() {
   const q = useApi<AlertsT>('/api/alerts?window=24&limit=300')
@@ -82,7 +85,7 @@ export function Alerts() {
 function Body({ d }: { d: AlertsT }) {
   const { alertStatus, setAlertStatus, resetAlerts } = useAppStore()
   const hasPit = d.rows.some((r) => r.risk_score_pit !== undefined)
-  const [modeState, setMode] = useState<Mode>('pit')
+  const [modeState, setMode] = useState<Mode>(DEFAULT_RISK_MODE)
   const mode: Mode = hasPit ? modeState : 'batch'
   const [filter, setFilter] = useState<AlertStatus | 'all'>('all')
   const counts = useMemo(() => {
@@ -117,10 +120,10 @@ function Body({ d }: { d: AlertsT }) {
             ))}
           </div>
           <p className='text-xs text-muted-foreground'>
-            The 7-day trailing count only uses cycles that already happened when the case is raised — no future
-            leakage. Hold-out Precision@200:{' '}
-            <b className='text-foreground'>{fmtPct(p200?.precision_at_k_pit ?? 0.9, 1)}</b> point-in-time vs{' '}
-            {fmtPct(p200?.precision_at_k ?? 0.875, 1)} batch.
+            The 7-day trailing count only uses cycles that already closed (<code>end_ts &lt;= t</code>) when this cycle
+            closes — no future leakage. Hold-out Precision@200:{' '}
+            <b className='text-foreground'>{fmtPct(p200?.precision_at_k_pit ?? 0, 1)}</b> point-in-time vs{' '}
+            {fmtPct(p200?.precision_at_k ?? 0, 1)} batch.
           </p>
         </div>
       )}
@@ -197,7 +200,7 @@ function Body({ d }: { d: AlertsT }) {
               <TableRow>
                 <TableHead>#</TableHead>
                 <TableHead>Case</TableHead>
-                <TableHead>Risk</TableHead>
+                <TableHead>{mode === 'pit' ? 'Risk (PIT 7d)' : 'Risk (Batch)'}</TableHead>
                 <TableHead>Why</TableHead>
                 <TableHead>Origin</TableHead>
                 <TableHead>Start</TableHead>

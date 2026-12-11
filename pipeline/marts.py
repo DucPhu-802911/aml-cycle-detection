@@ -4,9 +4,9 @@
 
 Spark produced one row per (cycle, step). This step builds one row per cycle with the features an
 analyst needs (duration, largest step gap, money returned, USD-normalised amount, payment formats)
-plus BOTH:
-  - `risk_score`:     whole-period batch score (all 18 days)
-  - `risk_score_pit`: point-in-time trailing 7-day score (strictly <= cycle start_ts; zero future leakage)
+plus BOTH explicitly labeled risk scores (defined in `pipeline/scoring.py`):
+  - `risk_score_pit`:   point-in-time trailing 7-day score over ALREADY CLOSED cycles (`end_ts <= t`)
+  - `risk_score_batch`: whole-period batch score (all 18 days; retrospective)
 
 Labels (`label`, pattern types) are kept in separate columns and only used for evaluation.
 """
@@ -15,6 +15,7 @@ import argparse
 import duckdb
 
 from .config import FX_TO_USD
+from .scoring import score_cycles_sql
 
 FX_CASE = "CASE currency_out " + " ".join(
     f"WHEN '{cur}' THEN {rate}" for cur, rate in FX_TO_USD.items()
@@ -68,68 +69,14 @@ ORDER BY a.start_ts
 """
 
 
-# Label-free risk score, designed on the development day (2022-09-05) only and evaluated on the
-# other 17 days. We compute BOTH:
-#   1. `account_cycles`     (whole-period batch review) -> `risk_score`
-#   2. `account_cycles_pit` (point-in-time trailing 7-day window, strictly <= start_ts, zero future
-#                            leakage) -> `risk_score_pit`
-SCORE_SQL = """
-CREATE OR REPLACE TABLE cycles AS
-WITH base AS (SELECT * FROM cycles WHERE max_gap_h <= {w}),
-acc_batch AS (
-    SELECT acc, count(DISTINCT cycle_key) AS n
-    FROM (SELECT unnest(path) AS acc, cycle_key FROM base) GROUP BY acc
-),
-member_batch AS (
-    SELECT c.cycle_key, coalesce(max(a.n), 0) AS account_cycles
-    FROM (SELECT cycle_key, unnest(path) AS acc FROM cycles) c
-    LEFT JOIN acc_batch a USING (acc) GROUP BY c.cycle_key
-),
-c24_acc AS (
-    SELECT cycle_key, start_ts, unnest(path) AS acc FROM base
-),
-all_acc AS (
-    SELECT cycle_key, start_ts, unnest(path) AS acc FROM cycles
-),
-pit_counts AS (
-    SELECT a.cycle_key, a.acc, count(DISTINCT b.cycle_key) AS n_pit
-    FROM all_acc a
-    LEFT JOIN c24_acc b
-      ON b.acc = a.acc
-     AND b.start_ts <= a.start_ts
-     AND b.start_ts >= a.start_ts - INTERVAL 7 DAYS
-    GROUP BY a.cycle_key, a.acc
-),
-member_pit AS (
-    SELECT cycle_key, coalesce(max(n_pit), 0) AS account_cycles_pit
-    FROM pit_counts GROUP BY cycle_key
-),
-scored AS (
-    SELECT c.*,
-           mb.account_cycles,
-           mp.account_cycles_pit,
-           CASE WHEN mb.account_cycles >= 4 THEN 45 ELSE 0 END                  AS pts_repeat,
-           CASE WHEN mp.account_cycles_pit >= 4 THEN 45 ELSE 0 END              AS pts_repeat_pit,
-           CASE WHEN list_contains(c.payment_formats, 'ACH') THEN 30 ELSE 0 END AS pts_ach,
-           CASE WHEN c.hops = 3 THEN 15 ELSE 0 END                              AS pts_three_hops,
-           CASE WHEN c.duration_h < 8 THEN 10 ELSE 0 END                        AS pts_fast
-    FROM cycles c
-    JOIN member_batch mb USING (cycle_key)
-    JOIN member_pit mp USING (cycle_key)
-)
-SELECT * EXCLUDE (laundering_steps, is_laundering, pattern_types),
-       pts_repeat + pts_ach + pts_three_hops + pts_fast                         AS risk_score,
-       pts_repeat_pit + pts_ach + pts_three_hops + pts_fast                     AS risk_score_pit,
-       laundering_steps, is_laundering, pattern_types
-FROM scored ORDER BY start_ts
-"""
+# Risk scoring SQL is owned by pipeline/scoring.py (single source of truth).
 
 
 def build(data_dir: str, db_path: str | None = None, window_hours: int = 24):
     con = duckdb.connect(db_path or ":memory:")
     d = data_dir.replace("\\", "/")
     con.execute(CYCLES_SQL.format(d=d, fx_case=FX_CASE))
-    con.execute(SCORE_SQL.format(w=window_hours))
+    con.execute(score_cycles_sql(window_hours))
     con.execute(f"COPY cycles TO '{d}/cycles.parquet' (FORMAT parquet, COMPRESSION zstd)")
     n = con.execute("SELECT hops, count(*), sum(is_laundering::int) FROM cycles GROUP BY 1 ORDER BY 1").fetchall()
     print("cycles by hops (n, fully laundering):", n)

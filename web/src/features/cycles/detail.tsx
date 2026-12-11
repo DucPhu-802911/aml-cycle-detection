@@ -2,6 +2,7 @@ import { Link, useNavigate } from '@tanstack/react-router'
 import { ArrowLeft, ClipboardCopy, FileDown } from 'lucide-react'
 import { toast } from 'sonner'
 import { type CycleDetail as Detail, useApi } from '@/lib/api'
+import { getAccountCycles, getRepeatPoints, getRiskScore } from '@/lib/risk'
 import {
   currencyShort,
   fmtAmount,
@@ -100,10 +101,8 @@ function Body({ d }: { d: Detail }) {
     [
       'Account in 4+ cycles',
       s.pitRepeat,
-      c.pts_repeat,
-      s.hasPit
-        ? `largest: ${s.pitCycles} in trailing 7 d · ${c.account_cycles} whole period`
-        : `largest: ${c.account_cycles} cycles`,
+      s.batchRepeat,
+      `largest: ${s.pitCycles} closed in trailing 7 d · ${s.batchCycles} whole period`,
     ],
     ['ACH payment', c.pts_ach, c.pts_ach, c.payment_formats.join(', ')],
     ['Three hops', c.pts_three_hops, c.pts_three_hops, `${c.hops} hops`],
@@ -116,11 +115,7 @@ function Body({ d }: { d: Detail }) {
         <Stat
           label='Risk score · Point-in-Time (7d)'
           value={<RiskBadge score={s.pit} />}
-          hint={
-            s.hasPit
-              ? `Whole-period batch: ${c.risk_score} · label-free, 0–100`
-              : 'label-free, 0–100'
-          }
+          hint={`Whole-period batch: ${s.batch} · label-free, 0–100`}
         />
         <Stat label='Duration' value={fmtHours(c.duration_h)} hint={`largest step gap ${fmtHours(c.max_gap_h)}`} />
         <Stat
@@ -207,12 +202,13 @@ function Body({ d }: { d: Detail }) {
               <span>Total</span>
               <div className='flex gap-3 tabular-nums'>
                 <span className='w-12 text-end'>{s.pit}</span>
-                <span className='w-12 text-end text-muted-foreground'>{c.risk_score}</span>
+                <span className='w-12 text-end text-muted-foreground'>{s.batch}</span>
               </div>
             </div>
             <p className='text-xs text-muted-foreground'>
-              Point-in-time counts only cycles in the 7 days before this one started — what an analyst could know on
-              the day. Batch counts the whole 18-day period (uses the future).
+              Point-in-time counts only cycles that already closed (<code>end_ts &lt;= t</code>) in the 7 days before
+              this cycle closed — what an analyst could know at alert time. Batch counts the whole 18-day period (uses
+              future cycles).
             </p>
           </CardContent>
         </Card>
@@ -284,7 +280,7 @@ function Body({ d }: { d: Detail }) {
             <span key={r.cycle_id} className='inline-flex items-center gap-2 rounded-md border px-2 py-1'>
               <CycleLink id={r.cycle_id} />
               <span className='text-xs text-muted-foreground'>{r.start_ts.slice(5)}</span>
-              <RiskBadge score={r.risk_score_pit ?? r.risk_score} />
+              <RiskBadge score={getRiskScore(r, 'pit')} />
             </span>
           ))}
         </CardContent>
@@ -295,15 +291,16 @@ function Body({ d }: { d: Detail }) {
 
 /* ---------------- Scores & SAR export ---------------- */
 
-/** Point-in-time (7d trailing) score, falling back to batch when the API predates it. */
+/** Point-in-time (7d trailing closed cycles) and whole-period batch scores from one helper. */
 function scores(d: Detail) {
   const c = d.cycle
-  const hasPit = c.risk_score_pit !== undefined
   return {
-    hasPit,
-    pit: c.risk_score_pit ?? c.risk_score,
-    pitRepeat: c.pts_repeat_pit ?? c.pts_repeat,
-    pitCycles: c.account_cycles_pit ?? c.account_cycles,
+    pit: getRiskScore(c, 'pit'),
+    batch: getRiskScore(c, 'batch'),
+    pitRepeat: getRepeatPoints(c, 'pit'),
+    batchRepeat: getRepeatPoints(c, 'batch'),
+    pitCycles: getAccountCycles(c, 'pit'),
+    batchCycles: getAccountCycles(c, 'batch'),
   }
 }
 
@@ -341,10 +338,10 @@ function buildSar(d: Detail) {
 - Duration: ${fmtHours(c.duration_h)} · largest gap between steps: ${fmtHours(c.max_gap_h)}
 
 ## 2. Risk assessment
-- **Point-in-Time (7d trailing) risk score: ${s.pit} / 100**${s.hasPit ? '' : ' (point-in-time score unavailable; batch shown)'}
-${list(triggered(d, s.pitRepeat, s.pitCycles, 'trailing 7 d')).replace(/^/gm, '  ')}
-- Whole-period batch risk score: ${c.risk_score} / 100
-${list(triggered(d, c.pts_repeat, c.account_cycles, 'whole period')).replace(/^/gm, '  ')}
+- **Point-in-Time (7d trailing closed cycles) risk score: ${s.pit} / 100**
+${list(triggered(d, s.pitRepeat, s.pitCycles, 'trailing 7 d closed')).replace(/^/gm, '  ')}
+- Whole-period batch risk score: ${s.batch} / 100
+${list(triggered(d, s.batchRepeat, s.batchCycles, 'whole period')).replace(/^/gm, '  ')}
 
 ## 3. Entities & banks involved
 ${[...parties.entries()]

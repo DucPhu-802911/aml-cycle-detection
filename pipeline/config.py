@@ -1,5 +1,26 @@
 """Pipeline parameters. Defaults reproduce the original course project (RT04)."""
 from dataclasses import dataclass, field
+import os
+
+RAW_DATA_DIR_ENV = "AML_RAW_DATA_DIR"
+RAW_TRANSACTIONS_FILE = "HI-Small_Trans.csv"
+RAW_ACCOUNTS_FILE = "HI-Small_accounts.csv"
+RAW_PATTERNS_FILE = "HI-Small_Patterns.txt"
+
+
+def raw_data_dir(override: str | None = None) -> str:
+    """Resolve the read-only raw HI-Small directory from CLI override or AML_RAW_DATA_DIR."""
+    return override or os.environ.get(RAW_DATA_DIR_ENV) or "data/raw"
+
+
+def raw_file_paths(raw_dir: str | None = None) -> dict[str, str]:
+    base = raw_data_dir(raw_dir)
+    return {
+        "transactions": os.path.join(base, RAW_TRANSACTIONS_FILE),
+        "accounts": os.path.join(base, RAW_ACCOUNTS_FILE),
+        "patterns": os.path.join(base, RAW_PATTERNS_FILE),
+    }
+
 
 RAW_COLUMNS = [
     "Timestamp", "From Bank", "From Account", "To Bank", "To Account",

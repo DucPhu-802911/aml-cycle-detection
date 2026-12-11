@@ -1,4 +1,4 @@
--- Gold layer: cycle-level analytical mart with BOTH whole-period and point-in-time (trailing 7d) risk scores
+-- Gold layer: cycle-level analytical mart with BOTH whole-period batch and point-in-time (trailing 7d closed cycles, end_ts <= t) risk scores
 WITH steps AS (
     SELECT * FROM {{ ref('stg_cycle_edges') }}
 ),
@@ -58,7 +58,7 @@ base_cycles AS (
     LEFT JOIN pat p USING (cycle_key)
 ),
 c24 AS (
-    SELECT cycle_key, start_ts, unnest(path) AS acc
+    SELECT cycle_key, end_ts, unnest(path) AS acc
     FROM base_cycles
     WHERE max_gap_h <= 24
 ),
@@ -68,11 +68,11 @@ acc_batch AS (
     GROUP BY acc
 ),
 all_acc AS (
-    SELECT cycle_key, start_ts, unnest(path) AS acc
+    SELECT cycle_key, end_ts, unnest(path) AS acc
     FROM base_cycles
 ),
 member_batch AS (
-    SELECT a.cycle_key, coalesce(max(b.n), 0) AS account_cycles
+    SELECT a.cycle_key, coalesce(max(b.n), 0) AS account_cycles_batch
     FROM all_acc a
     LEFT JOIN acc_batch b USING (acc)
     GROUP BY a.cycle_key
@@ -82,8 +82,8 @@ pit_counts AS (
     FROM all_acc a
     LEFT JOIN c24 b
       ON b.acc = a.acc
-     AND b.start_ts <= a.start_ts
-     AND b.start_ts >= a.start_ts - INTERVAL 7 DAYS
+     AND b.end_ts <= a.end_ts
+     AND b.end_ts >= a.end_ts - INTERVAL 7 DAYS
     GROUP BY a.cycle_key, a.acc
 ),
 member_pit AS (
@@ -94,9 +94,9 @@ member_pit AS (
 scored AS (
     SELECT
         c.*,
-        mb.account_cycles,
+        mb.account_cycles_batch,
         mp.account_cycles_pit,
-        CASE WHEN mb.account_cycles >= 4 THEN 45 ELSE 0 END AS pts_repeat,
+        CASE WHEN mb.account_cycles_batch >= 4 THEN 45 ELSE 0 END AS pts_repeat_batch,
         CASE WHEN mp.account_cycles_pit >= 4 THEN 45 ELSE 0 END AS pts_repeat_pit,
         CASE WHEN list_contains(c.payment_formats, 'ACH') THEN 30 ELSE 0 END AS pts_ach,
         CASE WHEN c.hops = 3 THEN 15 ELSE 0 END AS pts_three_hops,
@@ -106,8 +106,11 @@ scored AS (
     JOIN member_pit mp USING (cycle_key)
 )
 SELECT
-    *,
-    pts_repeat + pts_ach + pts_three_hops + pts_fast AS risk_score,
-    pts_repeat_pit + pts_ach + pts_three_hops + pts_fast AS risk_score_pit
+    * EXCLUDE (laundering_steps, is_laundering, pattern_types),
+    pts_repeat_batch + pts_ach + pts_three_hops + pts_fast AS risk_score_batch,
+    pts_repeat_pit + pts_ach + pts_three_hops + pts_fast AS risk_score_pit,
+    laundering_steps,
+    is_laundering,
+    pattern_types
 FROM scored
 ORDER BY start_ts

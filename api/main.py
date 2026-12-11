@@ -48,27 +48,30 @@ def sensitivity():
     return service.sensitivity()
 
 
-def _filters(window, hops, min_score, payment_format, currency, min_amount, day, laundering, q):
-    return {"window": window, "hops": hops, "min_score": min_score, "payment_format": payment_format,
-            "currency": currency, "min_amount": min_amount, "day": day, "laundering": laundering, "q": q}
+def _filters(window, hops, min_score, score_mode, payment_format, currency, min_amount, day, laundering, q):
+    return {"window": window, "hops": hops, "min_score": min_score, "score_mode": score_mode,
+            "payment_format": payment_format, "currency": currency, "min_amount": min_amount,
+            "day": day, "laundering": laundering, "q": q}
 
 
 @app.get("/api/cycles")
 def cycles(window: float = Window, hops: int | None = Query(None, ge=2, le=3),
-           min_score: int | None = None, payment_format: str | None = None, currency: str | None = None,
+           min_score: int | None = None, score_mode: str = Query("pit", pattern="^(pit|batch)$"),
+           payment_format: str | None = None, currency: str | None = None,
            min_amount: float | None = None, day: str | None = None, laundering: str | None = None,
            q: str | None = None, page: int = Query(1, ge=1), page_size: int = Query(20, ge=1, le=200),
-           sort: str = "risk_score", order: str = "desc"):
-    f = _filters(window, hops, min_score, payment_format, currency, min_amount, day, laundering, q)
+           sort: str = "risk_score_pit", order: str = "desc"):
+    f = _filters(window, hops, min_score, score_mode, payment_format, currency, min_amount, day, laundering, q)
     return service.list_cycles(f, page, page_size, sort, order)
 
 
 @app.get("/api/cycles/export.csv")
 def cycles_csv(window: float = Window, hops: int | None = Query(None, ge=2, le=3),
-               min_score: int | None = None, payment_format: str | None = None, currency: str | None = None,
+               min_score: int | None = None, score_mode: str = Query("pit", pattern="^(pit|batch)$"),
+               payment_format: str | None = None, currency: str | None = None,
                min_amount: float | None = None, day: str | None = None, laundering: str | None = None,
-               q: str | None = None, sort: str = "risk_score", order: str = "desc"):
-    f = _filters(window, hops, min_score, payment_format, currency, min_amount, day, laundering, q)
+               q: str | None = None, sort: str = "risk_score_pit", order: str = "desc"):
+    f = _filters(window, hops, min_score, score_mode, payment_format, currency, min_amount, day, laundering, q)
     data = service.list_cycles(f, 1, 100_000, sort, order)["rows"]
     buf = io.StringIO()
     if data:

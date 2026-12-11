@@ -15,6 +15,7 @@ import {
   useApi,
   usePagedApi,
 } from '@/lib/api'
+import { getAccountCycles, getRiskScore } from '@/lib/risk'
 import { currencyShort, fmtAmount, fmtHours, fmtInt } from '@/lib/format'
 import { cn } from '@/lib/utils'
 import { useAppStore } from '@/stores/app-store'
@@ -66,7 +67,7 @@ export function Cycles() {
   const [minAmount, setMinAmount] = useState('')
   const [search, setSearch] = useState('')
   const [page, setPage] = useState(1)
-  const [sort, setSort] = useState('risk_score')
+  const [sort, setSort] = useState('risk_score_pit')
   const [order, setOrder] = useState<'asc' | 'desc'>('desc')
   const pageSize = 20
 
@@ -162,14 +163,15 @@ export function Cycles() {
                 <TableHeader>
                   <TableRow>
                     <TableHead>Cycle</TableHead>
-                    <SortHead col='risk_score' label='Risk' {...{ sort, order, toggleSort }} />
+                    <SortHead col='risk_score_pit' label='Risk (PIT 7d)' {...{ sort, order, toggleSort }} />
+                    <SortHead col='risk_score_batch' label='Batch' {...{ sort, order, toggleSort }} />
                     <TableHead>Path (account · bank)</TableHead>
                     <SortHead col='start_ts' label='Start' {...{ sort, order, toggleSort }} />
                     <SortHead col='duration_h' label='Duration' {...{ sort, order, toggleSort }} />
                     <SortHead col='amount_out' label='Amount out' {...{ sort, order, toggleSort }} />
                     <TableHead>Returned</TableHead>
                     <TableHead>Format</TableHead>
-                    <SortHead col='account_cycles' label='Acct cycles' {...{ sort, order, toggleSort }} />
+                    <SortHead col='account_cycles_pit' label='Acct cycles (7d)' {...{ sort, order, toggleSort }} />
                     <TableHead>Ground truth</TableHead>
                   </TableRow>
                 </TableHeader>
@@ -184,7 +186,8 @@ export function Cycles() {
                       }}
                     >
                       <TableCell><CycleLink id={r.cycle_id} /></TableCell>
-                      <TableCell><RiskBadge score={r.risk_score} /></TableCell>
+                      <TableCell><RiskBadge score={getRiskScore(r, 'pit')} /></TableCell>
+                      <TableCell className='text-xs text-muted-foreground tabular-nums'>{getRiskScore(r, 'batch')}</TableCell>
                       <TableCell>
                         <div className='flex flex-wrap items-center gap-1'>
                           {[...r.path, r.path[0]].map((a, i) => (
@@ -214,13 +217,13 @@ export function Cycles() {
                           ))}
                         </div>
                       </TableCell>
-                      <TableCell className='text-center tabular-nums'>{r.account_cycles}</TableCell>
+                      <TableCell className='text-center tabular-nums'>{getAccountCycles(r, 'pit')}</TableCell>
                       <TableCell><LabelBadge laundering={r.is_laundering} /></TableCell>
                     </TableRow>
                   ))}
                   {data.data.rows.length === 0 && (
                     <TableRow>
-                      <TableCell colSpan={10} className='py-10 text-center text-muted-foreground'>
+                      <TableCell colSpan={11} className='py-10 text-center text-muted-foreground'>
                         No cycle matches these filters.
                       </TableCell>
                     </TableRow>

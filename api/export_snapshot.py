@@ -30,7 +30,7 @@ def main_():
         "facets.json": service.cycle_facets(),
         "accounts_top.json": service.top_accounts(),
         "patterns_coverage.json": service.pattern_coverage(),
-        "cycles_default.json": service.list_cycles(default_filters, 1, 20, "risk_score", "desc"),
+        "cycles_default.json": service.list_cycles(default_filters, 1, 20, "risk_score_pit", "desc"),
         "typologies.json": service.typologies(),
         f"cycle_{featured_id}.json": service.cycle_detail(featured_id),
     }

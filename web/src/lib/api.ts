@@ -32,7 +32,7 @@ const SNAPSHOTS: Record<string, string> = {
   '/api/patterns/coverage': 'patterns_coverage.json',
   '/api/typologies': 'typologies.json',
   '/api/cycles/C3-00289': 'cycle_C3-00289.json',
-  '/api/cycles?window=24&page=1&page_size=20&sort=risk_score&order=desc':
+  '/api/cycles?window=24&page=1&page_size=20&sort=risk_score_pit&order=desc':
     'cycles_default.json',
 }
 
@@ -236,13 +236,13 @@ export type CycleRow = {
   currency_back: string
   return_ratio: number | null
   payment_formats: string[]
-  account_cycles: number
-  risk_score: number
+  account_cycles_pit: number
+  account_cycles_batch: number
+  risk_score_pit: number
+  risk_score_batch: number
   is_laundering: boolean
   pattern_types: string[]
   amount_usd?: number
-  account_cycles_pit?: number
-  risk_score_pit?: number
   start_day?: string
 }
 
@@ -274,11 +274,11 @@ export type Step = {
 
 export type CycleDetail = {
   cycle: CycleRow & {
-    pts_repeat: number
+    pts_repeat_pit: number
+    pts_repeat_batch: number
     pts_ach: number
     pts_three_hops: number
     pts_fast: number
-    pts_repeat_pit?: number
     laundering_steps: number
     start_day: string
   }
@@ -287,8 +287,9 @@ export type CycleDetail = {
     cycle_id: string
     hops: number
     start_ts: string
-    risk_score: number
-    risk_score_pit?: number
+    end_ts?: string
+    risk_score_pit: number
+    risk_score_batch: number
     is_laundering: boolean
     max_gap_h: number
   }[]
@@ -302,6 +303,8 @@ export type AccountBrief = {
   in_degree?: number
   cycles_24h: number
   max_risk: number | null
+  max_risk_pit?: number | null
+  max_risk_batch?: number | null
 }
 
 export type NetEdge = {
@@ -326,6 +329,8 @@ export type AccountDetail = {
     cycles: number
     cycles_3hop: number
     max_risk: number | null
+    max_risk_pit?: number | null
+    max_risk_batch?: number | null
     counterparties: number
     laundering_transactions: number
   }
@@ -334,11 +339,16 @@ export type AccountDetail = {
     hops: number
     path: string[]
     start_ts: string
+    end_ts?: string
     duration_h: number
     max_gap_h: number
     amount_out: number
     currency_out: string
-    risk_score: number
+    amount_usd?: number
+    account_cycles_pit?: number
+    account_cycles_batch?: number
+    risk_score_pit: number
+    risk_score_batch: number
     is_laundering: boolean
     pattern_types: string[]
   }[]
@@ -357,14 +367,12 @@ export type AccountDetail = {
 }
 
 export type AlertRow = CycleRow & {
-  pts_repeat: number
+  pts_repeat_pit: number
+  pts_repeat_batch: number
   pts_ach: number
   pts_three_hops: number
   pts_fast: number
   amount_usd?: number
-  account_cycles_pit?: number
-  pts_repeat_pit?: number
-  risk_score_pit?: number
 }
 
 export type ScoreBand = { band: string; cycles: number; precision: number }

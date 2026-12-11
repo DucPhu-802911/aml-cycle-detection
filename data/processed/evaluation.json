@@ -1,0 +1,2888 @@
+{
+  "matching_rules": {
+    "exact_cycle_attempt_match": "A detected cycle c matches a HI-Small_Patterns.txt attempt p iff the exact set of transaction IDs is identical: set(c.tx_ids) == set(p.tx_ids) (equivalent to cycle_key equality).",
+    "overlap_attempt_match": "A pattern attempt p is overlap-matched iff at least one transaction in p belongs to any detected cycle in scope: |set(p.tx_ids) & union(c.tx_ids)| >= 1.",
+    "transaction_level_match": "A transaction tx_id is flagged iff it appears in at least one detected cycle in scope. Evaluated against Is Laundering = 1 (clean denominator 4,533; raw denominator 5,177) and against each pattern typology's clean transaction set.",
+    "cycle_level_laundering": "Strict: all steps in the cycle have Is Laundering = 1 (laundering_steps == hops). Any-step: at least one step has Is Laundering = 1 (laundering_steps >= 1).",
+    "time_split_attribution": "Cycles and pattern attempts are assigned to train or test strictly by their closing day (end_day = YYYY-MM-DD of max transaction timestamp), preventing future-closure leakage."
+  },
+  "pit_bug_impact_on_hi_small": {
+    "total_cycles_72h": 4232,
+    "cycles_with_changed_pit_count_72h": 1623,
+    "cycles_with_changed_pit_score_72h": 146,
+    "cycles_with_changed_pit_count_24h": 432,
+    "cycles_with_changed_pit_score_24h": 56,
+    "cycles_24h_where_start_ts_leaked_unclosed_future_cycles": 223,
+    "cycles_24h_where_start_ts_missed_already_closed_cycles": 209
+  },
+  "full_dataset": {
+    "window_24h": {
+      "window_hours": 24,
+      "min_pit_score": 0,
+      "scope_clean_transactions": 4034373,
+      "scope_clean_laundering": 4533,
+      "detected_cycles": 1385,
+      "all_steps_laundering_cycles": 271,
+      "any_step_laundering_cycles": 332,
+      "cycle_precision_all_steps": 0.195668,
+      "cycle_precision_any_step": 0.239711,
+      "tx_vs_clean_laundering": {
+        "tp": 231,
+        "predicted": 2086,
+        "actual": 4533,
+        "precision": 0.110738,
+        "recall": 0.05096,
+        "f1": 0.069799
+      },
+      "flagged_laundering_tx_in_patterns_txt": 196,
+      "flagged_laundering_tx_unpatterned": 35,
+      "by_hops": {
+        "2_hop": {
+          "cycles": 1322,
+          "all_steps_laundering_cycles": 224,
+          "any_step_laundering_cycles": 281,
+          "cycle_precision_all_steps": 0.16944,
+          "tx_vs_clean_laundering": {
+            "tp": 216,
+            "predicted": 2063,
+            "actual": 4533,
+            "precision": 0.104702,
+            "recall": 0.047651,
+            "f1": 0.065494
+          }
+        },
+        "3_hop": {
+          "cycles": 63,
+          "all_steps_laundering_cycles": 47,
+          "any_step_laundering_cycles": 51,
+          "cycle_precision_all_steps": 0.746032,
+          "tx_vs_clean_laundering": {
+            "tp": 54,
+            "predicted": 92,
+            "actual": 4533,
+            "precision": 0.586957,
+            "recall": 0.011913,
+            "f1": 0.023351
+          }
+        }
+      },
+      "vs_cycle_attempts_all_54": {
+        "exact_tx_set_match": {
+          "tp": 6,
+          "predicted": 1385,
+          "actual": 54,
+          "precision": 0.004332,
+          "recall": 0.111111,
+          "f1": 0.008339
+        },
+        "any_tx_overlap_match": {
+          "matched_attempts": 16,
+          "total_attempts": 54,
+          "attempt_recall": 0.296296
+        }
+      },
+      "vs_cycle_attempts_2_3_hops": {
+        "exact_tx_set_match": {
+          "tp": 6,
+          "predicted": 1385,
+          "actual": 23,
+          "precision": 0.004332,
+          "recall": 0.26087,
+          "f1": 0.008523
+        },
+        "any_tx_overlap_match": {
+          "matched_attempts": 14,
+          "total_attempts": 23,
+          "attempt_recall": 0.608696
+        }
+      },
+      "by_pattern": {
+        "BIPARTITE": {
+          "attempts_total": 49,
+          "attempts_exact_match": {
+            "tp": 0,
+            "predicted": 1385,
+            "actual": 49,
+            "precision": 0.0,
+            "recall": 0.0,
+            "f1": 0.0
+          },
+          "attempts_overlap_match": {
+            "matched_attempts": 13,
+            "total_attempts": 49,
+            "attempt_recall": 0.265306,
+            "cycles_touching_pattern": 35
+          },
+          "tx_level_vs_pattern_clean_tx": {
+            "tp": 13,
+            "predicted": 2086,
+            "actual": 263,
+            "precision": 0.006232,
+            "recall": 0.04943,
+            "f1": 0.011069
+          }
+        },
+        "CYCLE": {
+          "attempts_total": 54,
+          "attempts_exact_match": {
+            "tp": 6,
+            "predicted": 1385,
+            "actual": 54,
+            "precision": 0.004332,
+            "recall": 0.111111,
+            "f1": 0.008339
+          },
+          "attempts_overlap_match": {
+            "matched_attempts": 16,
+            "total_attempts": 54,
+            "attempt_recall": 0.296296,
+            "cycles_touching_pattern": 81
+          },
+          "tx_level_vs_pattern_clean_tx": {
+            "tp": 36,
+            "predicted": 2086,
+            "actual": 287,
+            "precision": 0.017258,
+            "recall": 0.125436,
+            "f1": 0.030341
+          }
+        },
+        "FAN-IN": {
+          "attempts_total": 40,
+          "attempts_exact_match": {
+            "tp": 0,
+            "predicted": 1385,
+            "actual": 40,
+            "precision": 0.0,
+            "recall": 0.0,
+            "f1": 0.0
+          },
+          "attempts_overlap_match": {
+            "matched_attempts": 11,
+            "total_attempts": 40,
+            "attempt_recall": 0.275,
+            "cycles_touching_pattern": 53
+          },
+          "tx_level_vs_pattern_clean_tx": {
+            "tp": 17,
+            "predicted": 2086,
+            "actual": 318,
+            "precision": 0.00815,
+            "recall": 0.053459,
+            "f1": 0.014143
+          }
+        },
+        "FAN-OUT": {
+          "attempts_total": 48,
+          "attempts_exact_match": {
+            "tp": 0,
+            "predicted": 1385,
+            "actual": 48,
+            "precision": 0.0,
+            "recall": 0.0,
+            "f1": 0.0
+          },
+          "attempts_overlap_match": {
+            "matched_attempts": 15,
+            "total_attempts": 48,
+            "attempt_recall": 0.3125,
+            "cycles_touching_pattern": 53
+          },
+          "tx_level_vs_pattern_clean_tx": {
+            "tp": 19,
+            "predicted": 2086,
+            "actual": 342,
+            "precision": 0.009108,
+            "recall": 0.055556,
+            "f1": 0.015651
+          }
+        },
+        "GATHER-SCATTER": {
+          "attempts_total": 51,
+          "attempts_exact_match": {
+            "tp": 4,
+            "predicted": 1385,
+            "actual": 51,
+            "precision": 0.002888,
+            "recall": 0.078431,
+            "f1": 0.005571
+          },
+          "attempts_overlap_match": {
+            "matched_attempts": 17,
+            "total_attempts": 51,
+            "attempt_recall": 0.333333,
+            "cycles_touching_pattern": 117
+          },
+          "tx_level_vs_pattern_clean_tx": {
+            "tp": 41,
+            "predicted": 2086,
+            "actual": 705,
+            "precision": 0.019655,
+            "recall": 0.058156,
+            "f1": 0.02938
+          }
+        },
+        "RANDOM": {
+          "attempts_total": 41,
+          "attempts_exact_match": {
+            "tp": 0,
+            "predicted": 1385,
+            "actual": 41,
+            "precision": 0.0,
+            "recall": 0.0,
+            "f1": 0.0
+          },
+          "attempts_overlap_match": {
+            "matched_attempts": 12,
+            "total_attempts": 41,
+            "attempt_recall": 0.292683,
+            "cycles_touching_pattern": 33
+          },
+          "tx_level_vs_pattern_clean_tx": {
+            "tp": 14,
+            "predicted": 2086,
+            "actual": 191,
+            "precision": 0.006711,
+            "recall": 0.073298,
+            "f1": 0.012297
+          }
+        },
+        "SCATTER-GATHER": {
+          "attempts_total": 44,
+          "attempts_exact_match": {
+            "tp": 1,
+            "predicted": 1385,
+            "actual": 44,
+            "precision": 0.000722,
+            "recall": 0.022727,
+            "f1": 0.0014
+          },
+          "attempts_overlap_match": {
+            "matched_attempts": 14,
+            "total_attempts": 44,
+            "attempt_recall": 0.318182,
+            "cycles_touching_pattern": 88
+          },
+          "tx_level_vs_pattern_clean_tx": {
+            "tp": 29,
+            "predicted": 2086,
+            "actual": 626,
+            "precision": 0.013902,
+            "recall": 0.046326,
+            "f1": 0.021386
+          }
+        },
+        "STACK": {
+          "attempts_total": 43,
+          "attempts_exact_match": {
+            "tp": 5,
+            "predicted": 1385,
+            "actual": 43,
+            "precision": 0.00361,
+            "recall": 0.116279,
+            "f1": 0.007003
+          },
+          "attempts_overlap_match": {
+            "matched_attempts": 14,
+            "total_attempts": 43,
+            "attempt_recall": 0.325581,
+            "cycles_touching_pattern": 86
+          },
+          "tx_level_vs_pattern_clean_tx": {
+            "tp": 27,
+            "predicted": 2086,
+            "actual": 466,
+            "precision": 0.012943,
+            "recall": 0.05794,
+            "f1": 0.02116
+          }
+        }
+      },
+      "tx_vs_raw_laundering": {
+        "tp": 231,
+        "predicted": 2086,
+        "actual": 5177,
+        "precision": 0.110738,
+        "recall": 0.04462,
+        "f1": 0.06361
+      }
+    },
+    "window_72h": {
+      "window_hours": 72,
+      "min_pit_score": 0,
+      "scope_clean_transactions": 4034373,
+      "scope_clean_laundering": 4533,
+      "detected_cycles": 4232,
+      "all_steps_laundering_cycles": 1075,
+      "any_step_laundering_cycles": 1352,
+      "cycle_precision_all_steps": 0.254017,
+      "cycle_precision_any_step": 0.319471,
+      "tx_vs_clean_laundering": {
+        "tp": 362,
+        "predicted": 5038,
+        "actual": 4533,
+        "precision": 0.071854,
+        "recall": 0.079859,
+        "f1": 0.075645
+      },
+      "flagged_laundering_tx_in_patterns_txt": 269,
+      "flagged_laundering_tx_unpatterned": 93,
+      "by_hops": {
+        "2_hop": {
+          "cycles": 3584,
+          "all_steps_laundering_cycles": 629,
+          "any_step_laundering_cycles": 811,
+          "cycle_precision_all_steps": 0.175502,
+          "tx_vs_clean_laundering": {
+            "tp": 330,
+            "predicted": 4950,
+            "actual": 4533,
+            "precision": 0.066667,
+            "recall": 0.072799,
+            "f1": 0.069598
+          }
+        },
+        "3_hop": {
+          "cycles": 648,
+          "all_steps_laundering_cycles": 446,
+          "any_step_laundering_cycles": 541,
+          "cycle_precision_all_steps": 0.688272,
+          "tx_vs_clean_laundering": {
+            "tp": 143,
+            "predicted": 440,
+            "actual": 4533,
+            "precision": 0.325,
+            "recall": 0.031546,
+            "f1": 0.057511
+          }
+        }
+      },
+      "vs_cycle_attempts_all_54": {
+        "exact_tx_set_match": {
+          "tp": 20,
+          "predicted": 4232,
+          "actual": 54,
+          "precision": 0.004726,
+          "recall": 0.37037,
+          "f1": 0.009333
+        },
+        "any_tx_overlap_match": {
+          "matched_attempts": 24,
+          "total_attempts": 54,
+          "attempt_recall": 0.444444
+        }
+      },
+      "vs_cycle_attempts_2_3_hops": {
+        "exact_tx_set_match": {
+          "tp": 20,
+          "predicted": 4232,
+          "actual": 23,
+          "precision": 0.004726,
+          "recall": 0.869565,
+          "f1": 0.009401
+        },
+        "any_tx_overlap_match": {
+          "matched_attempts": 21,
+          "total_attempts": 23,
+          "attempt_recall": 0.913043
+        }
+      },
+      "by_pattern": {
+        "BIPARTITE": {
+          "attempts_total": 49,
+          "attempts_exact_match": {
+            "tp": 0,
+            "predicted": 4232,
+            "actual": 49,
+            "precision": 0.0,
+            "recall": 0.0,
+            "f1": 0.0
+          },
+          "attempts_overlap_match": {
+            "matched_attempts": 19,
+            "total_attempts": 49,
+            "attempt_recall": 0.387755,
+            "cycles_touching_pattern": 186
+          },
+          "tx_level_vs_pattern_clean_tx": {
+            "tp": 19,
+            "predicted": 5038,
+            "actual": 263,
+            "precision": 0.003771,
+            "recall": 0.072243,
+            "f1": 0.007168
+          }
+        },
+        "CYCLE": {
+          "attempts_total": 54,
+          "attempts_exact_match": {
+            "tp": 20,
+            "predicted": 4232,
+            "actual": 54,
+            "precision": 0.004726,
+            "recall": 0.37037,
+            "f1": 0.009333
+          },
+          "attempts_overlap_match": {
+            "matched_attempts": 24,
+            "total_attempts": 54,
+            "attempt_recall": 0.444444,
+            "cycles_touching_pattern": 355
+          },
+          "tx_level_vs_pattern_clean_tx": {
+            "tp": 57,
+            "predicted": 5038,
+            "actual": 287,
+            "precision": 0.011314,
+            "recall": 0.198606,
+            "f1": 0.021408
+          }
+        },
+        "FAN-IN": {
+          "attempts_total": 40,
+          "attempts_exact_match": {
+            "tp": 0,
+            "predicted": 4232,
+            "actual": 40,
+            "precision": 0.0,
+            "recall": 0.0,
+            "f1": 0.0
+          },
+          "attempts_overlap_match": {
+            "matched_attempts": 11,
+            "total_attempts": 40,
+            "attempt_recall": 0.275,
+            "cycles_touching_pattern": 236
+          },
+          "tx_level_vs_pattern_clean_tx": {
+            "tp": 21,
+            "predicted": 5038,
+            "actual": 318,
+            "precision": 0.004168,
+            "recall": 0.066038,
+            "f1": 0.007842
+          }
+        },
+        "FAN-OUT": {
+          "attempts_total": 48,
+          "attempts_exact_match": {
+            "tp": 0,
+            "predicted": 4232,
+            "actual": 48,
+            "precision": 0.0,
+            "recall": 0.0,
+            "f1": 0.0
+          },
+          "attempts_overlap_match": {
+            "matched_attempts": 15,
+            "total_attempts": 48,
+            "attempt_recall": 0.3125,
+            "cycles_touching_pattern": 215
+          },
+          "tx_level_vs_pattern_clean_tx": {
+            "tp": 26,
+            "predicted": 5038,
+            "actual": 342,
+            "precision": 0.005161,
+            "recall": 0.076023,
+            "f1": 0.009665
+          }
+        },
+        "GATHER-SCATTER": {
+          "attempts_total": 51,
+          "attempts_exact_match": {
+            "tp": 4,
+            "predicted": 4232,
+            "actual": 51,
+            "precision": 0.000945,
+            "recall": 0.078431,
+            "f1": 0.001868
+          },
+          "attempts_overlap_match": {
+            "matched_attempts": 18,
+            "total_attempts": 51,
+            "attempt_recall": 0.352941,
+            "cycles_touching_pattern": 460
+          },
+          "tx_level_vs_pattern_clean_tx": {
+            "tp": 59,
+            "predicted": 5038,
+            "actual": 705,
+            "precision": 0.011711,
+            "recall": 0.083688,
+            "f1": 0.020547
+          }
+        },
+        "RANDOM": {
+          "attempts_total": 41,
+          "attempts_exact_match": {
+            "tp": 0,
+            "predicted": 4232,
+            "actual": 41,
+            "precision": 0.0,
+            "recall": 0.0,
+            "f1": 0.0
+          },
+          "attempts_overlap_match": {
+            "matched_attempts": 15,
+            "total_attempts": 41,
+            "attempt_recall": 0.365854,
+            "cycles_touching_pattern": 229
+          },
+          "tx_level_vs_pattern_clean_tx": {
+            "tp": 19,
+            "predicted": 5038,
+            "actual": 191,
+            "precision": 0.003771,
+            "recall": 0.099476,
+            "f1": 0.007267
+          }
+        },
+        "SCATTER-GATHER": {
+          "attempts_total": 44,
+          "attempts_exact_match": {
+            "tp": 7,
+            "predicted": 4232,
+            "actual": 44,
+            "precision": 0.001654,
+            "recall": 0.159091,
+            "f1": 0.003274
+          },
+          "attempts_overlap_match": {
+            "matched_attempts": 15,
+            "total_attempts": 44,
+            "attempt_recall": 0.340909,
+            "cycles_touching_pattern": 403
+          },
+          "tx_level_vs_pattern_clean_tx": {
+            "tp": 35,
+            "predicted": 5038,
+            "actual": 626,
+            "precision": 0.006947,
+            "recall": 0.055911,
+            "f1": 0.012359
+          }
+        },
+        "STACK": {
+          "attempts_total": 43,
+          "attempts_exact_match": {
+            "tp": 12,
+            "predicted": 4232,
+            "actual": 43,
+            "precision": 0.002836,
+            "recall": 0.27907,
+            "f1": 0.005614
+          },
+          "attempts_overlap_match": {
+            "matched_attempts": 15,
+            "total_attempts": 43,
+            "attempt_recall": 0.348837,
+            "cycles_touching_pattern": 377
+          },
+          "tx_level_vs_pattern_clean_tx": {
+            "tp": 33,
+            "predicted": 5038,
+            "actual": 466,
+            "precision": 0.00655,
+            "recall": 0.070815,
+            "f1": 0.011991
+          }
+        }
+      },
+      "tx_vs_raw_laundering": {
+        "tp": 362,
+        "predicted": 5038,
+        "actual": 5177,
+        "precision": 0.071854,
+        "recall": 0.069925,
+        "f1": 0.070876
+      }
+    }
+  },
+  "time_splits": {
+    "primary_all_18_calendar_days_60_40": {
+      "split_name": "all_18_calendar_days_60_40",
+      "train_days": [
+        "2022-09-01",
+        "2022-09-02",
+        "2022-09-03",
+        "2022-09-04",
+        "2022-09-05",
+        "2022-09-06",
+        "2022-09-07",
+        "2022-09-08",
+        "2022-09-09",
+        "2022-09-10",
+        "2022-09-11"
+      ],
+      "test_days": [
+        "2022-09-12",
+        "2022-09-13",
+        "2022-09-14",
+        "2022-09-15",
+        "2022-09-16",
+        "2022-09-17",
+        "2022-09-18"
+      ],
+      "train_day_fraction": 0.6111,
+      "test_day_fraction": 0.3889,
+      "train_clean_transactions": 4033923,
+      "train_clean_laundering": 4112,
+      "test_clean_transactions": 450,
+      "test_clean_laundering": 421,
+      "window_tuning_on_train": {
+        "chosen_window_hours_by_tx_f1": 72,
+        "chosen_window_hours_by_cycle_exact_f1": 2,
+        "train_sweep_sample": [
+          {
+            "window_hours": 1,
+            "detected_cycles": 44,
+            "tx_f1": 0.009542,
+            "tx_precision": 0.25,
+            "tx_recall": 0.004864,
+            "cycle_exact_f1": 0.0
+          },
+          {
+            "window_hours": 2,
+            "detected_cycles": 100,
+            "tx_f1": 0.022326,
+            "tx_precision": 0.255319,
+            "tx_recall": 0.011673,
+            "cycle_exact_f1": 0.013793
+          },
+          {
+            "window_hours": 4,
+            "detected_cycles": 213,
+            "tx_f1": 0.034667,
+            "tx_precision": 0.201031,
+            "tx_recall": 0.018969,
+            "cycle_exact_f1": 0.007752
+          },
+          {
+            "window_hours": 6,
+            "detected_cycles": 319,
+            "tx_f1": 0.041898,
+            "tx_precision": 0.173145,
+            "tx_recall": 0.023833,
+            "cycle_exact_f1": 0.005495
+          },
+          {
+            "window_hours": 12,
+            "detected_cycles": 660,
+            "tx_f1": 0.060933,
+            "tx_precision": 0.147114,
+            "tx_recall": 0.038424,
+            "cycle_exact_f1": 0.005674
+          },
+          {
+            "window_hours": 24,
+            "detected_cycles": 1379,
+            "tx_f1": 0.071429,
+            "tx_precision": 0.106455,
+            "tx_recall": 0.053745,
+            "cycle_exact_f1": 0.008427
+          },
+          {
+            "window_hours": 48,
+            "detected_cycles": 2794,
+            "tx_f1": 0.074984,
+            "tx_precision": 0.079125,
+            "tx_recall": 0.071255,
+            "cycle_exact_f1": 0.008454
+          },
+          {
+            "window_hours": 72,
+            "detected_cycles": 4195,
+            "tx_f1": 0.07555,
+            "tx_precision": 0.068711,
+            "tx_recall": 0.083901,
+            "cycle_exact_f1": 0.008962
+          }
+        ]
+      },
+      "test_evaluation_at_chosen_tx_window": {
+        "window_hours": 72,
+        "min_pit_score": 0,
+        "scope_clean_transactions": 450,
+        "scope_clean_laundering": 421,
+        "detected_cycles": 37,
+        "all_steps_laundering_cycles": 37,
+        "any_step_laundering_cycles": 37,
+        "cycle_precision_all_steps": 1.0,
+        "cycle_precision_any_step": 1.0,
+        "tx_vs_clean_laundering": {
+          "tp": 16,
+          "predicted": 16,
+          "actual": 421,
+          "precision": 1.0,
+          "recall": 0.038005,
+          "f1": 0.073227
+        },
+        "flagged_laundering_tx_in_patterns_txt": 46,
+        "flagged_laundering_tx_unpatterned": 0,
+        "by_hops": {
+          "2_hop": {
+            "cycles": 30,
+            "all_steps_laundering_cycles": 30,
+            "any_step_laundering_cycles": 30,
+            "cycle_precision_all_steps": 1.0,
+            "tx_vs_clean_laundering": {
+              "tp": 14,
+              "predicted": 14,
+              "actual": 421,
+              "precision": 1.0,
+              "recall": 0.033254,
+              "f1": 0.064368
+            }
+          },
+          "3_hop": {
+            "cycles": 7,
+            "all_steps_laundering_cycles": 7,
+            "any_step_laundering_cycles": 7,
+            "cycle_precision_all_steps": 1.0,
+            "tx_vs_clean_laundering": {
+              "tp": 4,
+              "predicted": 4,
+              "actual": 421,
+              "precision": 1.0,
+              "recall": 0.009501,
+              "f1": 0.018824
+            }
+          }
+        },
+        "vs_cycle_attempts_all_54": {
+          "exact_tx_set_match": {
+            "tp": 1,
+            "predicted": 37,
+            "actual": 9,
+            "precision": 0.027027,
+            "recall": 0.111111,
+            "f1": 0.043478
+          },
+          "any_tx_overlap_match": {
+            "matched_attempts": 1,
+            "total_attempts": 9,
+            "attempt_recall": 0.111111
+          }
+        },
+        "vs_cycle_attempts_2_3_hops": {
+          "exact_tx_set_match": {
+            "tp": 1,
+            "predicted": 37,
+            "actual": 1,
+            "precision": 0.027027,
+            "recall": 1.0,
+            "f1": 0.052632
+          },
+          "any_tx_overlap_match": {
+            "matched_attempts": 1,
+            "total_attempts": 1,
+            "attempt_recall": 1.0
+          }
+        },
+        "by_pattern": {
+          "BIPARTITE": {
+            "attempts_total": 3,
+            "attempts_exact_match": {
+              "tp": 0,
+              "predicted": 37,
+              "actual": 3,
+              "precision": 0.0,
+              "recall": 0.0,
+              "f1": 0.0
+            },
+            "attempts_overlap_match": {
+              "matched_attempts": 2,
+              "total_attempts": 3,
+              "attempt_recall": 0.666667,
+              "cycles_touching_pattern": 5
+            },
+            "tx_level_vs_pattern_clean_tx": {
+              "tp": 2,
+              "predicted": 46,
+              "actual": 11,
+              "precision": 0.043478,
+              "recall": 0.181818,
+              "f1": 0.070175
+            }
+          },
+          "CYCLE": {
+            "attempts_total": 9,
+            "attempts_exact_match": {
+              "tp": 1,
+              "predicted": 37,
+              "actual": 9,
+              "precision": 0.027027,
+              "recall": 0.111111,
+              "f1": 0.043478
+            },
+            "attempts_overlap_match": {
+              "matched_attempts": 1,
+              "total_attempts": 9,
+              "attempt_recall": 0.111111,
+              "cycles_touching_pattern": 1
+            },
+            "tx_level_vs_pattern_clean_tx": {
+              "tp": 3,
+              "predicted": 46,
+              "actual": 72,
+              "precision": 0.065217,
+              "recall": 0.041667,
+              "f1": 0.050847
+            }
+          },
+          "FAN-IN": {
+            "attempts_total": 9,
+            "attempts_exact_match": {
+              "tp": 0,
+              "predicted": 37,
+              "actual": 9,
+              "precision": 0.0,
+              "recall": 0.0,
+              "f1": 0.0
+            },
+            "attempts_overlap_match": {
+              "matched_attempts": 0,
+              "total_attempts": 9,
+              "attempt_recall": 0.0,
+              "cycles_touching_pattern": 0
+            },
+            "tx_level_vs_pattern_clean_tx": {
+              "tp": 0,
+              "predicted": 46,
+              "actual": 94,
+              "precision": 0.0,
+              "recall": 0.0,
+              "f1": 0.0
+            }
+          },
+          "FAN-OUT": {
+            "attempts_total": 7,
+            "attempts_exact_match": {
+              "tp": 0,
+              "predicted": 37,
+              "actual": 7,
+              "precision": 0.0,
+              "recall": 0.0,
+              "f1": 0.0
+            },
+            "attempts_overlap_match": {
+              "matched_attempts": 0,
+              "total_attempts": 7,
+              "attempt_recall": 0.0,
+              "cycles_touching_pattern": 0
+            },
+            "tx_level_vs_pattern_clean_tx": {
+              "tp": 0,
+              "predicted": 46,
+              "actual": 80,
+              "precision": 0.0,
+              "recall": 0.0,
+              "f1": 0.0
+            }
+          },
+          "GATHER-SCATTER": {
+            "attempts_total": 21,
+            "attempts_exact_match": {
+              "tp": 0,
+              "predicted": 37,
+              "actual": 21,
+              "precision": 0.0,
+              "recall": 0.0,
+              "f1": 0.0
+            },
+            "attempts_overlap_match": {
+              "matched_attempts": 2,
+              "total_attempts": 21,
+              "attempt_recall": 0.095238,
+              "cycles_touching_pattern": 12
+            },
+            "tx_level_vs_pattern_clean_tx": {
+              "tp": 7,
+              "predicted": 46,
+              "actual": 350,
+              "precision": 0.152174,
+              "recall": 0.02,
+              "f1": 0.035354
+            }
+          },
+          "RANDOM": {
+            "attempts_total": 7,
+            "attempts_exact_match": {
+              "tp": 0,
+              "predicted": 37,
+              "actual": 7,
+              "precision": 0.0,
+              "recall": 0.0,
+              "f1": 0.0
+            },
+            "attempts_overlap_match": {
+              "matched_attempts": 0,
+              "total_attempts": 7,
+              "attempt_recall": 0.0,
+              "cycles_touching_pattern": 0
+            },
+            "tx_level_vs_pattern_clean_tx": {
+              "tp": 0,
+              "predicted": 46,
+              "actual": 59,
+              "precision": 0.0,
+              "recall": 0.0,
+              "f1": 0.0
+            }
+          },
+          "SCATTER-GATHER": {
+            "attempts_total": 10,
+            "attempts_exact_match": {
+              "tp": 0,
+              "predicted": 37,
+              "actual": 10,
+              "precision": 0.0,
+              "recall": 0.0,
+              "f1": 0.0
+            },
+            "attempts_overlap_match": {
+              "matched_attempts": 1,
+              "total_attempts": 10,
+              "attempt_recall": 0.1,
+              "cycles_touching_pattern": 1
+            },
+            "tx_level_vs_pattern_clean_tx": {
+              "tp": 1,
+              "predicted": 46,
+              "actual": 192,
+              "precision": 0.021739,
+              "recall": 0.005208,
+              "f1": 0.008403
+            }
+          },
+          "STACK": {
+            "attempts_total": 6,
+            "attempts_exact_match": {
+              "tp": 3,
+              "predicted": 37,
+              "actual": 6,
+              "precision": 0.081081,
+              "recall": 0.5,
+              "f1": 0.139535
+            },
+            "attempts_overlap_match": {
+              "matched_attempts": 3,
+              "total_attempts": 6,
+              "attempt_recall": 0.5,
+              "cycles_touching_pattern": 20
+            },
+            "tx_level_vs_pattern_clean_tx": {
+              "tp": 6,
+              "predicted": 46,
+              "actual": 40,
+              "precision": 0.130435,
+              "recall": 0.15,
+              "f1": 0.139535
+            }
+          }
+        }
+      },
+      "test_evaluation_at_chosen_cycle_window": {
+        "window_hours": 2,
+        "min_pit_score": 0,
+        "scope_clean_transactions": 450,
+        "scope_clean_laundering": 421,
+        "detected_cycles": 1,
+        "all_steps_laundering_cycles": 1,
+        "any_step_laundering_cycles": 1,
+        "cycle_precision_all_steps": 1.0,
+        "cycle_precision_any_step": 1.0,
+        "tx_vs_clean_laundering": {
+          "tp": 2,
+          "predicted": 2,
+          "actual": 421,
+          "precision": 1.0,
+          "recall": 0.004751,
+          "f1": 0.009456
+        },
+        "flagged_laundering_tx_in_patterns_txt": 2,
+        "flagged_laundering_tx_unpatterned": 0,
+        "by_hops": {
+          "2_hop": {
+            "cycles": 1,
+            "all_steps_laundering_cycles": 1,
+            "any_step_laundering_cycles": 1,
+            "cycle_precision_all_steps": 1.0,
+            "tx_vs_clean_laundering": {
+              "tp": 2,
+              "predicted": 2,
+              "actual": 421,
+              "precision": 1.0,
+              "recall": 0.004751,
+              "f1": 0.009456
+            }
+          },
+          "3_hop": {
+            "cycles": 0,
+            "all_steps_laundering_cycles": 0,
+            "any_step_laundering_cycles": 0,
+            "cycle_precision_all_steps": 0.0,
+            "tx_vs_clean_laundering": {
+              "tp": 0,
+              "predicted": 0,
+              "actual": 421,
+              "precision": 0.0,
+              "recall": 0.0,
+              "f1": 0.0
+            }
+          }
+        },
+        "vs_cycle_attempts_all_54": {
+          "exact_tx_set_match": {
+            "tp": 0,
+            "predicted": 1,
+            "actual": 9,
+            "precision": 0.0,
+            "recall": 0.0,
+            "f1": 0.0
+          },
+          "any_tx_overlap_match": {
+            "matched_attempts": 0,
+            "total_attempts": 9,
+            "attempt_recall": 0.0
+          }
+        },
+        "vs_cycle_attempts_2_3_hops": {
+          "exact_tx_set_match": {
+            "tp": 0,
+            "predicted": 1,
+            "actual": 1,
+            "precision": 0.0,
+            "recall": 0.0,
+            "f1": 0.0
+          },
+          "any_tx_overlap_match": {
+            "matched_attempts": 0,
+            "total_attempts": 1,
+            "attempt_recall": 0.0
+          }
+        },
+        "by_pattern": {
+          "BIPARTITE": {
+            "attempts_total": 3,
+            "attempts_exact_match": {
+              "tp": 0,
+              "predicted": 1,
+              "actual": 3,
+              "precision": 0.0,
+              "recall": 0.0,
+              "f1": 0.0
+            },
+            "attempts_overlap_match": {
+              "matched_attempts": 0,
+              "total_attempts": 3,
+              "attempt_recall": 0.0,
+              "cycles_touching_pattern": 0
+            },
+            "tx_level_vs_pattern_clean_tx": {
+              "tp": 0,
+              "predicted": 2,
+              "actual": 11,
+              "precision": 0.0,
+              "recall": 0.0,
+              "f1": 0.0
+            }
+          },
+          "CYCLE": {
+            "attempts_total": 9,
+            "attempts_exact_match": {
+              "tp": 0,
+              "predicted": 1,
+              "actual": 9,
+              "precision": 0.0,
+              "recall": 0.0,
+              "f1": 0.0
+            },
+            "attempts_overlap_match": {
+              "matched_attempts": 0,
+              "total_attempts": 9,
+              "attempt_recall": 0.0,
+              "cycles_touching_pattern": 0
+            },
+            "tx_level_vs_pattern_clean_tx": {
+              "tp": 0,
+              "predicted": 2,
+              "actual": 72,
+              "precision": 0.0,
+              "recall": 0.0,
+              "f1": 0.0
+            }
+          },
+          "FAN-IN": {
+            "attempts_total": 9,
+            "attempts_exact_match": {
+              "tp": 0,
+              "predicted": 1,
+              "actual": 9,
+              "precision": 0.0,
+              "recall": 0.0,
+              "f1": 0.0
+            },
+            "attempts_overlap_match": {
+              "matched_attempts": 0,
+              "total_attempts": 9,
+              "attempt_recall": 0.0,
+              "cycles_touching_pattern": 0
+            },
+            "tx_level_vs_pattern_clean_tx": {
+              "tp": 0,
+              "predicted": 2,
+              "actual": 94,
+              "precision": 0.0,
+              "recall": 0.0,
+              "f1": 0.0
+            }
+          },
+          "FAN-OUT": {
+            "attempts_total": 7,
+            "attempts_exact_match": {
+              "tp": 0,
+              "predicted": 1,
+              "actual": 7,
+              "precision": 0.0,
+              "recall": 0.0,
+              "f1": 0.0
+            },
+            "attempts_overlap_match": {
+              "matched_attempts": 0,
+              "total_attempts": 7,
+              "attempt_recall": 0.0,
+              "cycles_touching_pattern": 0
+            },
+            "tx_level_vs_pattern_clean_tx": {
+              "tp": 0,
+              "predicted": 2,
+              "actual": 80,
+              "precision": 0.0,
+              "recall": 0.0,
+              "f1": 0.0
+            }
+          },
+          "GATHER-SCATTER": {
+            "attempts_total": 21,
+            "attempts_exact_match": {
+              "tp": 0,
+              "predicted": 1,
+              "actual": 21,
+              "precision": 0.0,
+              "recall": 0.0,
+              "f1": 0.0
+            },
+            "attempts_overlap_match": {
+              "matched_attempts": 0,
+              "total_attempts": 21,
+              "attempt_recall": 0.0,
+              "cycles_touching_pattern": 0
+            },
+            "tx_level_vs_pattern_clean_tx": {
+              "tp": 0,
+              "predicted": 2,
+              "actual": 350,
+              "precision": 0.0,
+              "recall": 0.0,
+              "f1": 0.0
+            }
+          },
+          "RANDOM": {
+            "attempts_total": 7,
+            "attempts_exact_match": {
+              "tp": 0,
+              "predicted": 1,
+              "actual": 7,
+              "precision": 0.0,
+              "recall": 0.0,
+              "f1": 0.0
+            },
+            "attempts_overlap_match": {
+              "matched_attempts": 0,
+              "total_attempts": 7,
+              "attempt_recall": 0.0,
+              "cycles_touching_pattern": 0
+            },
+            "tx_level_vs_pattern_clean_tx": {
+              "tp": 0,
+              "predicted": 2,
+              "actual": 59,
+              "precision": 0.0,
+              "recall": 0.0,
+              "f1": 0.0
+            }
+          },
+          "SCATTER-GATHER": {
+            "attempts_total": 10,
+            "attempts_exact_match": {
+              "tp": 0,
+              "predicted": 1,
+              "actual": 10,
+              "precision": 0.0,
+              "recall": 0.0,
+              "f1": 0.0
+            },
+            "attempts_overlap_match": {
+              "matched_attempts": 0,
+              "total_attempts": 10,
+              "attempt_recall": 0.0,
+              "cycles_touching_pattern": 0
+            },
+            "tx_level_vs_pattern_clean_tx": {
+              "tp": 0,
+              "predicted": 2,
+              "actual": 192,
+              "precision": 0.0,
+              "recall": 0.0,
+              "f1": 0.0
+            }
+          },
+          "STACK": {
+            "attempts_total": 6,
+            "attempts_exact_match": {
+              "tp": 1,
+              "predicted": 1,
+              "actual": 6,
+              "precision": 1.0,
+              "recall": 0.166667,
+              "f1": 0.285714
+            },
+            "attempts_overlap_match": {
+              "matched_attempts": 1,
+              "total_attempts": 6,
+              "attempt_recall": 0.166667,
+              "cycles_touching_pattern": 1
+            },
+            "tx_level_vs_pattern_clean_tx": {
+              "tp": 2,
+              "predicted": 2,
+              "actual": 40,
+              "precision": 1.0,
+              "recall": 0.05,
+              "f1": 0.095238
+            }
+          }
+        }
+      },
+      "test_evaluation_at_fixed_24h": {
+        "window_hours": 24,
+        "min_pit_score": 0,
+        "scope_clean_transactions": 450,
+        "scope_clean_laundering": 421,
+        "detected_cycles": 6,
+        "all_steps_laundering_cycles": 6,
+        "any_step_laundering_cycles": 6,
+        "cycle_precision_all_steps": 1.0,
+        "cycle_precision_any_step": 1.0,
+        "tx_vs_clean_laundering": {
+          "tp": 9,
+          "predicted": 9,
+          "actual": 421,
+          "precision": 1.0,
+          "recall": 0.021378,
+          "f1": 0.04186
+        },
+        "flagged_laundering_tx_in_patterns_txt": 11,
+        "flagged_laundering_tx_unpatterned": 0,
+        "by_hops": {
+          "2_hop": {
+            "cycles": 6,
+            "all_steps_laundering_cycles": 6,
+            "any_step_laundering_cycles": 6,
+            "cycle_precision_all_steps": 1.0,
+            "tx_vs_clean_laundering": {
+              "tp": 9,
+              "predicted": 9,
+              "actual": 421,
+              "precision": 1.0,
+              "recall": 0.021378,
+              "f1": 0.04186
+            }
+          },
+          "3_hop": {
+            "cycles": 0,
+            "all_steps_laundering_cycles": 0,
+            "any_step_laundering_cycles": 0,
+            "cycle_precision_all_steps": 0.0,
+            "tx_vs_clean_laundering": {
+              "tp": 0,
+              "predicted": 0,
+              "actual": 421,
+              "precision": 0.0,
+              "recall": 0.0,
+              "f1": 0.0
+            }
+          }
+        },
+        "vs_cycle_attempts_all_54": {
+          "exact_tx_set_match": {
+            "tp": 0,
+            "predicted": 6,
+            "actual": 9,
+            "precision": 0.0,
+            "recall": 0.0,
+            "f1": 0.0
+          },
+          "any_tx_overlap_match": {
+            "matched_attempts": 0,
+            "total_attempts": 9,
+            "attempt_recall": 0.0
+          }
+        },
+        "vs_cycle_attempts_2_3_hops": {
+          "exact_tx_set_match": {
+            "tp": 0,
+            "predicted": 6,
+            "actual": 1,
+            "precision": 0.0,
+            "recall": 0.0,
+            "f1": 0.0
+          },
+          "any_tx_overlap_match": {
+            "matched_attempts": 0,
+            "total_attempts": 1,
+            "attempt_recall": 0.0
+          }
+        },
+        "by_pattern": {
+          "BIPARTITE": {
+            "attempts_total": 3,
+            "attempts_exact_match": {
+              "tp": 0,
+              "predicted": 6,
+              "actual": 3,
+              "precision": 0.0,
+              "recall": 0.0,
+              "f1": 0.0
+            },
+            "attempts_overlap_match": {
+              "matched_attempts": 1,
+              "total_attempts": 3,
+              "attempt_recall": 0.333333,
+              "cycles_touching_pattern": 1
+            },
+            "tx_level_vs_pattern_clean_tx": {
+              "tp": 1,
+              "predicted": 11,
+              "actual": 11,
+              "precision": 0.090909,
+              "recall": 0.090909,
+              "f1": 0.090909
+            }
+          },
+          "CYCLE": {
+            "attempts_total": 9,
+            "attempts_exact_match": {
+              "tp": 0,
+              "predicted": 6,
+              "actual": 9,
+              "precision": 0.0,
+              "recall": 0.0,
+              "f1": 0.0
+            },
+            "attempts_overlap_match": {
+              "matched_attempts": 0,
+              "total_attempts": 9,
+              "attempt_recall": 0.0,
+              "cycles_touching_pattern": 0
+            },
+            "tx_level_vs_pattern_clean_tx": {
+              "tp": 0,
+              "predicted": 11,
+              "actual": 72,
+              "precision": 0.0,
+              "recall": 0.0,
+              "f1": 0.0
+            }
+          },
+          "FAN-IN": {
+            "attempts_total": 9,
+            "attempts_exact_match": {
+              "tp": 0,
+              "predicted": 6,
+              "actual": 9,
+              "precision": 0.0,
+              "recall": 0.0,
+              "f1": 0.0
+            },
+            "attempts_overlap_match": {
+              "matched_attempts": 0,
+              "total_attempts": 9,
+              "attempt_recall": 0.0,
+              "cycles_touching_pattern": 0
+            },
+            "tx_level_vs_pattern_clean_tx": {
+              "tp": 0,
+              "predicted": 11,
+              "actual": 94,
+              "precision": 0.0,
+              "recall": 0.0,
+              "f1": 0.0
+            }
+          },
+          "FAN-OUT": {
+            "attempts_total": 7,
+            "attempts_exact_match": {
+              "tp": 0,
+              "predicted": 6,
+              "actual": 7,
+              "precision": 0.0,
+              "recall": 0.0,
+              "f1": 0.0
+            },
+            "attempts_overlap_match": {
+              "matched_attempts": 0,
+              "total_attempts": 7,
+              "attempt_recall": 0.0,
+              "cycles_touching_pattern": 0
+            },
+            "tx_level_vs_pattern_clean_tx": {
+              "tp": 0,
+              "predicted": 11,
+              "actual": 80,
+              "precision": 0.0,
+              "recall": 0.0,
+              "f1": 0.0
+            }
+          },
+          "GATHER-SCATTER": {
+            "attempts_total": 21,
+            "attempts_exact_match": {
+              "tp": 0,
+              "predicted": 6,
+              "actual": 21,
+              "precision": 0.0,
+              "recall": 0.0,
+              "f1": 0.0
+            },
+            "attempts_overlap_match": {
+              "matched_attempts": 2,
+              "total_attempts": 21,
+              "attempt_recall": 0.095238,
+              "cycles_touching_pattern": 2
+            },
+            "tx_level_vs_pattern_clean_tx": {
+              "tp": 4,
+              "predicted": 11,
+              "actual": 350,
+              "precision": 0.363636,
+              "recall": 0.011429,
+              "f1": 0.022161
+            }
+          },
+          "RANDOM": {
+            "attempts_total": 7,
+            "attempts_exact_match": {
+              "tp": 0,
+              "predicted": 6,
+              "actual": 7,
+              "precision": 0.0,
+              "recall": 0.0,
+              "f1": 0.0
+            },
+            "attempts_overlap_match": {
+              "matched_attempts": 0,
+              "total_attempts": 7,
+              "attempt_recall": 0.0,
+              "cycles_touching_pattern": 0
+            },
+            "tx_level_vs_pattern_clean_tx": {
+              "tp": 0,
+              "predicted": 11,
+              "actual": 59,
+              "precision": 0.0,
+              "recall": 0.0,
+              "f1": 0.0
+            }
+          },
+          "SCATTER-GATHER": {
+            "attempts_total": 10,
+            "attempts_exact_match": {
+              "tp": 0,
+              "predicted": 6,
+              "actual": 10,
+              "precision": 0.0,
+              "recall": 0.0,
+              "f1": 0.0
+            },
+            "attempts_overlap_match": {
+              "matched_attempts": 0,
+              "total_attempts": 10,
+              "attempt_recall": 0.0,
+              "cycles_touching_pattern": 0
+            },
+            "tx_level_vs_pattern_clean_tx": {
+              "tp": 0,
+              "predicted": 11,
+              "actual": 192,
+              "precision": 0.0,
+              "recall": 0.0,
+              "f1": 0.0
+            }
+          },
+          "STACK": {
+            "attempts_total": 6,
+            "attempts_exact_match": {
+              "tp": 1,
+              "predicted": 6,
+              "actual": 6,
+              "precision": 0.166667,
+              "recall": 0.166667,
+              "f1": 0.166667
+            },
+            "attempts_overlap_match": {
+              "matched_attempts": 3,
+              "total_attempts": 6,
+              "attempt_recall": 0.5,
+              "cycles_touching_pattern": 4
+            },
+            "tx_level_vs_pattern_clean_tx": {
+              "tp": 4,
+              "predicted": 11,
+              "actual": 40,
+              "precision": 0.363636,
+              "recall": 0.1,
+              "f1": 0.156863
+            }
+          }
+        }
+      },
+      "pit_score_threshold_tuning_at_24h": {
+        "window_hours": 24,
+        "train_laundering_cycles_in_pool": 265,
+        "test_laundering_cycles_in_pool": 6,
+        "chosen_min_pit_score_for_cycle_f1": 60,
+        "train_at_chosen_cycle_tau": {
+          "min_pit_score": 60,
+          "train_cycle_prf": {
+            "tp": 245,
+            "predicted": 278,
+            "actual": 265,
+            "precision": 0.881295,
+            "recall": 0.924528,
+            "f1": 0.902394
+          },
+          "train_tx_prf": {
+            "tp": 162,
+            "predicted": 181,
+            "actual": 4112,
+            "precision": 0.895028,
+            "recall": 0.039397,
+            "f1": 0.075472
+          }
+        },
+        "test_at_chosen_cycle_tau": {
+          "cycle_prf_within_pool": {
+            "tp": 6,
+            "predicted": 6,
+            "actual": 6,
+            "precision": 1.0,
+            "recall": 1.0,
+            "f1": 1.0
+          },
+          "tx_vs_clean_laundering": {
+            "tp": 9,
+            "predicted": 9,
+            "actual": 421,
+            "precision": 1.0,
+            "recall": 0.021378,
+            "f1": 0.04186
+          },
+          "vs_cycle_attempts_all": {
+            "tp": 0,
+            "predicted": 6,
+            "actual": 9,
+            "precision": 0.0,
+            "recall": 0.0,
+            "f1": 0.0
+          }
+        },
+        "chosen_min_pit_score_for_tx_f1": 45,
+        "test_at_chosen_tx_tau": {
+          "cycle_prf_within_pool": {
+            "tp": 6,
+            "predicted": 6,
+            "actual": 6,
+            "precision": 1.0,
+            "recall": 1.0,
+            "f1": 1.0
+          },
+          "tx_vs_clean_laundering": {
+            "tp": 9,
+            "predicted": 9,
+            "actual": 421,
+            "precision": 1.0,
+            "recall": 0.021378,
+            "f1": 0.04186
+          },
+          "vs_cycle_attempts_all": {
+            "tp": 0,
+            "predicted": 6,
+            "actual": 9,
+            "precision": 0.0,
+            "recall": 0.0,
+            "f1": 0.0
+          }
+        },
+        "test_at_fixed_high_band_75": {
+          "cycle_prf_within_pool": {
+            "tp": 6,
+            "predicted": 6,
+            "actual": 6,
+            "precision": 1.0,
+            "recall": 1.0,
+            "f1": 1.0
+          },
+          "tx_vs_clean_laundering": {
+            "tp": 9,
+            "predicted": 9,
+            "actual": 421,
+            "precision": 1.0,
+            "recall": 0.021378,
+            "f1": 0.04186
+          }
+        }
+      },
+      "pit_score_threshold_tuning_at_chosen_tx_window": {
+        "window_hours": 72,
+        "train_laundering_cycles_in_pool": 1038,
+        "test_laundering_cycles_in_pool": 37,
+        "chosen_min_pit_score_for_cycle_f1": 60,
+        "train_at_chosen_cycle_tau": {
+          "min_pit_score": 60,
+          "train_cycle_prf": {
+            "tp": 989,
+            "predicted": 1163,
+            "actual": 1038,
+            "precision": 0.850387,
+            "recall": 0.952794,
+            "f1": 0.898682
+          },
+          "train_tx_prf": {
+            "tp": 200,
+            "predicted": 227,
+            "actual": 4112,
+            "precision": 0.881057,
+            "recall": 0.048638,
+            "f1": 0.092187
+          }
+        },
+        "test_at_chosen_cycle_tau": {
+          "cycle_prf_within_pool": {
+            "tp": 36,
+            "predicted": 36,
+            "actual": 37,
+            "precision": 1.0,
+            "recall": 0.972973,
+            "f1": 0.986301
+          },
+          "tx_vs_clean_laundering": {
+            "tp": 14,
+            "predicted": 14,
+            "actual": 421,
+            "precision": 1.0,
+            "recall": 0.033254,
+            "f1": 0.064368
+          },
+          "vs_cycle_attempts_all": {
+            "tp": 0,
+            "predicted": 36,
+            "actual": 9,
+            "precision": 0.0,
+            "recall": 0.0,
+            "f1": 0.0
+          }
+        },
+        "chosen_min_pit_score_for_tx_f1": 45,
+        "test_at_chosen_tx_tau": {
+          "cycle_prf_within_pool": {
+            "tp": 37,
+            "predicted": 37,
+            "actual": 37,
+            "precision": 1.0,
+            "recall": 1.0,
+            "f1": 1.0
+          },
+          "tx_vs_clean_laundering": {
+            "tp": 16,
+            "predicted": 16,
+            "actual": 421,
+            "precision": 1.0,
+            "recall": 0.038005,
+            "f1": 0.073227
+          },
+          "vs_cycle_attempts_all": {
+            "tp": 1,
+            "predicted": 37,
+            "actual": 9,
+            "precision": 0.027027,
+            "recall": 0.111111,
+            "f1": 0.043478
+          }
+        },
+        "test_at_fixed_high_band_75": {
+          "cycle_prf_within_pool": {
+            "tp": 36,
+            "predicted": 36,
+            "actual": 37,
+            "precision": 1.0,
+            "recall": 0.972973,
+            "f1": 0.986301
+          },
+          "tx_vs_clean_laundering": {
+            "tp": 14,
+            "predicted": 14,
+            "actual": 421,
+            "precision": 1.0,
+            "recall": 0.033254,
+            "f1": 0.064368
+          }
+        }
+      }
+    },
+    "sensitivity_active_10_days_60_40": {
+      "split_name": "active_10_days_60_40",
+      "train_days": [
+        "2022-09-01",
+        "2022-09-02",
+        "2022-09-03",
+        "2022-09-04",
+        "2022-09-05",
+        "2022-09-06"
+      ],
+      "test_days": [
+        "2022-09-07",
+        "2022-09-08",
+        "2022-09-09",
+        "2022-09-10"
+      ],
+      "train_day_fraction": 0.6,
+      "test_day_fraction": 0.4,
+      "train_clean_transactions": 2424605,
+      "train_clean_laundering": 2134,
+      "test_clean_transactions": 1609053,
+      "test_clean_laundering": 1747,
+      "window_tuning_on_train": {
+        "chosen_window_hours_by_tx_f1": 30,
+        "chosen_window_hours_by_cycle_exact_f1": 2,
+        "train_sweep_sample": [
+          {
+            "window_hours": 1,
+            "detected_cycles": 20,
+            "tx_f1": 0.009204,
+            "tx_precision": 0.25641,
+            "tx_recall": 0.004686,
+            "cycle_exact_f1": 0.0
+          },
+          {
+            "window_hours": 2,
+            "detected_cycles": 54,
+            "tx_f1": 0.024118,
+            "tx_precision": 0.257143,
+            "tx_recall": 0.012652,
+            "cycle_exact_f1": 0.026667
+          },
+          {
+            "window_hours": 4,
+            "detected_cycles": 128,
+            "tx_f1": 0.034628,
+            "tx_precision": 0.175214,
+            "tx_recall": 0.019213,
+            "cycle_exact_f1": 0.013423
+          },
+          {
+            "window_hours": 6,
+            "detected_cycles": 183,
+            "tx_f1": 0.043796,
+            "tx_precision": 0.162651,
+            "tx_recall": 0.025305,
+            "cycle_exact_f1": 0.009804
+          },
+          {
+            "window_hours": 12,
+            "detected_cycles": 393,
+            "tx_f1": 0.069289,
+            "tx_precision": 0.150706,
+            "tx_recall": 0.044986,
+            "cycle_exact_f1": 0.004831
+          },
+          {
+            "window_hours": 24,
+            "detected_cycles": 827,
+            "tx_f1": 0.079096,
+            "tx_precision": 0.108218,
+            "tx_recall": 0.062324,
+            "cycle_exact_f1": 0.009434
+          },
+          {
+            "window_hours": 30,
+            "detected_cycles": 1014,
+            "tx_f1": 0.080668,
+            "tx_precision": 0.099247,
+            "tx_recall": 0.067948,
+            "cycle_exact_f1": 0.009662
+          },
+          {
+            "window_hours": 48,
+            "detected_cycles": 1570,
+            "tx_f1": 0.077965,
+            "tx_precision": 0.079112,
+            "tx_recall": 0.076851,
+            "cycle_exact_f1": 0.007542
+          },
+          {
+            "window_hours": 72,
+            "detected_cycles": 2181,
+            "tx_f1": 0.076112,
+            "tx_precision": 0.068123,
+            "tx_recall": 0.086223,
+            "cycle_exact_f1": 0.009991
+          }
+        ]
+      },
+      "test_evaluation_at_chosen_tx_window": {
+        "window_hours": 30,
+        "min_pit_score": 0,
+        "scope_clean_transactions": 1609053,
+        "scope_clean_laundering": 1747,
+        "detected_cycles": 704,
+        "all_steps_laundering_cycles": 139,
+        "any_step_laundering_cycles": 163,
+        "cycle_precision_all_steps": 0.197443,
+        "cycle_precision_any_step": 0.231534,
+        "tx_vs_clean_laundering": {
+          "tp": 95,
+          "predicted": 968,
+          "actual": 1747,
+          "precision": 0.09814,
+          "recall": 0.054379,
+          "f1": 0.069982
+        },
+        "flagged_laundering_tx_in_patterns_txt": 99,
+        "flagged_laundering_tx_unpatterned": 15,
+        "by_hops": {
+          "2_hop": {
+            "cycles": 663,
+            "all_steps_laundering_cycles": 109,
+            "any_step_laundering_cycles": 131,
+            "cycle_precision_all_steps": 0.164404,
+            "tx_vs_clean_laundering": {
+              "tp": 86,
+              "predicted": 957,
+              "actual": 1747,
+              "precision": 0.089864,
+              "recall": 0.049227,
+              "f1": 0.063609
+            }
+          },
+          "3_hop": {
+            "cycles": 41,
+            "all_steps_laundering_cycles": 30,
+            "any_step_laundering_cycles": 32,
+            "cycle_precision_all_steps": 0.731707,
+            "tx_vs_clean_laundering": {
+              "tp": 24,
+              "predicted": 44,
+              "actual": 1747,
+              "precision": 0.545455,
+              "recall": 0.013738,
+              "f1": 0.026801
+            }
+          }
+        },
+        "vs_cycle_attempts_all_54": {
+          "exact_tx_set_match": {
+            "tp": 2,
+            "predicted": 704,
+            "actual": 22,
+            "precision": 0.002841,
+            "recall": 0.090909,
+            "f1": 0.00551
+          },
+          "any_tx_overlap_match": {
+            "matched_attempts": 6,
+            "total_attempts": 22,
+            "attempt_recall": 0.272727
+          }
+        },
+        "vs_cycle_attempts_2_3_hops": {
+          "exact_tx_set_match": {
+            "tp": 2,
+            "predicted": 704,
+            "actual": 9,
+            "precision": 0.002841,
+            "recall": 0.222222,
+            "f1": 0.00561
+          },
+          "any_tx_overlap_match": {
+            "matched_attempts": 6,
+            "total_attempts": 9,
+            "attempt_recall": 0.666667
+          }
+        },
+        "by_pattern": {
+          "BIPARTITE": {
+            "attempts_total": 15,
+            "attempts_exact_match": {
+              "tp": 0,
+              "predicted": 704,
+              "actual": 15,
+              "precision": 0.0,
+              "recall": 0.0,
+              "f1": 0.0
+            },
+            "attempts_overlap_match": {
+              "matched_attempts": 6,
+              "total_attempts": 15,
+              "attempt_recall": 0.4,
+              "cycles_touching_pattern": 14
+            },
+            "tx_level_vs_pattern_clean_tx": {
+              "tp": 6,
+              "predicted": 1082,
+              "actual": 78,
+              "precision": 0.005545,
+              "recall": 0.076923,
+              "f1": 0.010345
+            }
+          },
+          "CYCLE": {
+            "attempts_total": 22,
+            "attempts_exact_match": {
+              "tp": 2,
+              "predicted": 704,
+              "actual": 22,
+              "precision": 0.002841,
+              "recall": 0.090909,
+              "f1": 0.00551
+            },
+            "attempts_overlap_match": {
+              "matched_attempts": 6,
+              "total_attempts": 22,
+              "attempt_recall": 0.272727,
+              "cycles_touching_pattern": 22
+            },
+            "tx_level_vs_pattern_clean_tx": {
+              "tp": 12,
+              "predicted": 1082,
+              "actual": 115,
+              "precision": 0.011091,
+              "recall": 0.104348,
+              "f1": 0.02005
+            }
+          },
+          "FAN-IN": {
+            "attempts_total": 16,
+            "attempts_exact_match": {
+              "tp": 0,
+              "predicted": 704,
+              "actual": 16,
+              "precision": 0.0,
+              "recall": 0.0,
+              "f1": 0.0
+            },
+            "attempts_overlap_match": {
+              "matched_attempts": 3,
+              "total_attempts": 16,
+              "attempt_recall": 0.1875,
+              "cycles_touching_pattern": 11
+            },
+            "tx_level_vs_pattern_clean_tx": {
+              "tp": 4,
+              "predicted": 1082,
+              "actual": 122,
+              "precision": 0.003697,
+              "recall": 0.032787,
+              "f1": 0.006645
+            }
+          },
+          "FAN-OUT": {
+            "attempts_total": 17,
+            "attempts_exact_match": {
+              "tp": 0,
+              "predicted": 704,
+              "actual": 17,
+              "precision": 0.0,
+              "recall": 0.0,
+              "f1": 0.0
+            },
+            "attempts_overlap_match": {
+              "matched_attempts": 7,
+              "total_attempts": 17,
+              "attempt_recall": 0.411765,
+              "cycles_touching_pattern": 31
+            },
+            "tx_level_vs_pattern_clean_tx": {
+              "tp": 10,
+              "predicted": 1082,
+              "actual": 99,
+              "precision": 0.009242,
+              "recall": 0.10101,
+              "f1": 0.016935
+            }
+          },
+          "GATHER-SCATTER": {
+            "attempts_total": 13,
+            "attempts_exact_match": {
+              "tp": 2,
+              "predicted": 704,
+              "actual": 13,
+              "precision": 0.002841,
+              "recall": 0.153846,
+              "f1": 0.005579
+            },
+            "attempts_overlap_match": {
+              "matched_attempts": 4,
+              "total_attempts": 13,
+              "attempt_recall": 0.307692,
+              "cycles_touching_pattern": 38
+            },
+            "tx_level_vs_pattern_clean_tx": {
+              "tp": 11,
+              "predicted": 1082,
+              "actual": 214,
+              "precision": 0.010166,
+              "recall": 0.051402,
+              "f1": 0.016975
+            }
+          },
+          "RANDOM": {
+            "attempts_total": 18,
+            "attempts_exact_match": {
+              "tp": 0,
+              "predicted": 704,
+              "actual": 18,
+              "precision": 0.0,
+              "recall": 0.0,
+              "f1": 0.0
+            },
+            "attempts_overlap_match": {
+              "matched_attempts": 6,
+              "total_attempts": 18,
+              "attempt_recall": 0.333333,
+              "cycles_touching_pattern": 19
+            },
+            "tx_level_vs_pattern_clean_tx": {
+              "tp": 6,
+              "predicted": 1082,
+              "actual": 79,
+              "precision": 0.005545,
+              "recall": 0.075949,
+              "f1": 0.010336
+            }
+          },
+          "SCATTER-GATHER": {
+            "attempts_total": 16,
+            "attempts_exact_match": {
+              "tp": 2,
+              "predicted": 704,
+              "actual": 16,
+              "precision": 0.002841,
+              "recall": 0.125,
+              "f1": 0.005556
+            },
+            "attempts_overlap_match": {
+              "matched_attempts": 6,
+              "total_attempts": 16,
+              "attempt_recall": 0.375,
+              "cycles_touching_pattern": 45
+            },
+            "tx_level_vs_pattern_clean_tx": {
+              "tp": 11,
+              "predicted": 1082,
+              "actual": 228,
+              "precision": 0.010166,
+              "recall": 0.048246,
+              "f1": 0.016794
+            }
+          },
+          "STACK": {
+            "attempts_total": 20,
+            "attempts_exact_match": {
+              "tp": 3,
+              "predicted": 704,
+              "actual": 20,
+              "precision": 0.004261,
+              "recall": 0.15,
+              "f1": 0.008287
+            },
+            "attempts_overlap_match": {
+              "matched_attempts": 7,
+              "total_attempts": 20,
+              "attempt_recall": 0.35,
+              "cycles_touching_pattern": 51
+            },
+            "tx_level_vs_pattern_clean_tx": {
+              "tp": 13,
+              "predicted": 1082,
+              "actual": 204,
+              "precision": 0.012015,
+              "recall": 0.063725,
+              "f1": 0.020218
+            }
+          }
+        }
+      },
+      "test_evaluation_at_chosen_cycle_window": {
+        "window_hours": 2,
+        "min_pit_score": 0,
+        "scope_clean_transactions": 1609053,
+        "scope_clean_laundering": 1747,
+        "detected_cycles": 45,
+        "all_steps_laundering_cycles": 9,
+        "any_step_laundering_cycles": 12,
+        "cycle_precision_all_steps": 0.2,
+        "cycle_precision_any_step": 0.266667,
+        "tx_vs_clean_laundering": {
+          "tp": 19,
+          "predicted": 81,
+          "actual": 1747,
+          "precision": 0.234568,
+          "recall": 0.010876,
+          "f1": 0.020788
+        },
+        "flagged_laundering_tx_in_patterns_txt": 18,
+        "flagged_laundering_tx_unpatterned": 1,
+        "by_hops": {
+          "2_hop": {
+            "cycles": 45,
+            "all_steps_laundering_cycles": 9,
+            "any_step_laundering_cycles": 12,
+            "cycle_precision_all_steps": 0.2,
+            "tx_vs_clean_laundering": {
+              "tp": 19,
+              "predicted": 81,
+              "actual": 1747,
+              "precision": 0.234568,
+              "recall": 0.010876,
+              "f1": 0.020788
+            }
+          },
+          "3_hop": {
+            "cycles": 0,
+            "all_steps_laundering_cycles": 0,
+            "any_step_laundering_cycles": 0,
+            "cycle_precision_all_steps": 0.0,
+            "tx_vs_clean_laundering": {
+              "tp": 0,
+              "predicted": 0,
+              "actual": 1747,
+              "precision": 0.0,
+              "recall": 0.0,
+              "f1": 0.0
+            }
+          }
+        },
+        "vs_cycle_attempts_all_54": {
+          "exact_tx_set_match": {
+            "tp": 0,
+            "predicted": 45,
+            "actual": 22,
+            "precision": 0.0,
+            "recall": 0.0,
+            "f1": 0.0
+          },
+          "any_tx_overlap_match": {
+            "matched_attempts": 3,
+            "total_attempts": 22,
+            "attempt_recall": 0.136364
+          }
+        },
+        "vs_cycle_attempts_2_3_hops": {
+          "exact_tx_set_match": {
+            "tp": 0,
+            "predicted": 45,
+            "actual": 9,
+            "precision": 0.0,
+            "recall": 0.0,
+            "f1": 0.0
+          },
+          "any_tx_overlap_match": {
+            "matched_attempts": 3,
+            "total_attempts": 9,
+            "attempt_recall": 0.333333
+          }
+        },
+        "by_pattern": {
+          "BIPARTITE": {
+            "attempts_total": 15,
+            "attempts_exact_match": {
+              "tp": 0,
+              "predicted": 45,
+              "actual": 15,
+              "precision": 0.0,
+              "recall": 0.0,
+              "f1": 0.0
+            },
+            "attempts_overlap_match": {
+              "matched_attempts": 1,
+              "total_attempts": 15,
+              "attempt_recall": 0.066667,
+              "cycles_touching_pattern": 1
+            },
+            "tx_level_vs_pattern_clean_tx": {
+              "tp": 1,
+              "predicted": 81,
+              "actual": 78,
+              "precision": 0.012346,
+              "recall": 0.012821,
+              "f1": 0.012579
+            }
+          },
+          "CYCLE": {
+            "attempts_total": 22,
+            "attempts_exact_match": {
+              "tp": 0,
+              "predicted": 45,
+              "actual": 22,
+              "precision": 0.0,
+              "recall": 0.0,
+              "f1": 0.0
+            },
+            "attempts_overlap_match": {
+              "matched_attempts": 3,
+              "total_attempts": 22,
+              "attempt_recall": 0.136364,
+              "cycles_touching_pattern": 2
+            },
+            "tx_level_vs_pattern_clean_tx": {
+              "tp": 3,
+              "predicted": 81,
+              "actual": 115,
+              "precision": 0.037037,
+              "recall": 0.026087,
+              "f1": 0.030612
+            }
+          },
+          "FAN-IN": {
+            "attempts_total": 16,
+            "attempts_exact_match": {
+              "tp": 0,
+              "predicted": 45,
+              "actual": 16,
+              "precision": 0.0,
+              "recall": 0.0,
+              "f1": 0.0
+            },
+            "attempts_overlap_match": {
+              "matched_attempts": 1,
+              "total_attempts": 16,
+              "attempt_recall": 0.0625,
+              "cycles_touching_pattern": 1
+            },
+            "tx_level_vs_pattern_clean_tx": {
+              "tp": 1,
+              "predicted": 81,
+              "actual": 122,
+              "precision": 0.012346,
+              "recall": 0.008197,
+              "f1": 0.009852
+            }
+          },
+          "FAN-OUT": {
+            "attempts_total": 17,
+            "attempts_exact_match": {
+              "tp": 0,
+              "predicted": 45,
+              "actual": 17,
+              "precision": 0.0,
+              "recall": 0.0,
+              "f1": 0.0
+            },
+            "attempts_overlap_match": {
+              "matched_attempts": 1,
+              "total_attempts": 17,
+              "attempt_recall": 0.058824,
+              "cycles_touching_pattern": 1
+            },
+            "tx_level_vs_pattern_clean_tx": {
+              "tp": 1,
+              "predicted": 81,
+              "actual": 99,
+              "precision": 0.012346,
+              "recall": 0.010101,
+              "f1": 0.011111
+            }
+          },
+          "GATHER-SCATTER": {
+            "attempts_total": 13,
+            "attempts_exact_match": {
+              "tp": 1,
+              "predicted": 45,
+              "actual": 13,
+              "precision": 0.022222,
+              "recall": 0.076923,
+              "f1": 0.034483
+            },
+            "attempts_overlap_match": {
+              "matched_attempts": 2,
+              "total_attempts": 13,
+              "attempt_recall": 0.153846,
+              "cycles_touching_pattern": 3
+            },
+            "tx_level_vs_pattern_clean_tx": {
+              "tp": 3,
+              "predicted": 81,
+              "actual": 214,
+              "precision": 0.037037,
+              "recall": 0.014019,
+              "f1": 0.020339
+            }
+          },
+          "RANDOM": {
+            "attempts_total": 18,
+            "attempts_exact_match": {
+              "tp": 0,
+              "predicted": 45,
+              "actual": 18,
+              "precision": 0.0,
+              "recall": 0.0,
+              "f1": 0.0
+            },
+            "attempts_overlap_match": {
+              "matched_attempts": 1,
+              "total_attempts": 18,
+              "attempt_recall": 0.055556,
+              "cycles_touching_pattern": 1
+            },
+            "tx_level_vs_pattern_clean_tx": {
+              "tp": 1,
+              "predicted": 81,
+              "actual": 79,
+              "precision": 0.012346,
+              "recall": 0.012658,
+              "f1": 0.0125
+            }
+          },
+          "SCATTER-GATHER": {
+            "attempts_total": 16,
+            "attempts_exact_match": {
+              "tp": 0,
+              "predicted": 45,
+              "actual": 16,
+              "precision": 0.0,
+              "recall": 0.0,
+              "f1": 0.0
+            },
+            "attempts_overlap_match": {
+              "matched_attempts": 3,
+              "total_attempts": 16,
+              "attempt_recall": 0.1875,
+              "cycles_touching_pattern": 3
+            },
+            "tx_level_vs_pattern_clean_tx": {
+              "tp": 3,
+              "predicted": 81,
+              "actual": 228,
+              "precision": 0.037037,
+              "recall": 0.013158,
+              "f1": 0.019417
+            }
+          },
+          "STACK": {
+            "attempts_total": 20,
+            "attempts_exact_match": {
+              "tp": 0,
+              "predicted": 45,
+              "actual": 20,
+              "precision": 0.0,
+              "recall": 0.0,
+              "f1": 0.0
+            },
+            "attempts_overlap_match": {
+              "matched_attempts": 2,
+              "total_attempts": 20,
+              "attempt_recall": 0.1,
+              "cycles_touching_pattern": 2
+            },
+            "tx_level_vs_pattern_clean_tx": {
+              "tp": 2,
+              "predicted": 81,
+              "actual": 204,
+              "precision": 0.024691,
+              "recall": 0.009804,
+              "f1": 0.014035
+            }
+          }
+        }
+      },
+      "test_evaluation_at_fixed_24h": {
+        "window_hours": 24,
+        "min_pit_score": 0,
+        "scope_clean_transactions": 1609053,
+        "scope_clean_laundering": 1747,
+        "detected_cycles": 550,
+        "all_steps_laundering_cycles": 103,
+        "any_step_laundering_cycles": 118,
+        "cycle_precision_all_steps": 0.187273,
+        "cycle_precision_any_step": 0.214545,
+        "tx_vs_clean_laundering": {
+          "tp": 83,
+          "predicted": 792,
+          "actual": 1747,
+          "precision": 0.104798,
+          "recall": 0.04751,
+          "f1": 0.06538
+        },
+        "flagged_laundering_tx_in_patterns_txt": 88,
+        "flagged_laundering_tx_unpatterned": 11,
+        "by_hops": {
+          "2_hop": {
+            "cycles": 526,
+            "all_steps_laundering_cycles": 87,
+            "any_step_laundering_cycles": 100,
+            "cycle_precision_all_steps": 0.165399,
+            "tx_vs_clean_laundering": {
+              "tp": 75,
+              "predicted": 782,
+              "actual": 1747,
+              "precision": 0.095908,
+              "recall": 0.042931,
+              "f1": 0.059312
+            }
+          },
+          "3_hop": {
+            "cycles": 24,
+            "all_steps_laundering_cycles": 16,
+            "any_step_laundering_cycles": 18,
+            "cycle_precision_all_steps": 0.666667,
+            "tx_vs_clean_laundering": {
+              "tp": 15,
+              "predicted": 29,
+              "actual": 1747,
+              "precision": 0.517241,
+              "recall": 0.008586,
+              "f1": 0.016892
+            }
+          }
+        },
+        "vs_cycle_attempts_all_54": {
+          "exact_tx_set_match": {
+            "tp": 2,
+            "predicted": 550,
+            "actual": 22,
+            "precision": 0.003636,
+            "recall": 0.090909,
+            "f1": 0.006993
+          },
+          "any_tx_overlap_match": {
+            "matched_attempts": 6,
+            "total_attempts": 22,
+            "attempt_recall": 0.272727
+          }
+        },
+        "vs_cycle_attempts_2_3_hops": {
+          "exact_tx_set_match": {
+            "tp": 2,
+            "predicted": 550,
+            "actual": 9,
+            "precision": 0.003636,
+            "recall": 0.222222,
+            "f1": 0.007156
+          },
+          "any_tx_overlap_match": {
+            "matched_attempts": 6,
+            "total_attempts": 9,
+            "attempt_recall": 0.666667
+          }
+        },
+        "by_pattern": {
+          "BIPARTITE": {
+            "attempts_total": 15,
+            "attempts_exact_match": {
+              "tp": 0,
+              "predicted": 550,
+              "actual": 15,
+              "precision": 0.0,
+              "recall": 0.0,
+              "f1": 0.0
+            },
+            "attempts_overlap_match": {
+              "matched_attempts": 4,
+              "total_attempts": 15,
+              "attempt_recall": 0.266667,
+              "cycles_touching_pattern": 9
+            },
+            "tx_level_vs_pattern_clean_tx": {
+              "tp": 4,
+              "predicted": 868,
+              "actual": 78,
+              "precision": 0.004608,
+              "recall": 0.051282,
+              "f1": 0.008457
+            }
+          },
+          "CYCLE": {
+            "attempts_total": 22,
+            "attempts_exact_match": {
+              "tp": 2,
+              "predicted": 550,
+              "actual": 22,
+              "precision": 0.003636,
+              "recall": 0.090909,
+              "f1": 0.006993
+            },
+            "attempts_overlap_match": {
+              "matched_attempts": 6,
+              "total_attempts": 22,
+              "attempt_recall": 0.272727,
+              "cycles_touching_pattern": 18
+            },
+            "tx_level_vs_pattern_clean_tx": {
+              "tp": 12,
+              "predicted": 868,
+              "actual": 115,
+              "precision": 0.013825,
+              "recall": 0.104348,
+              "f1": 0.024415
+            }
+          },
+          "FAN-IN": {
+            "attempts_total": 16,
+            "attempts_exact_match": {
+              "tp": 0,
+              "predicted": 550,
+              "actual": 16,
+              "precision": 0.0,
+              "recall": 0.0,
+              "f1": 0.0
+            },
+            "attempts_overlap_match": {
+              "matched_attempts": 3,
+              "total_attempts": 16,
+              "attempt_recall": 0.1875,
+              "cycles_touching_pattern": 8
+            },
+            "tx_level_vs_pattern_clean_tx": {
+              "tp": 4,
+              "predicted": 868,
+              "actual": 122,
+              "precision": 0.004608,
+              "recall": 0.032787,
+              "f1": 0.008081
+            }
+          },
+          "FAN-OUT": {
+            "attempts_total": 17,
+            "attempts_exact_match": {
+              "tp": 0,
+              "predicted": 550,
+              "actual": 17,
+              "precision": 0.0,
+              "recall": 0.0,
+              "f1": 0.0
+            },
+            "attempts_overlap_match": {
+              "matched_attempts": 7,
+              "total_attempts": 17,
+              "attempt_recall": 0.411765,
+              "cycles_touching_pattern": 22
+            },
+            "tx_level_vs_pattern_clean_tx": {
+              "tp": 8,
+              "predicted": 868,
+              "actual": 99,
+              "precision": 0.009217,
+              "recall": 0.080808,
+              "f1": 0.016546
+            }
+          },
+          "GATHER-SCATTER": {
+            "attempts_total": 13,
+            "attempts_exact_match": {
+              "tp": 2,
+              "predicted": 550,
+              "actual": 13,
+              "precision": 0.003636,
+              "recall": 0.153846,
+              "f1": 0.007105
+            },
+            "attempts_overlap_match": {
+              "matched_attempts": 4,
+              "total_attempts": 13,
+              "attempt_recall": 0.307692,
+              "cycles_touching_pattern": 27
+            },
+            "tx_level_vs_pattern_clean_tx": {
+              "tp": 10,
+              "predicted": 868,
+              "actual": 214,
+              "precision": 0.011521,
+              "recall": 0.046729,
+              "f1": 0.018484
+            }
+          },
+          "RANDOM": {
+            "attempts_total": 18,
+            "attempts_exact_match": {
+              "tp": 0,
+              "predicted": 550,
+              "actual": 18,
+              "precision": 0.0,
+              "recall": 0.0,
+              "f1": 0.0
+            },
+            "attempts_overlap_match": {
+              "matched_attempts": 5,
+              "total_attempts": 18,
+              "attempt_recall": 0.277778,
+              "cycles_touching_pattern": 9
+            },
+            "tx_level_vs_pattern_clean_tx": {
+              "tp": 5,
+              "predicted": 868,
+              "actual": 79,
+              "precision": 0.00576,
+              "recall": 0.063291,
+              "f1": 0.01056
+            }
+          },
+          "SCATTER-GATHER": {
+            "attempts_total": 16,
+            "attempts_exact_match": {
+              "tp": 1,
+              "predicted": 550,
+              "actual": 16,
+              "precision": 0.001818,
+              "recall": 0.0625,
+              "f1": 0.003534
+            },
+            "attempts_overlap_match": {
+              "matched_attempts": 6,
+              "total_attempts": 16,
+              "attempt_recall": 0.375,
+              "cycles_touching_pattern": 32
+            },
+            "tx_level_vs_pattern_clean_tx": {
+              "tp": 11,
+              "predicted": 868,
+              "actual": 228,
+              "precision": 0.012673,
+              "recall": 0.048246,
+              "f1": 0.020073
+            }
+          },
+          "STACK": {
+            "attempts_total": 20,
+            "attempts_exact_match": {
+              "tp": 3,
+              "predicted": 550,
+              "actual": 20,
+              "precision": 0.005455,
+              "recall": 0.15,
+              "f1": 0.010526
+            },
+            "attempts_overlap_match": {
+              "matched_attempts": 6,
+              "total_attempts": 20,
+              "attempt_recall": 0.3,
+              "cycles_touching_pattern": 37
+            },
+            "tx_level_vs_pattern_clean_tx": {
+              "tp": 12,
+              "predicted": 868,
+              "actual": 204,
+              "precision": 0.013825,
+              "recall": 0.058824,
+              "f1": 0.022388
+            }
+          }
+        }
+      },
+      "pit_score_threshold_tuning_at_24h": {
+        "window_hours": 24,
+        "train_laundering_cycles_in_pool": 160,
+        "test_laundering_cycles_in_pool": 103,
+        "chosen_min_pit_score_for_cycle_f1": 60,
+        "train_at_chosen_cycle_tau": {
+          "min_pit_score": 60,
+          "train_cycle_prf": {
+            "tp": 148,
+            "predicted": 176,
+            "actual": 160,
+            "precision": 0.840909,
+            "recall": 0.925,
+            "f1": 0.880952
+          },
+          "train_tx_prf": {
+            "tp": 97,
+            "predicted": 110,
+            "actual": 2134,
+            "precision": 0.881818,
+            "recall": 0.045455,
+            "f1": 0.086453
+          }
+        },
+        "test_at_chosen_cycle_tau": {
+          "cycle_prf_within_pool": {
+            "tp": 95,
+            "predicted": 100,
+            "actual": 103,
+            "precision": 0.95,
+            "recall": 0.92233,
+            "f1": 0.935961
+          },
+          "tx_vs_clean_laundering": {
+            "tp": 60,
+            "predicted": 66,
+            "actual": 1747,
+            "precision": 0.909091,
+            "recall": 0.034345,
+            "f1": 0.066189
+          },
+          "vs_cycle_attempts_all": {
+            "tp": 0,
+            "predicted": 100,
+            "actual": 22,
+            "precision": 0.0,
+            "recall": 0.0,
+            "f1": 0.0
+          }
+        },
+        "chosen_min_pit_score_for_tx_f1": 60,
+        "test_at_chosen_tx_tau": {
+          "cycle_prf_within_pool": {
+            "tp": 95,
+            "predicted": 100,
+            "actual": 103,
+            "precision": 0.95,
+            "recall": 0.92233,
+            "f1": 0.935961
+          },
+          "tx_vs_clean_laundering": {
+            "tp": 60,
+            "predicted": 66,
+            "actual": 1747,
+            "precision": 0.909091,
+            "recall": 0.034345,
+            "f1": 0.066189
+          },
+          "vs_cycle_attempts_all": {
+            "tp": 0,
+            "predicted": 100,
+            "actual": 22,
+            "precision": 0.0,
+            "recall": 0.0,
+            "f1": 0.0
+          }
+        },
+        "test_at_fixed_high_band_75": {
+          "cycle_prf_within_pool": {
+            "tp": 95,
+            "predicted": 100,
+            "actual": 103,
+            "precision": 0.95,
+            "recall": 0.92233,
+            "f1": 0.935961
+          },
+          "tx_vs_clean_laundering": {
+            "tp": 60,
+            "predicted": 66,
+            "actual": 1747,
+            "precision": 0.909091,
+            "recall": 0.034345,
+            "f1": 0.066189
+          }
+        }
+      },
+      "pit_score_threshold_tuning_at_chosen_tx_window": {
+        "window_hours": 30,
+        "train_laundering_cycles_in_pool": 201,
+        "test_laundering_cycles_in_pool": 139,
+        "chosen_min_pit_score_for_cycle_f1": 60,
+        "train_at_chosen_cycle_tau": {
+          "min_pit_score": 60,
+          "train_cycle_prf": {
+            "tp": 187,
+            "predicted": 222,
+            "actual": 201,
+            "precision": 0.842342,
+            "recall": 0.930348,
+            "f1": 0.884161
+          },
+          "train_tx_prf": {
+            "tp": 101,
+            "predicted": 114,
+            "actual": 2134,
+            "precision": 0.885965,
+            "recall": 0.047329,
+            "f1": 0.089858
+          }
+        },
+        "test_at_chosen_cycle_tau": {
+          "cycle_prf_within_pool": {
+            "tp": 130,
+            "predicted": 138,
+            "actual": 139,
+            "precision": 0.942029,
+            "recall": 0.935252,
+            "f1": 0.938628
+          },
+          "tx_vs_clean_laundering": {
+            "tp": 68,
+            "predicted": 78,
+            "actual": 1747,
+            "precision": 0.871795,
+            "recall": 0.038924,
+            "f1": 0.074521
+          },
+          "vs_cycle_attempts_all": {
+            "tp": 0,
+            "predicted": 138,
+            "actual": 22,
+            "precision": 0.0,
+            "recall": 0.0,
+            "f1": 0.0
+          }
+        },
+        "chosen_min_pit_score_for_tx_f1": 60,
+        "test_at_chosen_tx_tau": {
+          "cycle_prf_within_pool": {
+            "tp": 130,
+            "predicted": 138,
+            "actual": 139,
+            "precision": 0.942029,
+            "recall": 0.935252,
+            "f1": 0.938628
+          },
+          "tx_vs_clean_laundering": {
+            "tp": 68,
+            "predicted": 78,
+            "actual": 1747,
+            "precision": 0.871795,
+            "recall": 0.038924,
+            "f1": 0.074521
+          },
+          "vs_cycle_attempts_all": {
+            "tp": 0,
+            "predicted": 138,
+            "actual": 22,
+            "precision": 0.0,
+            "recall": 0.0,
+            "f1": 0.0
+          }
+        },
+        "test_at_fixed_high_band_75": {
+          "cycle_prf_within_pool": {
+            "tp": 130,
+            "predicted": 138,
+            "actual": 139,
+            "precision": 0.942029,
+            "recall": 0.935252,
+            "f1": 0.938628
+          },
+          "tx_vs_clean_laundering": {
+            "tp": 68,
+            "predicted": 78,
+            "actual": 1747,
+            "precision": 0.871795,
+            "recall": 0.038924,
+            "f1": 0.074521
+          }
+        }
+      }
+    }
+  }
+}

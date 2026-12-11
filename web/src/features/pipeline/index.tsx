@@ -52,9 +52,9 @@ export function Pipeline() {
 
 function Architecture() {
   const steps = [
-    ['Bronze', 'HI-Small CSV', '5.08 M transactions · 476 MB raw'],
+    ['Bronze', 'HI-Small CSV', '5.08 M transactions · 475.7 MB raw'],
     ['Silver', 'PySpark', 'clean 6 layers · 2–3 hop cycles · fan-out / pass-through'],
-    ['Gold', 'dbt-duckdb', '5 models · 32 tests · PIT & batch risk scores'],
+    ['Gold', 'dbt-duckdb', '5 models · 34 tests · PIT (end_ts) & batch risk scores'],
     ['Serving', 'FastAPI + Docker', 'SQL on DuckDB in memory'],
     ['App', 'React dashboard', 'shadcn/ui · this site'],
   ]
@@ -219,8 +219,9 @@ function DbtCard({ models }: { models: NonNullable<PipelineT['dbt_models']> }) {
           <div className='flex items-start gap-2'>
             <CheckCircle2 className='mt-0.5 size-3.5 shrink-0 text-status-good' />
             <span>
-              Singular test <code className='rounded bg-muted px-1 text-foreground'>assert_pit_never_exceeds_batch</code>{' '}
-              guarantees zero leakage: the 7-day trailing cycle count can never exceed the whole-period count.
+              Singular test <code className='rounded bg-muted px-1 text-foreground'>assert_pit_closed_window_integrity</code>{' '}
+              recomputes trailing 7-day closed-cycle counts (<code>end_ts &lt;= t</code>) directly from Silver{' '}
+              <code className='rounded bg-muted px-1 text-foreground'>stg_cycle_edges</code> to guard against future-closure leakage and formula drift.
             </span>
           </div>
           <div className='flex items-start gap-2'>
