@@ -8,26 +8,27 @@ import os
 from contextlib import asynccontextmanager
 from datetime import date, datetime
 
-from fastapi import FastAPI, HTTPException, Query
+from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.gzip import GZipMiddleware
-from fastapi.responses import StreamingResponse
+from fastapi.responses import JSONResponse, Response, StreamingResponse
 
-from . import db, service
+from . import db, scorer, service
 
 
 @asynccontextmanager
 async def lifespan(_app):
     db.init()
+    scorer.init_model(db.DATA_DIR)
     yield
 
 
-app = FastAPI(title="AML Round-Trip Detection API", version="1.0.0", lifespan=lifespan)
+app = FastAPI(title="AML Round-Trip Detection API", version="1.1.0", lifespan=lifespan)
 app.add_middleware(GZipMiddleware, minimum_size=1000)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=os.environ.get("CORS_ORIGINS", "*").split(","),
-    allow_methods=["GET"], allow_headers=["*"],
+    allow_methods=["GET", "POST", "OPTIONS"], allow_headers=["*"],
 )
 
 Window = Query(24, ge=1, le=72, description="Max hours between two consecutive steps")
@@ -132,6 +133,132 @@ def patterns():
 @app.get("/api/typologies")
 def typologies(typology: str | None = None, limit: int = Query(150, ge=1, le=500)):
     return service.typologies(typology, limit)
+
+
+@app.get("/api/model/eval")
+def model_eval():
+    if not db.MODEL_EVAL:
+        raise HTTPException(404, "model evaluation report not available")
+    return db.MODEL_EVAL
+
+
+_SCORE_TEMPLATE_CSV = """timestamp,from_bank,from_account,to_bank,to_account,amount_paid,payment_currency,amount_received,receiving_currency,payment_format,tx_id,is_history
+2022-09-08 09:00,010,80001001,020,80002001,4500.00,US Dollar,4500.00,US Dollar,ACH,HIST-001,true
+2022-09-08 10:15,020,80002001,030,80003001,4450.00,US Dollar,4450.00,US Dollar,ACH,HIST-002,true
+2022-09-09 08:30,010,80001001,020,80002001,9800.00,US Dollar,9800.00,US Dollar,ACH,TX-1001,false
+2022-09-09 09:05,020,80002001,010,80001001,9650.00,US Dollar,9650.00,US Dollar,ACH,TX-1002,false
+2022-09-09 09:40,020,80002001,040,80004001,3100.00,US Dollar,3100.00,US Dollar,ACH,TX-1003,false
+2022-09-09 11:20,050,80005001,050,80005002,125.50,Euro,125.50,Euro,Credit Card,TX-1004,false
+"""
+
+
+@app.get("/api/score/template.csv")
+def score_template_csv():
+    return Response(
+        content=_SCORE_TEMPLATE_CSV,
+        media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": "attachment; filename=aml_score_template.csv"},
+    )
+
+
+def _client_ip(request: Request) -> str:
+    xff = request.headers.get("x-forwarded-for")
+    if xff:
+        parts = [p.strip() for p in xff.split(",") if p.strip()]
+        if parts:
+            return parts[-1]
+    return request.client.host if request.client else "unknown"
+
+
+async def _read_bounded_body(request: Request, max_bytes: int) -> bytes:
+    content_length = request.headers.get("content-length")
+    if content_length is not None:
+        try:
+            if int(content_length) > max_bytes:
+                raise HTTPException(
+                    status_code=413,
+                    detail=f"Payload exceeds maximum allowed size of {max_bytes // (1024 * 1024)} MB.",
+                )
+        except ValueError:
+            pass
+
+    chunks: list[bytes] = []
+    total = 0
+    async for chunk in request.stream():
+        total += len(chunk)
+        if total > max_bytes:
+            raise HTTPException(
+                status_code=413,
+                detail=f"Payload exceeds maximum allowed size of {max_bytes // (1024 * 1024)} MB.",
+            )
+        chunks.append(chunk)
+    return b"".join(chunks)
+
+
+@app.post("/api/score")
+async def score_endpoint(request: Request):
+    """Stateless transaction scoring (JSON array/object or CSV, <= 5 MB, <= 20,000 rows)."""
+    allowed, retry_after = scorer.rate_limiter.check(_client_ip(request))
+    if not allowed:
+        raise HTTPException(
+            status_code=429,
+            detail="Rate limit exceeded for /api/score. Please retry shortly.",
+            headers={"Retry-After": str(retry_after)},
+        )
+
+    model = scorer.get_model(db.DATA_DIR)
+    ctype = (request.headers.get("content-type") or "").split(";")[0].strip().lower()
+
+    if ctype == "multipart/form-data":
+        # Enforce MAX_UPLOAD_BYTES + 64 KiB on raw body stream (including chunked requests) before form()
+        raw_body = await _read_bounded_body(request, scorer.MAX_UPLOAD_BYTES + 65_536)
+        body_sent = False
+
+        async def _bounded_receive():
+            nonlocal body_sent, raw_body
+            if not body_sent:
+                body_sent = True
+                data = raw_body
+                raw_body = b""
+                return {"type": "http.request", "body": data, "more_body": False}
+            return {"type": "http.request", "body": b"", "more_body": False}
+
+        bounded_request = Request(request.scope, _bounded_receive)
+        form = await bounded_request.form()
+        try:
+            up_file = form.get("file")
+            if up_file is None or not hasattr(up_file, "read"):
+                raise HTTPException(status_code=422, detail="Multipart upload must include a 'file' CSV field.")
+            raw_main = await up_file.read(scorer.MAX_UPLOAD_BYTES + 1)
+            if len(raw_main) > scorer.MAX_UPLOAD_BYTES:
+                raise HTTPException(status_code=413, detail="Uploaded CSV exceeds 5 MB limit.")
+            hist_rows: list[dict] = []
+            up_hist = form.get("history_file")
+            if up_hist is not None and hasattr(up_hist, "read"):
+                remaining = scorer.MAX_UPLOAD_BYTES - len(raw_main)
+                raw_hist = await up_hist.read(remaining + 1)
+                if len(raw_hist) > remaining:
+                    raise HTTPException(status_code=413, detail="Combined CSV files exceed 5 MB limit.")
+                if raw_hist.strip():
+                    hist_rows = scorer.parse_csv_bytes(raw_hist)
+            tx_rows = scorer.parse_csv_bytes(raw_main)
+        finally:
+            await form.close()
+    elif ctype in ("text/csv", "text/plain", "application/csv", "application/vnd.ms-excel"):
+        raw = await _read_bounded_body(request, scorer.MAX_UPLOAD_BYTES)
+        tx_rows = scorer.parse_csv_bytes(raw)
+        hist_rows = []
+    elif ctype == "application/json" or ctype == "":
+        raw = await _read_bounded_body(request, scorer.MAX_UPLOAD_BYTES)
+        tx_rows, hist_rows = scorer.parse_json_bytes(raw)
+    else:
+        raise HTTPException(
+            status_code=415,
+            detail=f"Unsupported Content-Type {ctype!r}. Use application/json, text/csv, or multipart/form-data.",
+        )
+
+    payload = scorer.score_transactions(tx_rows, hist_rows, model)
+    return JSONResponse(content=payload, headers={"Cache-Control": "no-store"})
 
 
 # JSON encoder fallbacks for DuckDB values

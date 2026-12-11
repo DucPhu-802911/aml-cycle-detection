@@ -24,19 +24,24 @@ _con: duckdb.DuckDBPyConnection | None = None
 _lock = threading.Lock()
 META: dict = {}
 BENCHMARK: dict = {}
+MODEL_EVAL: dict = {}
 
 
 def init():
-    global _con, META, BENCHMARK
+    global _con, META, BENCHMARK, MODEL_EVAL
     d = os.path.abspath(DATA_DIR).replace("\\", "/")
     con = duckdb.connect(":memory:")
+    loaded: set[str] = set()
     for t in TABLES:
         p = f"{d}/{t}.parquet"
         if os.path.exists(p):
             con.execute(f"CREATE TABLE {t} AS SELECT * FROM read_parquet('{p}')")
-    con.execute("CREATE INDEX idx_ce_key ON cycle_edges(cycle_key)")
-    con.execute("CREATE INDEX idx_at_src ON account_transactions(src)")
-    con.execute("CREATE INDEX idx_at_dst ON account_transactions(dst)")
+            loaded.add(t)
+    if "cycle_edges" in loaded:
+        con.execute("CREATE INDEX idx_ce_key ON cycle_edges(cycle_key)")
+    if "account_transactions" in loaded:
+        con.execute("CREATE INDEX idx_at_src ON account_transactions(src)")
+        con.execute("CREATE INDEX idx_at_dst ON account_transactions(dst)")
     _con = con
     with open(f"{d}/pipeline_meta.json", encoding="utf-8") as f:
         META = json.load(f)
@@ -44,6 +49,12 @@ def init():
     if os.path.exists(bench):
         with open(bench, encoding="utf-8") as f:
             BENCHMARK = json.load(f)
+    model_eval_path = f"{d}/model_eval.json"
+    if os.path.exists(model_eval_path):
+        with open(model_eval_path, encoding="utf-8") as f:
+            MODEL_EVAL = json.load(f)
+    else:
+        MODEL_EVAL = {}
 
 
 def query(sql: str, params: list | None = None) -> list[dict]:

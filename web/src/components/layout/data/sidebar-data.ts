@@ -1,5 +1,6 @@
 import {
   BellRing,
+  FileUp,
   Info,
   LayoutDashboard,
   Layers,
@@ -17,6 +18,7 @@ export const sidebarData: SidebarData = {
       title: 'Analysis',
       items: [
         { title: 'Overview', url: '/', icon: LayoutDashboard },
+        { title: 'Score my data', url: '/score', icon: FileUp },
         { title: 'Alert queue', url: '/alerts', icon: BellRing },
         { title: 'Multi-typology', url: '/typologies', icon: Layers },
         { title: 'Cycle explorer', url: '/cycles', icon: Repeat },

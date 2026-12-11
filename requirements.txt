@@ -3,5 +3,9 @@
 pyspark==3.5.*
 pyarrow==26.*
 pandas==3.*
+polars==2.*
+lightgbm==4.*
+scikit-learn==1.*
+httpx==0.29.*
 setuptools>=70   # provides distutils, removed from Python 3.12 but still imported by PySpark 3.5
 pytest==9.*

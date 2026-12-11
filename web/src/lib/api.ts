@@ -31,6 +31,7 @@ const SNAPSHOTS: Record<string, string> = {
   '/api/accounts/top': 'accounts_top.json',
   '/api/patterns/coverage': 'patterns_coverage.json',
   '/api/typologies': 'typologies.json',
+  '/api/model/eval': 'model_eval.json',
   '/api/cycles/C3-00289': 'cycle_C3-00289.json',
   '/api/cycles?window=24&page=1&page_size=20&sort=risk_score_pit&order=desc':
     'cycles_default.json',
@@ -446,3 +447,170 @@ export type PatternCoverage = {
   cycle_id: string | null
   max_gap_h: number | null
 }[]
+
+export type ScoreReason = {
+  code: string
+  label: string
+  detail: string
+  impact: number
+}
+
+export type ScoreResultRow = {
+  row_index: number
+  tx_id: string | null
+  timestamp: string
+  from_account: string
+  to_account: string
+  amount_paid: number
+  payment_currency: string
+  amount_received: number
+  receiving_currency: string
+  payment_format: string
+  risk_probability: number
+  risk_score: number
+  risk_band: 'High' | 'Medium' | 'Low'
+  flagged: boolean
+  reasons: ScoreReason[]
+}
+
+export type ScoreResponse = {
+  model: {
+    version: string
+    trained_on: string
+    threshold: number
+    threshold_pct: number
+    num_trees: number
+    num_features: number
+  }
+  summary: {
+    scored_rows: number
+    history_rows: number
+    flagged_alerts: number
+    high_risk: number
+    medium_risk: number
+    low_risk: number
+    elapsed_ms: number
+  }
+  results: ScoreResultRow[]
+}
+
+export type ScoreRowError = {
+  row: number
+  section?: string
+  field: string
+  message: string
+}
+
+export type ScoreApiError = Error & {
+  status?: number
+  totalErrors?: number
+  rowErrors?: ScoreRowError[]
+}
+
+export async function scoreCsvUpload(
+  file: File,
+  historyFile?: File | null
+): Promise<ScoreResponse> {
+  const form = new FormData()
+  form.append('file', file)
+  if (historyFile) {
+    form.append('history_file', historyFile)
+  }
+  const resp = await fetch(apiUrl('/api/score'), {
+    method: 'POST',
+    body: form,
+  })
+  if (!resp.ok) {
+    let msg = `${resp.status} ${resp.statusText}`
+    let rowErrors: ScoreRowError[] | undefined
+    let totalErrors: number | undefined
+    try {
+      const body = await resp.json()
+      const detail = body?.detail
+      if (typeof detail === 'string') {
+        msg = detail
+      } else if (detail && typeof detail === 'object') {
+        msg = detail.message || msg
+        rowErrors = Array.isArray(detail.errors) ? detail.errors : undefined
+        totalErrors = typeof detail.total_errors === 'number' ? detail.total_errors : undefined
+      }
+    } catch {
+      // keep HTTP status text
+    }
+    const err = new Error(msg) as ScoreApiError
+    err.status = resp.status
+    err.rowErrors = rowErrors
+    err.totalErrors = totalErrors
+    throw err
+  }
+  return (await resp.json()) as ScoreResponse
+}
+
+export type EvalSplitMetrics = {
+  rows: number
+  positives: number
+  base_rate: number
+  days: string[]
+  pr_auc: number
+  roc_auc: number
+  threshold: number
+  at_threshold: {
+    tp: number
+    predicted: number
+    actual: number
+    precision: number
+    recall: number
+    f1: number
+    lift: number
+  }
+  precision_at_k: Record<
+    string,
+    { k: number; k_effective: number; tp: number; precision: number; recall: number; lift: number }
+  >
+  daily_alert_budget: Record<
+    string,
+    { alerts_per_day: number; days: number; total_alerts: number; tp: number; precision: number; recall: number; lift: number }
+  >
+}
+
+export type ModelEvalResponse = {
+  generated_at: string
+  model: {
+    path: string
+    size_bytes: number
+    size_mb: number
+    num_features: number
+    num_trees: number
+    threshold_selected_on_validation: number
+    serving_parity_max_abs_diff: number
+  }
+  split_design: {
+    description: string
+    train_days: string[]
+    val_days: string[]
+    test_days: string[]
+    train_rows: number
+    train_positives: number
+  }
+  hi_small: {
+    validation: EvalSplitMetrics
+    test_headline: EvalSplitMetrics
+    drain_out_tail_days_11_18: EvalSplitMetrics
+    drain_out_tail_days_12_18: EvalSplitMetrics
+  }
+  baselines_on_hi_small_test: {
+    cycle_rule_24h: EvalSplitMetrics['at_threshold']
+    cycle_rule_24h_pit60: EvalSplitMetrics['at_threshold']
+    degree_only_lgbm: EvalSplitMetrics
+    degree_only_heuristic_24h: EvalSplitMetrics
+    amount_only_usd: EvalSplitMetrics
+  }
+  feature_importance_top25: { feature: string; gain: number; gain_pct: number; splits: number }[]
+  li_small_out_of_sample?: {
+    dataset: string
+    active_days_1_10: EvalSplitMetrics
+    days_9_10_window: EvalSplitMetrics
+    drain_out_tail_days_11_17: EvalSplitMetrics
+    all_days: EvalSplitMetrics
+  } | null
+}

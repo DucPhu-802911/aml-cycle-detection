@@ -34,6 +34,8 @@ def main_():
         "typologies.json": service.typologies(),
         f"cycle_{featured_id}.json": service.cycle_detail(featured_id),
     }
+    if db.MODEL_EVAL:
+        snaps["model_eval.json"] = db.MODEL_EVAL
     for name, data in snaps.items():
         path = os.path.join(OUT, name)
         with open(path, "w", encoding="utf-8") as f:

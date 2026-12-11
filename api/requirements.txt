@@ -1,4 +1,6 @@
-# Serving side only (Render): no Spark, no pandas.
+# Serving side only (Render 512 MB): no Spark, no pandas, no lightgbm/scipy.
 fastapi==0.165.*
 uvicorn[standard]==0.55.*
 duckdb==2.0.*
+numpy==2.*
+python-multipart==0.0.*
