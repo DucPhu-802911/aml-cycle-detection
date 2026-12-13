@@ -1,7 +1,41 @@
 """Ingestion and six-layer cleaning with a row-count reconciliation after every layer."""
 from pyspark.sql import DataFrame, SparkSession, functions as F, types as T
 
-from .config import RAW_COLUMNS
+from .config import RAW_COLUMNS, SUPPORTED_CURRENCIES, format_currency_validation_error
+
+
+def validate_currencies(
+    df: DataFrame,
+    payment_col: str = "Payment Currency",
+    receiving_col: str | None = "Receiving Currency",
+    context: str = "batch ingestion",
+) -> None:
+    """Reject any NULL or non-whitelisted currency values, listing bad values and counts."""
+    allowed = list(SUPPORTED_CURRENCIES)
+    checks: list[tuple[str, str]] = [("payment_currency", payment_col)]
+    if receiving_col is not None:
+        checks.append(("receiving_currency", receiving_col))
+
+    bad_dfs = [
+        df.select(
+            F.lit(label).alias("col_name"),
+            F.col(col).cast("string").alias("cur"),
+        ).filter(F.col("cur").isNull() | (~F.col("cur").isin(allowed)))
+        for label, col in checks
+    ]
+    bad = bad_dfs[0]
+    for extra in bad_dfs[1:]:
+        bad = bad.unionByName(extra)
+
+    rows = (
+        bad.groupBy("col_name", "cur")
+        .count()
+        .orderBy(F.desc("count"), "col_name", F.col("cur").asc_nulls_first())
+        .collect()
+    )
+    if rows:
+        entries = [(str(r["col_name"]), r["cur"], int(r["count"])) for r in rows]
+        raise ValueError(format_currency_validation_error(entries, context))
 
 
 def read_raw(spark: SparkSession, path: str) -> DataFrame:
@@ -34,6 +68,7 @@ def clean(raw: DataFrame, hub_threshold: int):
         funnel.append({"layer": name, "rows": r["n"], "laundering": int(r["l"] or 0)})
 
     log("Raw CSV", raw)
+    validate_currencies(raw, payment_col="Payment Currency", receiving_col="Receiving Currency")
 
     # L1: cast types, drop rows whose cast failed or whose required fields are missing
     l1 = (

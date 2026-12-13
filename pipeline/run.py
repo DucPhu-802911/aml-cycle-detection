@@ -17,7 +17,14 @@ import pandas as pd
 from pyspark.sql import Window, functions as F
 
 from .clean import clean, orphan_accounts, read_raw
-from .config import Config, FX_TO_USD, RAW_DATA_DIR_ENV, raw_file_paths
+from .config import (
+    Config,
+    RAW_DATA_DIR_ENV,
+    SUPPORTED_CURRENCIES,
+    convert_to_usd,
+    format_currency_validation_error,
+    raw_file_paths,
+)
 from .cycles import find_cycles, to_long
 from .patterns import read_patterns
 from .spark import get_spark
@@ -49,6 +56,51 @@ def write(df_pd, out_dir, name):
     path = os.path.join(out_dir, name)
     df_pd.to_parquet(path, index=False, compression="zstd")
     print(f"    wrote {name}: {len(df_pd):,} rows, {os.path.getsize(path) / 1e6:.2f} MB")
+
+
+def _validate_pandas_currencies(df: pd.DataFrame, cols: tuple[tuple[str, str], ...]) -> None:
+    """Reject any NULL or unsupported currency values in a pandas DataFrame."""
+    allowed = set(SUPPORTED_CURRENCIES)
+    bad_entries: list[tuple[str, str | None, int]] = []
+    for label, col in cols:
+        if col not in df.columns:
+            continue
+        series = df[col]
+        is_null = series.isna()
+        null_cnt = int(is_null.sum())
+        if null_cnt:
+            bad_entries.append((label, None, null_cnt))
+        non_null = series[~is_null]
+        invalid = non_null[~non_null.isin(allowed)]
+        if len(invalid):
+            for val, cnt in invalid.value_counts().items():
+                bad_entries.append((label, str(val), int(cnt)))
+    if bad_entries:
+        raise ValueError(format_currency_validation_error(bad_entries, "round-trip cycle edges"))
+
+
+def round_trip_transactions(ce: pd.DataFrame, window_hours: int) -> tuple[pd.DataFrame, int]:
+    """Extract deduplicated round-trip cycle transactions within window_hours and qualifying cycle count."""
+    _validate_pandas_currencies(
+        ce,
+        (("payment_currency", "currency_paid"), ("receiving_currency", "currency_received")),
+    )
+    if len(ce) == 0:
+        return pd.DataFrame(columns=["tx_id", "label", "amount_usd", "typology"]), 0
+    ce_max_gap = ce.groupby("cycle_key")["gap_h"].max()
+    c24_keys = set(ce_max_gap[ce_max_gap <= window_hours].index)
+    rt_tx = (
+        ce[ce["cycle_key"].isin(c24_keys)][["tx_id", "label", "amount_paid", "currency_paid"]]
+        .drop_duplicates("tx_id")
+        .copy()
+    )
+    rt_tx["amount_usd"] = [
+        convert_to_usd(amt, cur)
+        for amt, cur in zip(rt_tx["amount_paid"], rt_tx["currency_paid"])
+    ]
+    rt_tx = rt_tx[["tx_id", "label", "amount_usd"]]
+    rt_tx["typology"] = "ROUND_TRIP"
+    return rt_tx, len(c24_keys)
 
 
 def main():
@@ -97,6 +149,7 @@ def main():
         fan_out_min_peers=cfg.fan_out_min_peers,
         pass_through_min_in=cfg.pass_through_min_in,
         pass_through_min_out=cfg.pass_through_min_out,
+        validate_currency=False,
     )
     typ_alerts_pd = typ_alerts_df.orderBy(F.desc("laundering_tx"), F.desc("tx_count"), "day", "account").toPandas()
     if len(typ_alerts_pd) > 0:
@@ -136,12 +189,7 @@ def main():
     lap("baseline")
 
     # 4b. Multi-typology transaction-level comparison (at default 24h cycle rule + Fan-Out + Pass-Through)
-    ce_max_gap = ce.groupby("cycle_key")["gap_h"].max()
-    c24_keys = set(ce_max_gap[ce_max_gap <= cfg.window_hours].index)
-    rt_tx = ce[ce["cycle_key"].isin(c24_keys)][["tx_id", "label", "amount_paid", "currency_paid"]].drop_duplicates("tx_id").copy()
-    rt_tx["amount_usd"] = rt_tx["amount_paid"] * rt_tx["currency_paid"].map(FX_TO_USD).fillna(1.0)
-    rt_tx = rt_tx[["tx_id", "label", "amount_usd"]]
-    rt_tx["typology"] = "ROUND_TRIP"
+    rt_tx, n_round_trip = round_trip_transactions(ce, cfg.window_hours)
 
     all_typ_tx = pd.concat([rt_tx, typ_tx_pd], ignore_index=True)
     base_rate = N_LAUNDERING / N
@@ -149,10 +197,10 @@ def main():
 
     summary_rows = []
     for key, label_name, rule_desc, n_alerts in [
-        ("ROUND_TRIP", "Round-trip cycles (2–3 hops, ≤ 24 h)", "Bounded self-join returning to origin within 24h/step", len(c24_keys)),
+        ("ROUND_TRIP", "Round-trip cycles (2–3 hops, ≤ 24 h)", "Bounded self-join returning to origin within 24h/step", n_round_trip),
         ("FAN_OUT", f"Fan-out structuring (ACH ≥ {cfg.fan_out_min_peers} peers/day)", f"Single account sends ACH to ≥ {cfg.fan_out_min_peers} distinct recipients in 1 day", int((typ_alerts_pd["typology"] == "FAN_OUT").sum())),
         ("PASS_THROUGH", f"Gather-scatter mule (ACH ≥ {cfg.pass_through_min_in} in, ≥ {cfg.pass_through_min_out} out)", f"Account receives ACH from ≥ {cfg.pass_through_min_in} senders and sends to ≥ {cfg.pass_through_min_out} recipients same day", int((typ_alerts_pd["typology"] == "PASS_THROUGH").sum())),
-        ("COMBINED", "Combined multi-typology ensemble", "Union of Round-trip + Fan-out + Gather-scatter (deduplicated by tx_id)", len(c24_keys) + len(typ_alerts_pd)),
+        ("COMBINED", "Combined multi-typology ensemble", "Union of Round-trip + Fan-out + Gather-scatter (deduplicated by tx_id)", n_round_trip + len(typ_alerts_pd)),
     ]:
         sub = all_typ_tx if key == "COMBINED" else all_typ_tx[all_typ_tx["typology"] == key]
         sub = sub.drop_duplicates("tx_id")

@@ -82,6 +82,26 @@ def fx_case_sql(col: str) -> str:
     return f"CASE {col} {whens} ELSE NULL END"
 
 
+def format_currency_validation_error(
+    bad_entries: list[tuple[str, str | None, int]],
+    context: str,
+) -> str:
+    """Format a clear error listing invalid/NULL currency values, counts, and allowed codes."""
+    ordered = sorted(
+        bad_entries,
+        key=lambda item: (-int(item[2]), item[0], "" if item[1] is None else str(item[1])),
+    )
+    details = ", ".join(
+        f"{col}={'NULL' if val is None else repr(val)} ({int(cnt)})"
+        for col, val, cnt in ordered
+    )
+    supported = ", ".join(SUPPORTED_CURRENCIES)
+    return (
+        f"Unsupported or NULL currency value(s) in {context}: {details}. "
+        f"Supported currencies: {supported}."
+    )
+
+
 @dataclass
 class Config:
     transactions: str

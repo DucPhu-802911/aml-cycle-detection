@@ -7,14 +7,12 @@ Both rules are label-free and calibrated strictly on the development day (2022-0
 """
 from pyspark.sql import DataFrame, functions as F
 
-from .config import FX_TO_USD
+from .clean import validate_currencies
+from .config import fx_case_sql
 
 
 def _usd_expr(amt_col: str = "amount_paid", cur_col: str = "currency_paid"):
-    expr = F.lit(1.0)
-    for cur, rate in FX_TO_USD.items():
-        expr = F.when(F.col(cur_col) == F.lit(cur), F.lit(float(rate))).otherwise(expr)
-    return F.col(amt_col) * expr
+    return F.col(amt_col) * F.expr(fx_case_sql(cur_col)).cast("double")
 
 
 def detect_typologies(
@@ -22,6 +20,7 @@ def detect_typologies(
     fan_out_min_peers: int = 5,
     pass_through_min_in: int = 3,
     pass_through_min_out: int = 2,
+    validate_currency: bool = True,
 ):
     """Run Fan-Out and Pass-Through detectors on clean edges.
 
@@ -29,6 +28,14 @@ def detect_typologies(
       - alerts_df: one row per detected (typology, account, day) alert
       - flagged_tx_df: distinct (typology, tx_id, label, amount_usd) for transaction-level metrics
     """
+    if validate_currency:
+        recv_col = "currency_received" if "currency_received" in edges.columns else None
+        validate_currencies(
+            edges,
+            payment_col="currency_paid",
+            receiving_col=recv_col,
+            context="typology detection",
+        )
     ach = (
         edges.filter(F.col("payment_format") == "ACH")
         .withColumn("day", F.date_format("ts", "yyyy-MM-dd"))

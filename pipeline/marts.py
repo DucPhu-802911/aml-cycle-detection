@@ -14,12 +14,33 @@ import argparse
 
 import duckdb
 
-from .config import FX_TO_USD
+from .config import SUPPORTED_CURRENCIES, format_currency_validation_error, fx_case_sql
 from .scoring import score_cycles_sql
 
-FX_CASE = "CASE currency_out " + " ".join(
-    f"WHEN '{cur}' THEN {rate}" for cur, rate in FX_TO_USD.items()
-) + " ELSE 1.0 END"
+FX_CASE = fx_case_sql("currency_out")
+
+
+def _validate_cycle_edge_currencies(con: duckdb.DuckDBPyConnection, d: str) -> None:
+    """Reject any NULL or unsupported currency in cycle_edges.parquet before building marts."""
+    allowed_sql = ", ".join(
+        f"'{cur.replace(chr(39), chr(39) * 2)}'" for cur in SUPPORTED_CURRENCIES
+    )
+    bad_rows = con.execute(f"""
+        SELECT col_name, cur, count(*)::BIGINT AS cnt
+        FROM (
+            SELECT 'payment_currency' AS col_name, currency_paid AS cur
+            FROM read_parquet('{d}/cycle_edges.parquet')
+            UNION ALL
+            SELECT 'receiving_currency' AS col_name, currency_received AS cur
+            FROM read_parquet('{d}/cycle_edges.parquet')
+        )
+        WHERE cur IS NULL OR cur NOT IN ({allowed_sql})
+        GROUP BY col_name, cur
+        ORDER BY cnt DESC, col_name, cur NULLS FIRST
+    """).fetchall()
+    if bad_rows:
+        entries = [(str(col), cur, int(cnt)) for col, cur, cnt in bad_rows]
+        raise ValueError(format_currency_validation_error(entries, "cycle_edges.parquet"))
 
 CYCLES_SQL = """
 CREATE OR REPLACE TABLE cycles AS
@@ -75,9 +96,14 @@ ORDER BY a.start_ts
 def build(data_dir: str, db_path: str | None = None, window_hours: int = 24):
     con = duckdb.connect(db_path or ":memory:")
     d = data_dir.replace("\\", "/")
-    con.execute(CYCLES_SQL.format(d=d, fx_case=FX_CASE))
-    con.execute(score_cycles_sql(window_hours))
-    con.execute(f"COPY cycles TO '{d}/cycles.parquet' (FORMAT parquet, COMPRESSION zstd)")
+    try:
+        _validate_cycle_edge_currencies(con, d)
+        con.execute(CYCLES_SQL.format(d=d, fx_case=FX_CASE))
+        con.execute(score_cycles_sql(window_hours))
+        con.execute(f"COPY cycles TO '{d}/cycles.parquet' (FORMAT parquet, COMPRESSION zstd)")
+    except Exception:
+        con.close()
+        raise
     n = con.execute("SELECT hops, count(*), sum(is_laundering::int) FROM cycles GROUP BY 1 ORDER BY 1").fetchall()
     print("cycles by hops (n, fully laundering):", n)
     return con
