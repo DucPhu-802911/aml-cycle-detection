@@ -24,6 +24,7 @@ from typing import Any
 
 from fastapi import HTTPException
 
+from pipeline.config import FX_TO_USD, SUPPORTED_CURRENCIES
 from pipeline.tx_features import compute_features_from_rows
 from pipeline.tx_scoring import LightGBMNumpyModel, risk_band_from_score
 
@@ -204,6 +205,19 @@ def _clean_str(raw: Any) -> tuple[str | None, str | None]:
     return s, None
 
 
+_SUPPORTED_CURRENCIES_MSG = ", ".join(SUPPORTED_CURRENCIES)
+
+
+def _validate_currency(raw: Any) -> tuple[str | None, str | None]:
+    cur, err = _clean_str(raw)
+    if err:
+        return None, err
+    assert cur is not None
+    if cur not in FX_TO_USD:
+        return None, f"unsupported currency {cur!r}; supported currencies: {_SUPPORTED_CURRENCIES_MSG}"
+    return cur, None
+
+
 def _normalize_bank_account(bank: str, acc: str) -> str:
     try:
         b = str(int(bank))
@@ -373,7 +387,7 @@ def validate_and_prepare(
                 add_err(idx, section, "amount_paid", f"must be a finite number > 0 and <= {MAX_AMOUNT:g}")
                 row_ok = False
 
-            pcur, err = _clean_str(r.get("payment_currency"))
+            pcur, err = _validate_currency(r.get("payment_currency"))
             if err:
                 add_err(idx, section, "payment_currency", err)
                 row_ok = False
@@ -396,7 +410,7 @@ def validate_and_prepare(
             if raw_rcur is None or str(raw_rcur).strip() == "":
                 rcur = pcur
             else:
-                rcur, err = _clean_str(raw_rcur)
+                rcur, err = _validate_currency(raw_rcur)
                 if err:
                     add_err(idx, section, "receiving_currency", err)
                     row_ok = False

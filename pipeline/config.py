@@ -30,6 +30,7 @@ RAW_COLUMNS = [
 
 # Empirically derived from cross-currency transactions in the IBM AMLworld HI-Small simulator
 # (median Amount Received / Amount Paid where Receiving Currency == 'US Dollar').
+# Append-only order: existing 15 indices (0..14) are frozen for the trained LightGBM model.
 FX_TO_USD: dict[str, float] = {
     "US Dollar": 1.0,
     "Euro": 1.1718,
@@ -46,7 +47,39 @@ FX_TO_USD: dict[str, float] = {
     "Ruble": 0.0129,
     "Yen": 0.0095,
     "Bitcoin": 11881.62,
+    # Fixed reference rate: 1 USD = 25,959.0000 VND (no live FX calls).
+    # Source: U.S. Department of the Treasury, Treasury Reporting Rates of Exchange (2026-09-30).
+    "VND": 1.0 / 25959.0,
 }
+
+SUPPORTED_CURRENCIES: tuple[str, ...] = tuple(FX_TO_USD.keys())
+
+
+def fx_rate_to_usd(currency: str) -> float:
+    """Return the fixed USD conversion rate for a whitelisted currency, or raise ValueError."""
+    if currency not in FX_TO_USD:
+        supported = ", ".join(SUPPORTED_CURRENCIES)
+        raise ValueError(
+            f"Unsupported currency {currency!r}. Supported currencies: {supported}."
+        )
+    return FX_TO_USD[currency]
+
+
+def convert_to_usd(amount: float, currency: str) -> float:
+    """Convert an amount in a whitelisted currency to USD using FX_TO_USD."""
+    return float(amount) * fx_rate_to_usd(currency)
+
+
+def fx_case_sql(col: str) -> str:
+    """Build a SQL CASE expression mapping whitelisted currencies to USD rates.
+
+    Never falls back to 1.0: unknown currencies evaluate to NULL.
+    """
+    whens = " ".join(
+        f"WHEN '{cur.replace(chr(39), chr(39) * 2)}' THEN {rate!r}"
+        for cur, rate in FX_TO_USD.items()
+    )
+    return f"CASE {col} {whens} ELSE NULL END"
 
 
 @dataclass

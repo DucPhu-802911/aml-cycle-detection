@@ -22,7 +22,7 @@ from typing import Sequence
 import duckdb
 import numpy as np
 
-from pipeline.config import FX_TO_USD
+from pipeline.config import SUPPORTED_CURRENCIES, fx_case_sql
 
 PAYMENT_FORMATS: tuple[str, ...] = (
     "ACH",
@@ -35,7 +35,7 @@ PAYMENT_FORMATS: tuple[str, ...] = (
 )
 PAYMENT_FORMAT_TO_ID: dict[str, int] = {v: i for i, v in enumerate(PAYMENT_FORMATS)}
 
-CURRENCIES: tuple[str, ...] = tuple(FX_TO_USD.keys())
+CURRENCIES: tuple[str, ...] = SUPPORTED_CURRENCIES
 CURRENCY_TO_ID: dict[str, int] = {v: i for i, v in enumerate(CURRENCIES)}
 
 # Canonical ordered feature list used for both LightGBM training and NumPy serving
@@ -133,8 +133,30 @@ MAX_GAP_SEC = 7 * 86400.0  # 604800s (7 days)
 
 
 def _fx_case_sql(col: str) -> str:
-    whens = " ".join(f"WHEN '{cur}' THEN {rate}" for cur, rate in FX_TO_USD.items())
-    return f"CASE {col} {whens} ELSE 1.0 END"
+    return fx_case_sql(col)
+
+
+def _validate_source_currencies(con: duckdb.DuckDBPyConnection, source_table: str) -> None:
+    """Reject any NULL or unsupported currency in source_table before feature computation."""
+    allowed_sql = ", ".join(
+        f"'{cur.replace(chr(39), chr(39) * 2)}'" for cur in SUPPORTED_CURRENCIES
+    )
+    bad_rows = con.execute(f"""
+        SELECT DISTINCT cur FROM (
+            SELECT payment_currency AS cur FROM {source_table}
+            UNION ALL
+            SELECT receiving_currency AS cur FROM {source_table}
+        )
+        WHERE cur IS NULL OR cur NOT IN ({allowed_sql})
+        ORDER BY cur NULLS FIRST
+        LIMIT 20
+    """).fetchall()
+    if bad_rows:
+        bad = [r[0] for r in bad_rows]
+        supported = ", ".join(SUPPORTED_CURRENCIES)
+        raise ValueError(
+            f"Unsupported currency value(s) {bad}. Supported currencies: {supported}."
+        )
 
 
 def _map_case_sql(col: str, mapping: dict[str, int], default_val: int) -> str:
@@ -202,6 +224,7 @@ def materialize_features_table(
       receiving_currency (VARCHAR), amount_paid (DOUBLE), payment_currency (VARCHAR),
       payment_format (VARCHAR).
     """
+    _validate_source_currencies(con, source_table)
     fx_paid = _fx_case_sql("payment_currency")
     fx_recv = _fx_case_sql("receiving_currency")
     fmt_id = _map_case_sql("payment_format", PAYMENT_FORMAT_TO_ID, len(PAYMENT_FORMATS))

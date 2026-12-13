@@ -453,3 +453,103 @@ def test_score_csv_200kb_single_field_returns_422(score_client):
     ).encode("utf-8")
     resp = client.post("/api/score", content=csv_payload, headers={"Content-Type": "text/csv"})
     assert resp.status_code == 422
+
+
+def test_score_rejects_unknown_currency_with_422_listing_supported_codes(score_client):
+    """Unknown payment_currency or receiving_currency (including in history/CSV) must return 422 listing supported codes."""
+    from pipeline.config import SUPPORTED_CURRENCIES
+
+    client, _ = score_client
+
+    # 1. Unknown payment_currency in JSON
+    tx_bad_pay = {**_sample_tx(), "payment_currency": "UNKNOWN_COIN"}
+    resp = client.post("/api/score", json=[tx_bad_pay])
+    assert resp.status_code == 422
+    detail = resp.json()["detail"]
+    errs = detail["errors"]
+    assert any(e["row"] == 1 and e["section"] == "transactions" and e["field"] == "payment_currency" for e in errs)
+    msg = next(e["message"] for e in errs if e["field"] == "payment_currency")
+    assert "UNKNOWN_COIN" in msg
+    for code in SUPPORTED_CURRENCIES:
+        assert code in msg, f"422 message missing supported currency {code!r}: {msg}"
+
+    # 2. Unknown receiving_currency in JSON
+    tx_bad_recv = {**_sample_tx(), "receiving_currency": "MARS_BUCK"}
+    resp_recv = client.post("/api/score", json=[tx_bad_recv])
+    assert resp_recv.status_code == 422
+    errs_recv = resp_recv.json()["detail"]["errors"]
+    assert any(e["field"] == "receiving_currency" for e in errs_recv)
+    msg_recv = next(e["message"] for e in errs_recv if e["field"] == "receiving_currency")
+    assert "MARS_BUCK" in msg_recv
+    assert "VND" in msg_recv and "US Dollar" in msg_recv
+
+    # 3. Unknown currency in history row
+    resp_hist = client.post(
+        "/api/score",
+        json={"transactions": [_sample_tx()], "history": [{**_sample_tx(), "payment_currency": "FAKE_CUR"}]},
+    )
+    assert resp_hist.status_code == 422
+    errs_hist = resp_hist.json()["detail"]["errors"]
+    assert any(e["section"] == "history" and e["field"] == "payment_currency" for e in errs_hist)
+
+    # 4. Unknown currency in CSV upload
+    bad_csv = (
+        "timestamp,from_bank,from_account,to_bank,to_account,amount_paid,payment_currency,payment_format\n"
+        "2022-09-09 10:00,010,A1,020,B1,1000000,FAKE_VND,ACH\n"
+    ).encode("utf-8")
+    resp_csv = client.post("/api/score", content=bad_csv, headers={"Content-Type": "text/csv"})
+    assert resp_csv.status_code == 422
+    assert "VND" in json.dumps(resp_csv.json())
+
+
+def test_score_accepts_vnd_and_converts_using_shared_fx_rate(monkeypatch):
+    """POST /api/score must accept VND and convert 1,000,000 VND identically to training-feature code."""
+    from datetime import datetime
+    from pipeline.config import FX_TO_USD, convert_to_usd
+    from pipeline.tx_features import compute_features_from_rows
+    from pipeline.tx_scoring import LightGBMNumpyModel
+
+    real_dir = REPO_ROOT / "data" / "processed"
+    monkeypatch.setattr(api_db, "DATA_DIR", str(real_dir))
+    scorer.rate_limiter.reset()
+
+    with TestClient(api_main.app) as client:
+        vnd_tx = {
+            **_sample_tx("2022-09-09 10:00", "010", "VN1", "020", "VN2", 1_000_000.0, "ACH"),
+            "payment_currency": "VND",
+            "receiving_currency": "VND",
+            "amount_received": 1_000_000.0,
+        }
+        r_vnd = client.post("/api/score", json=[vnd_tx])
+        assert r_vnd.status_code == 200, r_vnd.text
+        res_vnd = r_vnd.json()["results"][0]
+        assert res_vnd["payment_currency"] == "VND"
+        assert res_vnd["receiving_currency"] == "VND"
+
+        # Single source of truth: API prediction matches direct training-feature pipeline + model
+        model = LightGBMNumpyModel.load(real_dir / "aml_lgbm_model.json")
+        _, X_direct = compute_features_from_rows([
+            (1, datetime(2022, 9, 9, 10, 0), "010", "VN1", "020", "VN2", 1_000_000.0, "VND", 1_000_000.0, "VND", "ACH")
+        ])
+        direct_prob = round(float(model.predict_proba(X_direct)[0]), 6)
+        assert res_vnd["risk_probability"] == direct_prob
+
+        # 1,000,000 VND must convert to ~$38.52 USD, never $1,000,000 USD
+        assert "VND" in FX_TO_USD
+        expected_usd = convert_to_usd(1_000_000.0, "VND")
+        assert 10.0 < expected_usd < 100.0
+        for reason in res_vnd["reasons"]:
+            assert "$1,000,000" not in reason["detail"]
+
+        # Existing template CSV fixture predictions remain bit-identical to pre-fix baseline
+        tpl = client.get("/api/score/template.csv")
+        assert tpl.status_code == 200
+        r_tpl = client.post("/api/score", files={"file": ("tpl.csv", tpl.content, "text/csv")})
+        assert r_tpl.status_code == 200
+        by_id = {r["tx_id"]: r["risk_probability"] for r in r_tpl.json()["results"]}
+        assert by_id == {
+            "TX-1002": 0.051472,
+            "TX-1001": 0.009911,
+            "TX-1003": 0.008091,
+            "TX-1004": 9e-06,
+        }

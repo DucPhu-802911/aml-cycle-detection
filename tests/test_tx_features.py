@@ -261,3 +261,135 @@ def test_inout_amt_ratios_clamped_at_1e9():
     assert f[2]["src_inout_amt_ratio_24h"] == pytest.approx(1e9, rel=0.0, abs=0.0)
     assert f[2]["src_inout_amt_ratio_7d"] == pytest.approx(1e9, rel=0.0, abs=0.0)
     assert np.all(np.isfinite(X))
+
+
+def test_vnd_currency_conversion_and_single_source_of_truth():
+    """VND must be in FX_TO_USD with a realistic fixed rate and convert identically across config and DuckDB features."""
+    import math
+    from pipeline.config import FX_TO_USD, SUPPORTED_CURRENCIES, convert_to_usd, fx_rate_to_usd
+    from pipeline.tx_features import CURRENCIES, _fx_case_sql
+
+    assert "VND" in FX_TO_USD
+    assert "VND" in SUPPORTED_CURRENCIES
+    assert CURRENCIES == SUPPORTED_CURRENCIES
+    vnd_rate = fx_rate_to_usd("VND")
+    # Sanity check: 1 VND is roughly 3e-5 to 6e-5 USD (~16,000-33,000 VND per USD), never 1.0
+    assert 1e-5 < vnd_rate < 1e-3
+    expected_usd = convert_to_usd(1_000_000.0, "VND")
+    assert expected_usd == pytest.approx(1_000_000.0 * vnd_rate, rel=1e-12)
+    assert 10.0 < expected_usd < 100.0
+
+    # _fx_case_sql must never silently fall back to 1.0
+    sql = _fx_case_sql("payment_currency")
+    assert "ELSE 1.0" not in sql
+
+    # Same-currency VND and cross-currency VND -> US Dollar feature checks
+    rows = [
+        _tx(1, "2022-09-05 10:00", "010", "V1", "020", "V2", 1_000_000.0, cur_paid="VND", amt_recv=1_000_000.0, cur_recv="VND"),
+        _tx(2, "2022-09-05 10:05", "010", "U1", "020", "U2", expected_usd, cur_paid="US Dollar", amt_recv=expected_usd, cur_recv="US Dollar"),
+        _tx(3, "2022-09-05 10:10", "010", "X1", "020", "X2", 1_000_000.0, cur_paid="VND", amt_recv=expected_usd, cur_recv="US Dollar"),
+    ]
+    rids, X = compute_features_from_rows(rows)
+    f = _feat_dict(rids, X)
+
+    expected_log = math.log1p(expected_usd)
+    assert f[1]["log_amount_usd"] == pytest.approx(expected_log, rel=1e-5)
+    assert f[1]["src_out_amt_1h"] == pytest.approx(expected_log, rel=1e-5)
+    assert f[1]["dst_in_amt_1h"] == pytest.approx(expected_log, rel=1e-5)
+    assert f[1]["log_amount_usd"] == pytest.approx(f[2]["log_amount_usd"], rel=1e-6)
+    # Cross-currency VND -> USD with matching USD value should have fx_implied_ratio ~= 1.0
+    assert f[3]["is_cross_currency"] == 1.0
+    assert f[3]["fx_implied_ratio"] == pytest.approx(1.0, rel=1e-5)
+
+
+def test_unknown_currency_rejected_in_feature_pipeline_never_silent_one():
+    """Training/serving feature pipeline must raise ValueError on unknown currencies instead of silently using 1.0."""
+    import duckdb
+    from pipeline.config import SUPPORTED_CURRENCIES, fx_rate_to_usd
+    from pipeline.tx_features import _fx_case_sql
+
+    with pytest.raises(ValueError, match="VND"):
+        fx_rate_to_usd("ZZZ_UNKNOWN")
+
+    # Raw SQL CASE expression must evaluate unknown currency to NULL, never 1.0
+    con = duckdb.connect(":memory:")
+    val = con.execute(f"SELECT {_fx_case_sql('cur')} FROM (VALUES ('ZZZ_UNKNOWN')) t(cur)").fetchone()[0]
+    con.close()
+    assert val is None
+
+    # Unknown payment_currency -> ValueError listing supported codes
+    bad_pay = [_tx(1, "2022-09-05 10:00", "010", "A1", "020", "B1", 1000.0, cur_paid="ZZZ_UNKNOWN", cur_recv="US Dollar")]
+    with pytest.raises(ValueError) as exc_pay:
+        compute_features_from_rows(bad_pay)
+    for code in ("US Dollar", "Euro", "VND"):
+        assert code in str(exc_pay.value)
+    assert all(c in str(exc_pay.value) for c in SUPPORTED_CURRENCIES)
+
+    # Unknown receiving_currency -> ValueError listing supported codes
+    bad_recv = [_tx(1, "2022-09-05 10:00", "010", "A1", "020", "B1", 1000.0, cur_paid="US Dollar", cur_recv="FAKE_CUR")]
+    with pytest.raises(ValueError) as exc_recv:
+        compute_features_from_rows(bad_recv)
+    assert "FAKE_CUR" in str(exc_recv.value)
+    assert "VND" in str(exc_recv.value)
+
+    # NULL currency -> ValueError
+    null_cur = [(1, datetime(2022, 9, 5, 10, 0), "010", "A1", "020", "B1", 1000.0, None, 1000.0, None, "ACH")]
+    with pytest.raises(ValueError, match="Unsupported currency"):
+        compute_features_from_rows(null_cur)
+
+
+def test_existing_currencies_bit_identical_features_and_predictions():
+    """Adding VND and explicit currency validation must leave features and predictions bit-identical for existing currencies."""
+    import hashlib
+    import duckdb
+    from pipeline.config import FX_TO_USD
+    from pipeline.tx_scoring import LightGBMNumpyModel
+
+    repo_root = Path(__file__).resolve().parent.parent
+    model = LightGBMNumpyModel.load(repo_root / "data" / "processed" / "aml_lgbm_model.json")
+
+    # 1. Existing _synthetic_stream() fixture (US Dollar, Euro, UK Pound, Yuan)
+    _, X_syn = compute_features_from_rows(_synthetic_stream())
+    p_syn = model.predict_proba(X_syn)
+    assert hashlib.sha256(X_syn.tobytes()).hexdigest() == "ca1394668fd2838cdbdda9f071fb5f9df2e2157af0293ae781bc7dc0f37236f5"
+    assert hashlib.sha256(p_syn.tobytes()).hexdigest() == "5b810ec8f20e65272bf6b0179198f9e779e9422d1cc73b04d4fd37ba2709c771"
+
+    # 2. Real account_transactions.parquet first 200 rows (existing test_tx_scoring fixture)
+    con = duckdb.connect(":memory:")
+    rows_raw = con.execute(
+        """
+        SELECT tx_id, ts, src, dst, amount_received, currency_received,
+               amount_paid, currency_paid, payment_format
+        FROM read_parquet(?)
+        ORDER BY tx_id
+        LIMIT 200
+        """,
+        [str(repo_root / "data" / "processed" / "account_transactions.parquet")],
+    ).fetchall()
+    con.close()
+    tuples = []
+    for rid, (_tx_id, ts, src, dst, ar, cr, ap, cp, fmt) in enumerate(rows_raw, start=1):
+        fb, fa = src.split("_", 1)
+        tb, ta = dst.split("_", 1)
+        dt = datetime.strptime(str(ts)[:16], "%Y-%m-%d %H:%M")
+        tuples.append((rid, dt, fb, fa, tb, ta, float(ar), cr, float(ap), cp, fmt))
+    _, X_pq = compute_features_from_rows(tuples)
+    p_pq = model.predict_proba(X_pq)
+    assert hashlib.sha256(X_pq.tobytes()).hexdigest() == "5f72b3af75fb6b7b1d5d0c14770a397b793a8bf0d64d6e81a584ff7eb61131dc"
+    assert hashlib.sha256(p_pq.tobytes()).hexdigest() == "0956bd8bb2f2a99fc0949f7f8b9dc77ce86f5cc432e0e9a9155957e87e829a2e"
+
+    # 3. All 15 original IBM AML currencies
+    orig_15 = (
+        "US Dollar", "Euro", "UK Pound", "Swiss Franc", "Canadian Dollar",
+        "Australian Dollar", "Shekel", "Saudi Riyal", "Brazil Real", "Yuan",
+        "Mexican Peso", "Rupee", "Ruble", "Yen", "Bitcoin",
+    )
+    assert list(FX_TO_USD.keys())[:15] == list(orig_15)
+    all15_rows = [
+        (idx, datetime(2022, 9, 5, 10, idx % 60), "010", f"A{idx}", "020", f"B{idx}", 1000.0, cur, 1000.0, cur, "ACH")
+        for idx, cur in enumerate(orig_15, start=1)
+    ]
+    _, X_15 = compute_features_from_rows(all15_rows)
+    p_15 = model.predict_proba(X_15)
+    assert hashlib.sha256(X_15.tobytes()).hexdigest() == "fc7c05767ad6243bde040f20959dc8110dd5a437b586386da1fc4bd38057268b"
+    assert hashlib.sha256(p_15.tobytes()).hexdigest() == "058fe9f2b3ce52b9561ee68feeada7085baa3d15b531d681631f8e83712b0ca4"
