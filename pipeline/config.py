@@ -82,6 +82,31 @@ def fx_case_sql(col: str) -> str:
     return f"CASE {col} {whens} ELSE NULL END"
 
 
+def render_dbt_fx_macro() -> str:
+    """Render dbt/macros/fx_to_usd.sql from FX_TO_USD so dbt stays in sync with config."""
+    whens = "\n".join(
+        f"    WHEN '{cur.replace(chr(39), chr(39) * 2)}' THEN {rate!r}"
+        for cur, rate in FX_TO_USD.items()
+    )
+    return (
+        "-- Generated from pipeline/config.py FX_TO_USD. Do not edit by hand.\n"
+        "-- Never falls back to 1.0: unknown or NULL currencies evaluate to NULL.\n"
+        "{% macro fx_rate_to_usd(col) -%}\n"
+        "CASE {{ col }}\n"
+        f"{whens}\n"
+        "    ELSE NULL\n"
+        "END\n"
+        "{%- endmacro %}\n"
+        "\n"
+        "{% test supported_currency(model, column_name) %}\n"
+        "SELECT {{ column_name }} AS invalid_currency\n"
+        "FROM {{ model }}\n"
+        "WHERE {{ column_name }} IS NULL\n"
+        "   OR {{ fx_rate_to_usd(column_name) }} IS NULL\n"
+        "{% endtest %}\n"
+    )
+
+
 def format_currency_validation_error(
     bad_entries: list[tuple[str, str | None, int]],
     context: str,

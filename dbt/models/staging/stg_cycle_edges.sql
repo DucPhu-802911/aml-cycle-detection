@@ -10,24 +10,7 @@ SELECT
     CAST(amount_paid AS DOUBLE) AS amount_paid,
     currency_paid,
     ROUND(
-        CAST(amount_paid AS DOUBLE) * CASE currency_paid
-            WHEN 'US Dollar' THEN 1.0
-            WHEN 'Euro' THEN 1.1718
-            WHEN 'UK Pound' THEN 1.2917
-            WHEN 'Swiss Franc' THEN 1.0929
-            WHEN 'Canadian Dollar' THEN 0.7580
-            WHEN 'Australian Dollar' THEN 0.7078
-            WHEN 'Shekel' THEN 0.2961
-            WHEN 'Saudi Riyal' THEN 0.2666
-            WHEN 'Brazil Real' THEN 0.1771
-            WHEN 'Yuan' THEN 0.1493
-            WHEN 'Mexican Peso' THEN 0.0473
-            WHEN 'Rupee' THEN 0.0136
-            WHEN 'Ruble' THEN 0.0129
-            WHEN 'Yen' THEN 0.0095
-            WHEN 'Bitcoin' THEN 11881.62
-            ELSE 1.0
-        END,
+        CAST(amount_paid AS DOUBLE) * {{ fx_rate_to_usd('currency_paid') }},
         2
     ) AS amount_usd,
     CAST(amount_received AS DOUBLE) AS amount_received,

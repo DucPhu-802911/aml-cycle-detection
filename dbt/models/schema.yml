@@ -20,6 +20,14 @@ models:
                 values: [1, 2, 3]
       - name: tx_id
         tests: [not_null]
+      - name: currency_paid
+        tests:
+          - not_null
+          - supported_currency
+      - name: currency_received
+        tests:
+          - not_null
+          - supported_currency
       - name: amount_usd
         tests: [not_null]
 
