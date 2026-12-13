@@ -1,6 +1,8 @@
 """Pipeline parameters. Defaults reproduce the original course project (RT04)."""
+import argparse
 from dataclasses import dataclass, field
 import os
+from pathlib import Path
 
 RAW_DATA_DIR_ENV = "AML_RAW_DATA_DIR"
 RAW_TRANSACTIONS_FILE = "HI-Small_Trans.csv"
@@ -71,8 +73,9 @@ def convert_to_usd(amount: float, currency: str) -> float:
 
 
 def fx_case_sql(col: str) -> str:
-    """Build a SQL CASE expression mapping whitelisted currencies to USD rates.
+    """Build a DuckDB SQL CASE expression mapping whitelisted currencies to USD rates.
 
+    Intended for DuckDB SQL only (Spark uses the Column API in pipeline/typologies.py).
     Never falls back to 1.0: unknown currencies evaluate to NULL.
     """
     whens = " ".join(
@@ -105,6 +108,17 @@ def render_dbt_fx_macro() -> str:
         "   OR {{ fx_rate_to_usd(column_name) }} IS NULL\n"
         "{% endtest %}\n"
     )
+
+
+DBT_FX_MACRO_PATH = Path(__file__).resolve().parent.parent / "dbt" / "macros" / "fx_to_usd.sql"
+
+
+def write_dbt_fx_macro(path: str | os.PathLike[str] | None = None) -> Path:
+    """Write dbt/macros/fx_to_usd.sql from FX_TO_USD and return the target path."""
+    target = Path(path) if path is not None else DBT_FX_MACRO_PATH
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(render_dbt_fx_macro(), encoding="utf-8")
+    return target
 
 
 def format_currency_validation_error(
@@ -146,3 +160,29 @@ class Config:
     # Spark
     shuffle_partitions: int = 16
     driver_memory: str = "8g"
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="Pipeline configuration utilities.")
+    parser.add_argument(
+        "--write-dbt-macro",
+        action="store_true",
+        help="Regenerate dbt/macros/fx_to_usd.sql from FX_TO_USD.",
+    )
+    parser.add_argument(
+        "--output",
+        type=Path,
+        default=None,
+        help="Optional output path when using --write-dbt-macro (defaults to dbt/macros/fx_to_usd.sql).",
+    )
+    args = parser.parse_args(argv)
+    if args.write_dbt_macro:
+        written = write_dbt_fx_macro(args.output)
+        print(f"Wrote {written}")
+        return 0
+    parser.print_help()
+    return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

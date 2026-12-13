@@ -7,12 +7,24 @@ Both rules are label-free and calibrated strictly on the development day (2022-0
 """
 from pyspark.sql import DataFrame, functions as F
 
+from . import config
 from .clean import validate_currencies
-from .config import fx_case_sql
 
 
 def _usd_expr(amt_col: str = "amount_paid", cur_col: str = "currency_paid"):
-    return F.col(amt_col) * F.expr(fx_case_sql(cur_col)).cast("double")
+    rate_expr = None
+    for cur, rate in config.FX_TO_USD.items():
+        cond = F.col(cur_col) == F.lit(cur)
+        rate_expr = (
+            F.when(cond, F.lit(rate))
+            if rate_expr is None
+            else rate_expr.when(cond, F.lit(rate))
+        )
+    if rate_expr is None:
+        rate_expr = F.lit(None).cast("double")
+    else:
+        rate_expr = rate_expr.otherwise(F.lit(None).cast("double"))
+    return F.col(amt_col) * rate_expr.cast("double")
 
 
 def detect_typologies(

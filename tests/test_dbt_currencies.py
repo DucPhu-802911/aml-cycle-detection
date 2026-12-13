@@ -159,11 +159,15 @@ def _run_dbt_build(tmp_path: Path, case_name: str, data_dir: Path) -> tuple[subp
 def test_dbt_fx_macro_in_sync_with_config_and_no_fallback():
     """dbt FX macro must stay in exact sync with pipeline.config.FX_TO_USD with no ELSE 1.0 fallback."""
     assert hasattr(config, "render_dbt_fx_macro"), "pipeline.config.render_dbt_fx_macro must exist"
-    assert FX_MACRO_SQL.exists(), f"Missing generated dbt FX macro: {FX_MACRO_SQL}"
+    assert FX_MACRO_SQL.exists(), (
+        f"Missing generated dbt FX macro: {FX_MACRO_SQL}. "
+        "Regenerate with: python -m pipeline.config --write-dbt-macro"
+    )
 
     macro_text = FX_MACRO_SQL.read_text(encoding="utf-8")
     assert macro_text == config.render_dbt_fx_macro(), (
-        "dbt/macros/fx_to_usd.sql is out of sync with pipeline/config.py FX_TO_USD"
+        "dbt/macros/fx_to_usd.sql is out of sync with pipeline/config.py FX_TO_USD. "
+        "Regenerate with: python -m pipeline.config --write-dbt-macro"
     )
     assert "ELSE NULL" in macro_text
     assert not re.search(r"\bELSE\s+1(\.0)?\b", macro_text, re.IGNORECASE)
@@ -183,6 +187,26 @@ def test_dbt_fx_macro_in_sync_with_config_and_no_fallback():
         assert not re.search(r"\bELSE\s+1(\.0)?\b", text, re.IGNORECASE), (
             f"Unexpected ELSE 1 fallback in {sql_file.relative_to(REPO_ROOT)}"
         )
+
+
+def test_dbt_fx_macro_regenerate_cli_and_sync_error_message(tmp_path: Path, monkeypatch):
+    """python -m pipeline.config --write-dbt-macro regenerates the macro and is named in sync failures."""
+    out_file = tmp_path / "fx_to_usd.sql"
+    res = subprocess.run(
+        [sys.executable, "-m", "pipeline.config", "--write-dbt-macro", "--output", str(out_file)],
+        cwd=str(REPO_ROOT),
+        capture_output=True,
+        text=True,
+    )
+    assert res.returncode == 0, f"Regenerate command failed:\n{res.stdout}\n{res.stderr}"
+    assert out_file.exists(), "Regenerate command did not write the output file"
+    assert out_file.read_text(encoding="utf-8") == config.render_dbt_fx_macro()
+
+    stale_file = tmp_path / "stale_fx_to_usd.sql"
+    stale_file.write_text("-- stale macro\n", encoding="utf-8")
+    monkeypatch.setattr(sys.modules[__name__], "FX_MACRO_SQL", stale_file)
+    with pytest.raises(AssertionError, match=r"python -m pipeline\.config --write-dbt-macro"):
+        test_dbt_fx_macro_in_sync_with_config_and_no_fallback()
 
 
 def test_dbt_stg_cycle_edges_all_16_currencies_and_vnd_duckdb(tmp_path: Path):

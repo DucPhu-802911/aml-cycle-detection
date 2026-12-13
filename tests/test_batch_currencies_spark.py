@@ -4,6 +4,8 @@ from __future__ import annotations
 from datetime import datetime
 
 import pytest
+
+pytest.importorskip("pyspark")
 from pyspark.sql import types as T
 
 from pipeline.clean import clean
@@ -271,3 +273,41 @@ def test_run_main_end_to_end_summary_and_vnd_conversion(spark, tmp_path, monkeyp
     assert meta["typology_counts"]["ROUND_TRIP"] == 1
     assert (out_dir / "accounts.parquet").exists()
     assert (out_dir / "account_transactions.parquet").exists()
+
+
+def test_usd_expr_handles_quote_and_backslash_in_currency_name(spark, monkeypatch):
+    """_usd_expr must use the Spark Column API so currencies with ' or \\ convert instead of returning NULL."""
+    from pipeline import config
+
+    quote_cur = "O'Coin"
+    slash_cur = "Back\\Slash"
+    both_cur = "Quote'And\\Slash"
+    monkeypatch.setitem(config.FX_TO_USD, quote_cur, 1.5)
+    monkeypatch.setitem(config.FX_TO_USD, slash_cur, 3.0)
+    monkeypatch.setitem(config.FX_TO_USD, both_cur, 2.5)
+
+    probe = spark.createDataFrame(
+        [
+            (100.0, quote_cur),
+            (100.0, slash_cur),
+            (100.0, both_cur),
+            (100.0, "US Dollar"),
+            (100.0, "ZZZ_UNKNOWN"),
+        ],
+        T.StructType([
+            T.StructField("amount_paid", T.DoubleType(), False),
+            T.StructField("currency_paid", T.StringType(), True),
+        ]),
+    )
+    rows = {
+        r["currency_paid"]: r["amount_usd"]
+        for r in probe.select(
+            "currency_paid",
+            _usd_expr("amount_paid", "currency_paid").alias("amount_usd"),
+        ).collect()
+    }
+    assert rows[quote_cur] == pytest.approx(150.0, rel=1e-12, abs=0.0)
+    assert rows[slash_cur] == pytest.approx(300.0, rel=1e-12, abs=0.0)
+    assert rows[both_cur] == pytest.approx(250.0, rel=1e-12, abs=0.0)
+    assert rows["US Dollar"] == pytest.approx(100.0, rel=1e-12, abs=0.0)
+    assert rows["ZZZ_UNKNOWN"] is None
