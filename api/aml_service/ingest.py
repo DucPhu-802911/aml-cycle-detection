@@ -464,23 +464,37 @@ def ingest(repo: Repo, tenant_id: str, idempotency_key: str, source: str, raw_ro
     })
     batch_id = str(stored["batch_id"])
     inserted = set(stored.get("inserted") or [])
-    scoring = score_and_alert(repo, tenant_id, batch_id, rows, inserted, tz)
-    received_at = repo.call("aml_batch_received_at", {"p_tenant_id": tenant_id, "p_batch_id": batch_id})
-    received_at = received_at.isoformat() if isinstance(received_at, datetime) else str(received_at)
+    from .repo import RepoError
     from .screening import screen_batch
 
+    # The two post-storage steps run independently: a model failure never skips screening, and the
+    # reverse. A failed step gets a 503 that names it; replaying the request completes it, idempotently.
+    unfinished: list[str] = []
+    first_error: Exception | None = None
+    scoring: dict[str, Any] = {}
     try:
+        scoring = score_and_alert(repo, tenant_id, batch_id, rows, inserted, tz)
+    except Exception as exc:  # noqa: BLE001
+        if isinstance(exc, (RepoError, IngestError)) and getattr(exc, "status", 503) not in (503, 500):
+            raise
+        unfinished.append("model_scoring")
+        first_error = first_error or exc
+    sanctions: dict[str, Any] = {}
+    try:
+        received_at = repo.call("aml_batch_received_at", {"p_tenant_id": tenant_id, "p_batch_id": batch_id})
+        received_at = received_at.isoformat() if isinstance(received_at, datetime) else str(received_at)
         sanctions = screen_batch(repo, tenant_id, batch_id, rows, inserted, received_at)
-    except Exception as exc:  # noqa: BLE001 - stored but not screened: tell the client to replay
-        from .repo import RepoError
-
+    except Exception as exc:  # noqa: BLE001
         if isinstance(exc, RepoError) and exc.status != 503:
             raise
+        unfinished.append("sanctions_screening")
+        first_error = first_error or exc
+    if unfinished:
         raise IngestError(503, {
-            "message": "The batch was stored but sanctions screening did not complete; replay the same request "
-                       "(same Idempotency-Key and body) to complete it.",
-            "batch_id": batch_id,
-        }) from exc
+            "message": "The batch was stored but some steps did not complete; replay the same request "
+                       "(same Idempotency-Key and body) to complete them.",
+            "batch_id": batch_id, "unfinished": unfinished,
+        }) from first_error
     body = {
         "batch_id": stored["batch_id"], "replayed": bool(stored.get("replayed")),
         "row_count": stored["row_count"], "inserted": len(stored.get("inserted") or []),

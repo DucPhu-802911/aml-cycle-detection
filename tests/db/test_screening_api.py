@@ -89,7 +89,7 @@ def test_a_failed_screening_is_completed_by_the_replay_without_duplicates(svc, l
     def broken():
         raise RuntimeError("snapshot unavailable")
 
-    monkeypatch.setattr(screening, "screener", broken)
+    monkeypatch.setattr(screening, "snapshot", broken)
     r = _post(client, key, rows, idem)
     assert r.status_code == 503 and "replay" in r.text
     monkeypatch.undo()
@@ -114,3 +114,56 @@ def test_recorded_versions_come_from_the_snapshot_actually_screened(svc, monkeyp
     client, admin, key = svc
     body = _post(client, key, [_tx("V1", "Cong ty TNHH Banh Mi Ngon")]).json()
     assert body["sanctions"]["list_versions"] == snapshot_manifest(DEFAULT_PARQUET_PATH)["versions"]
+
+
+# -- review round 1 --------------------------------------------------------------------------------
+def test_more_than_5000_alerts_commit_in_one_transaction_and_a_screened_batch_is_kept(svc, pg_db):
+    client, admin, key = svc
+    body = _post(client, key, [_tx("M1", "Cong ty TNHH Banh Mi Ngon")]).json()
+    batch = body["batch_id"]
+    tenant = str(admin.execute("select tenant_id from ingest_batches where id = %s", (batch,)).fetchone()[0])
+    admin.execute("delete from batch_screenings")
+    as_of = admin.execute("select created_at from ingest_batches where id = %s", (batch,)).fetchone()[0].isoformat()
+    alerts = [{"source": "sanctions", "dedupe_key": f"bulk:{i}", "severity": "high", "as_of": as_of} for i in range(5001)]
+    with psycopg.connect(pg_db, autocommit=True) as conn:
+        conn.execute("set role service_role")
+        versions = json.dumps(screening.list_versions(1, {}))
+        res = conn.execute("select aml_screen_commit(%s, %s, %s::jsonb, %s::jsonb)",
+                           (tenant, batch, versions, json.dumps(alerts))).fetchone()[0]
+        assert len(res["created"]) == 5001 and res["versions_recorded"] == 2
+        again = conn.execute("select aml_screen_commit(%s, %s, %s::jsonb, %s::jsonb)",
+                             (tenant, batch, versions, json.dumps([{**alerts[0], "dedupe_key": "late"}]))).fetchone()[0]
+        assert again["already_screened"] and again["created"] == []
+    assert admin.execute("select count(*) from alerts where dedupe_key = 'late'").fetchone()[0] == 0
+
+
+def test_a_model_failure_does_not_skip_screening(svc, listed_name, monkeypatch):
+    from api import scorer
+    client, admin, key = svc
+
+    def no_model(*a, **k):
+        raise RuntimeError("model file missing")
+
+    monkeypatch.setattr(scorer, "get_model", no_model)
+    r = _post(client, key, [_tx("MF1", listed_name)])
+    assert r.status_code == 503 and r.json()["detail"]["unfinished"] == ["model_scoring"]
+    assert admin.execute("select count(*) from batch_screenings").fetchone()[0] == 2
+    assert admin.execute("select count(*) from alerts where source = 'sanctions'").fetchone()[0] >= 1
+
+
+def test_the_matcher_and_its_versions_reload_together_when_the_snapshot_changes(monkeypatch, tmp_path):
+    import os
+    import shutil
+    from aml_sanctions.config import DEFAULT_PARQUET_PATH
+
+    copy = tmp_path / "entries.parquet"
+    shutil.copy(DEFAULT_PARQUET_PATH, copy)
+    monkeypatch.setattr(screening, "_snapshot_path", lambda: copy)
+    screening.reset_screener()
+    s1, m1 = screening.snapshot()
+    assert screening.snapshot()[0] is s1  # cached while the file is unchanged
+    st = copy.stat()
+    os.utime(copy, ns=(st.st_atime_ns, st.st_mtime_ns + 1_000_000_000))
+    s2, m2 = screening.snapshot()
+    assert s2 is not s1 and m2["snapshot_id"] == m1["snapshot_id"]
+    screening.reset_screener()

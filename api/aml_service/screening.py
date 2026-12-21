@@ -20,32 +20,44 @@ ROOT = Path(__file__).resolve().parents[2]
 MANIFEST_PATH = ROOT / "data" / "sanctions" / "manifest.json"
 _RAW_FILE = {"OFAC_SDN": "sdn.csv", "UN": "consolidated.xml"}
 _lock = threading.Lock()
-_screener = None
+_state: dict[str, Any] = {}  # {"key": (path, mtime_ns, size), "screener": ..., "manifest": ...}
+
+
+def _snapshot_path() -> Path:
+    from aml_sanctions.config import DEFAULT_PARQUET_PATH
+
+    return Path(DEFAULT_PARQUET_PATH)
+
+
+def snapshot():
+    """(screener, manifest) loaded together from the same Parquet file.
+
+    The manifest is the one embedded in that file, so the versions recorded for a batch always describe
+    the data the matcher used. When the file is replaced (daily refresh), both are reloaded together.
+    """
+    from aml_sanctions.match import SanctionsScreener, snapshot_manifest
+
+    path = _snapshot_path()
+    st = path.stat()
+    key = (str(path), st.st_mtime_ns, st.st_size)
+    with _lock:
+        if _state.get("key") != key:
+            manifest = snapshot_manifest(path) or json.loads(MANIFEST_PATH.read_text(encoding="utf-8"))
+            _state.update(key=key, screener=SanctionsScreener.from_parquet(path), manifest=manifest)
+        return _state["screener"], _state["manifest"]
 
 
 def screener():
-    global _screener
-    with _lock:
-        if _screener is None:
-            from aml_sanctions.match import get_default_screener
-
-            _screener = get_default_screener()
-        return _screener
+    return snapshot()[0]
 
 
 def reset_screener() -> None:
-    global _screener
     with _lock:
-        _screener = None
+        _state.clear()
 
 
-def list_versions(names_screened: int, hits_by_list: dict[str, int]) -> list[dict[str, Any]]:
-    # The manifest embedded in the Parquet snapshot: the very file the matcher screens with, so the
-    # recorded versions can never belong to another snapshot (manifest.json may lag after a refresh).
-    from aml_sanctions.config import DEFAULT_PARQUET_PATH
-    from aml_sanctions.match import snapshot_manifest
-
-    m = snapshot_manifest(DEFAULT_PARQUET_PATH) or json.loads(MANIFEST_PATH.read_text(encoding="utf-8"))
+def list_versions(names_screened: int, hits_by_list: dict[str, int], manifest: dict[str, Any] | None = None) -> list[dict[str, Any]]:
+    m = manifest if manifest is not None else snapshot()[1]
     return [{
         "list": lst,
         "version": m["versions"][lst],
@@ -60,7 +72,7 @@ def list_versions(names_screened: int, hits_by_list: dict[str, int]) -> list[dic
 def screen_batch(repo: Repo, tenant_id: str, batch_id: str, rows: list[dict[str, Any]], inserted: set[str],
                  as_of: str) -> dict[str, Any]:
     targets = [r for r in rows if r["external_id"] in inserted and r.get("counterparty_name")]
-    s = screener()
+    s, manifest = snapshot()
     alerts, hits_by_list = [], {}
     for r in targets:
         for h in s.screen(r["counterparty_name"]):
@@ -78,10 +90,10 @@ def screen_batch(repo: Repo, tenant_id: str, batch_id: str, rows: list[dict[str,
                              "screened_name": r["counterparty_name"], "batch_id": batch_id},
                 "as_of": as_of,
             })
-    created: list[str] = []
-    if alerts:
-        created = list((repo.call("aml_upsert_alerts", {"p_tenant_id": tenant_id, "p_alerts": alerts}) or {}).get("created") or [])
-    versions = list_versions(len(targets), hits_by_list)
-    repo.call("aml_record_screening", {"p_tenant_id": tenant_id, "p_batch_id": batch_id, "p_versions": versions})
-    return {"names_screened": len(targets), "hits": len(alerts), "alerts_created": len(created),
+    versions = list_versions(len(targets), hits_by_list, manifest)
+    # Alerts and the version record in one database transaction; a batch already screened is kept as is.
+    res = repo.call("aml_screen_commit", {"p_tenant_id": tenant_id, "p_batch_id": batch_id,
+                                          "p_versions": versions, "p_alerts": alerts}) or {}
+    return {"names_screened": len(targets), "hits": len(alerts), "alerts_created": len(res.get("created") or []),
+            "already_screened": bool(res.get("already_screened")),
             "list_versions": {v["list"]: v["version"] for v in versions}}
