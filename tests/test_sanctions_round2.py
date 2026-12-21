@@ -97,3 +97,22 @@ def test_honorifics_are_dropped_only_at_the_start_of_a_name():
     assert normalize_name("Ali Sheikh Nasser", entity_type="individual") != normalize_name("Ali Nasser", entity_type="individual")
 
 
+
+
+def test_the_scoring_prune_bounds_are_sound():
+    """The length bounds used to skip candidates are never below the real token-sort / Jaro-Winkler scores."""
+    import random
+    from rapidfuzz import fuzz
+    from rapidfuzz.distance import JaroWinkler
+
+    rng = random.Random(3)
+    alphabet = "abcdefghijklmnopqrstuvwxyz "
+    for _ in range(20_000):
+        a = "".join(rng.choice(alphabet) for _ in range(rng.randint(1, 40))).strip() or "a"
+        b = "".join(rng.choice(alphabet) for _ in range(rng.randint(1, 40))).strip() or "b"
+        short, long_ = sorted((len(a), len(b)))
+        tsort_ub = 2.0 * short / (short + long_)
+        j_ub = (2.0 + short / long_) / 3.0
+        jw_ub = j_ub + 0.4 * (1.0 - j_ub)
+        assert fuzz.ratio(a, b) / 100.0 <= tsort_ub + 1e-12
+        assert JaroWinkler.normalized_similarity(a, b) <= jw_ub + 1e-12

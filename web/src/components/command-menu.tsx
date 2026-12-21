@@ -41,7 +41,7 @@ export function CommandMenu() {
                   return (
                     <CommandItem
                       key={`${navItem.url}-${i}`}
-                      value={navItem.title}
+                      value={`${group.title} ${navItem.title}`}
                       onSelect={() => {
                         runCommand(() => navigate({ to: navItem.url }))
                       }}
