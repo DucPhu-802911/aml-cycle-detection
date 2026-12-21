@@ -269,3 +269,14 @@ def test_a_run_without_as_of_uses_the_database_clock(monkeypatch):
     runner.run_for_tenant(repo, "00000000-0000-0000-0000-000000000001")
     window = [a for f, a in repo.calls if f == "aml_read_tenant_window"][0]
     assert window["p_received_by"] == db_time and window["p_until"] == db_time
+
+
+def test_the_cli_without_as_of_leaves_time_to_the_database():
+    """Gemini round 1 HIGH: the scheduled command (no --as-of) used the job host's clock."""
+    import importlib.util
+    from pathlib import Path
+
+    spec = importlib.util.spec_from_file_location("run_detection", Path(__file__).resolve().parents[1] / "scripts" / "run_detection.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    assert mod._parse_as_of(None) is None and mod._parse_as_of("") is None

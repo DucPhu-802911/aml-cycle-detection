@@ -26,9 +26,10 @@ from aml_detection.repo import get_repo  # noqa: E402
 from aml_detection.runner import run_all_tenants, run_for_tenant  # noqa: E402
 
 
-def _parse_as_of(value: str | None) -> datetime:
+def _parse_as_of(value: str | None) -> datetime | None:
+    # Omitted: None, so the runner takes as_of from the database clock (aml_db_now), never this host's.
     if not value:
-        return datetime.now(timezone.utc)
+        return None
     dt = datetime.fromisoformat(value.replace("Z", "+00:00"))
     if dt.tzinfo is None:
         raise ValueError("--as-of must include a UTC offset (e.g. 2026-12-22T00:00:00Z)")

@@ -46,10 +46,18 @@ class Repo(Protocol):
 
 
 def _jsonable(value: Any) -> Any:
+    """JSON-ready RPC arguments: datetimes, UUIDs and Decimals (also inside lists/dicts) become strings."""
+    import uuid as _uuid
+    from decimal import Decimal as _Decimal
+
     if isinstance(value, datetime):
         return value.isoformat()
-    if isinstance(value, uuid.UUID):
+    if isinstance(value, (_uuid.UUID, _Decimal)):
         return str(value)
+    if isinstance(value, dict):
+        return {k: _jsonable(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple, set)):
+        return [_jsonable(v) for v in value]
     return value
 
 
