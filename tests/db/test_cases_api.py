@@ -151,3 +151,22 @@ def test_str_draft_is_labelled_and_lists_the_case_evidence(env):
     md = client.get(f"/api/v1/tenants/{tenant}/cases/{case}/str-draft?format=md", headers=_h("analyst"))
     assert md.status_code == 200 and md.headers["content-type"].startswith("text/markdown") and "| T0 |" in md.text
     assert client.get(f"/api/v1/tenants/{tenant}/cases/{case}/str-draft", headers=_h("outsider")).status_code == 403
+
+
+def test_postgrest_repo_serializes_uuids_and_uuid_lists():
+    """Gemini round 1 HIGH: FastAPI passes uuid.UUID values; PostgREST calls must not crash on them."""
+    import httpx
+    from decimal import Decimal
+    from api.aml_service.repo import PostgrestRepo
+
+    seen = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.update(json.loads(request.content))
+        return httpx.Response(200, json="ok")
+
+    repo = PostgrestRepo("https://example.invalid", "svc")
+    repo._client = httpx.Client(transport=httpx.MockTransport(handler), headers=repo._client.headers)
+    t, a = uuid.uuid4(), uuid.uuid4()
+    repo.call("aml_case_open", {"p_tenant_id": t, "p_alert_ids": [a], "p_amount": Decimal("1.5"), "p_title": "x"})
+    assert seen == {"p_tenant_id": str(t), "p_alert_ids": [str(a)], "p_amount": "1.5", "p_title": "x"}
