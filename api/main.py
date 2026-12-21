@@ -29,6 +29,9 @@ app = FastAPI(title="AML Round-Trip Detection API", version="1.1.0", lifespan=li
 from .aml_service.routes import router as _service_router  # noqa: E402
 
 app.include_router(_service_router)
+from .aml_service.cases import router as _cases_router  # noqa: E402
+
+app.include_router(_cases_router)
 app.add_middleware(GZipMiddleware, minimum_size=1000)
 app.add_middleware(
     CORSMiddleware,

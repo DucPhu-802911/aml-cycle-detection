@@ -40,6 +40,9 @@ ENTRY_POINTS = (
     "aml_create_tenant(text, text)",
     "aml_create_api_key(uuid, text, text, text)",
     "aml_add_member(uuid, uuid, text)",
+    "aml_my_memberships(uuid)",
+    "aml_read_cases(uuid, text, integer, timestamptz, uuid)",
+    "aml_read_transactions(uuid, text[])",
 )
 HELPERS = (
     "aml_reject_mutation()",

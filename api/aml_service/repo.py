@@ -123,7 +123,7 @@ class PsycopgRepo:
         self._conn.close()
 
 
-_TEXT_ARRAY_ARGS = {"p_accounts"}
+_TEXT_ARRAY_ARGS = {"p_accounts", "p_alert_ids", "p_external_ids"}  # SQL arrays, not jsonb
 
 
 def _is_text_array(name: str) -> bool:
