@@ -44,6 +44,9 @@ ENTRY_POINTS = (
     "aml_read_tenant_window(uuid, timestamptz, timestamptz, timestamptz, timestamptz, uuid, integer)",
     "aml_record_detection_run(uuid, timestamptz, timestamptz, timestamptz, integer, integer, integer, integer, text, jsonb)",
     "aml_db_now()",
+    "aml_my_memberships(uuid)",
+    "aml_read_cases(uuid, text, integer, timestamptz, uuid)",
+    "aml_read_transactions(uuid, text[])",
 )
 HELPERS = (
     "aml_reject_mutation()",

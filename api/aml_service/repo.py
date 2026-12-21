@@ -49,8 +49,18 @@ class Repo(Protocol):
 
 
 def _jsonable(value: Any) -> Any:
+    """JSON-ready RPC arguments: datetimes, UUIDs and Decimals (also inside lists/dicts) become strings."""
+    import uuid as _uuid
+    from decimal import Decimal as _Decimal
+
     if isinstance(value, datetime):
         return value.isoformat()
+    if isinstance(value, (_uuid.UUID, _Decimal)):
+        return str(value)
+    if isinstance(value, dict):
+        return {k: _jsonable(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple, set)):
+        return [_jsonable(v) for v in value]
     return value
 
 
@@ -74,12 +84,15 @@ class PostgrestRepo:
         if resp.status_code >= 400:
             try:
                 body = resp.json()
-                message = str(body.get("message") or body)
             except ValueError:
-                message = resp.text
+                body = resp.text
+            message = str(body.get("message") or body) if isinstance(body, dict) else str(body)
             raise _from_db_message(message)
         # Exact decimals (amounts), as psycopg returns them: never floats.
-        return json.loads(resp.text, parse_float=Decimal) if resp.content else None
+        try:
+            return json.loads(resp.text, parse_float=Decimal) if resp.content else None
+        except ValueError as exc:
+            raise RepoError(503, "Monitoring database returned an unreadable response.") from exc
 
 
 class PsycopgRepo:
@@ -123,7 +136,7 @@ class PsycopgRepo:
         self._conn.close()
 
 
-_TEXT_ARRAY_ARGS = {"p_accounts"}
+_TEXT_ARRAY_ARGS = {"p_accounts", "p_alert_ids", "p_external_ids"}  # SQL arrays, not jsonb
 
 
 def _is_text_array(name: str) -> bool:
