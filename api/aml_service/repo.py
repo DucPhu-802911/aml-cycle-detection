@@ -86,8 +86,11 @@ class PsycopgRepo:
     def __init__(self, dsn: str):
         import psycopg
 
-        self._conn = psycopg.connect(dsn, autocommit=True)
-        self._conn.execute("set role service_role")
+        try:
+            self._conn = psycopg.connect(dsn, autocommit=True, connect_timeout=10)
+            self._conn.execute("set role service_role")
+        except psycopg.Error as exc:
+            raise RepoError(503, "Monitoring database unreachable.") from exc
         self._lock = threading.Lock()
 
     def call(self, fn: str, args: dict[str, Any]) -> Any:
@@ -118,7 +121,7 @@ class PsycopgRepo:
         self._conn.close()
 
 
-_TEXT_ARRAY_ARGS = {"p_accounts", "p_alert_ids"}
+_TEXT_ARRAY_ARGS = {"p_accounts"}
 
 
 def _is_text_array(name: str) -> bool:

@@ -35,6 +35,7 @@ MAX_STR_LEN = 128
 MAX_AMOUNT = 1e15
 
 _TS_FORMATS = (
+    "%Y-%m-%d %H:%M:%S.%f",
     "%Y-%m-%d %H:%M:%S",
     "%Y-%m-%d %H:%M",
     "%Y/%m/%d %H:%M:%S",

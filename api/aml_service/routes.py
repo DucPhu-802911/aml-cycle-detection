@@ -32,6 +32,8 @@ def _api_key(authorization: str | None, x_api_key: str | None) -> str:
 
 def _tenant_for(key: str) -> str:
     rows = get_repo().call("aml_resolve_api_key", {"p_key_sha256": hashlib.sha256(key.encode()).hexdigest()})
+    if isinstance(rows, dict):
+        rows = [rows]
     if not rows:
         raise HTTPException(status_code=401, detail="Unknown, revoked or disabled API key.")
     return str(rows[0]["tenant_id"])
@@ -53,15 +55,19 @@ async def _bounded_body(request: Request) -> bytes:
 async def _handle(request: Request, source: str, authorization: str | None, x_api_key: str | None,
                   idempotency_key: str | None) -> JSONResponse:
     key = _api_key(authorization, x_api_key)
+    if not idempotency_key:
+        raise HTTPException(status_code=400, detail="Idempotency-Key header is required.")
+    # Authenticate before reading (up to 5 MB of) the body, then rate-limit the resolved key.
+    try:
+        tenant = await run_in_threadpool(_tenant_for, key)
+    except RepoError as exc:
+        raise HTTPException(status_code=exc.status, detail=exc.message) from exc
     allowed, retry_after = _limiter.check(hashlib.sha256(key.encode()).hexdigest()[:16])
     if not allowed:
         raise HTTPException(status_code=429, detail="Rate limit exceeded.", headers={"Retry-After": str(retry_after)})
-    if not idempotency_key:
-        raise HTTPException(status_code=400, detail="Idempotency-Key header is required.")
     raw = await _bounded_body(request)
 
     def work():
-        tenant = _tenant_for(key)
         rows = ingest_mod.parse_csv_payload(raw) if source == "csv" else ingest_mod.parse_json_payload(raw)
         return ingest_mod.ingest(get_repo(), tenant, idempotency_key, source, rows, datetime.now(timezone.utc))
 

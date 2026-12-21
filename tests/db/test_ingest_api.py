@@ -226,3 +226,150 @@ def test_the_real_model_scores_a_batch_end_to_end(svc):
                 amount=str(100000 + i * 1000), payment_format=["ACH", "Wire", "Cash"][i % 3]) for i in range(30)]
     body = _post(client, key, rows).json()
     assert body["scored"] == 30 and 0 <= body["alerts_flagged"] <= 30
+
+
+# -- review round 1 --------------------------------------------------------------------------------
+def test_a_replay_uses_the_history_known_when_the_batch_was_stored(svc, monkeypatch):
+    client, _, _, _, key = svc
+    _post(client, key, [_tx("EARLY", minutes_ago=600)])
+    seen = []
+
+    def fake_score(tx_rows, hist_rows, model):
+        seen.append(sorted(r["tx_id"] for r in hist_rows))
+        return {"model": {"version": "t", "threshold": 0.5}, "results": [
+            {"tx_id": r["tx_id"], "flagged": False, "risk_probability": 0.1, "risk_band": "Low",
+             "risk_score": 10.0, "reasons": []} for r in tx_rows]}
+
+    monkeypatch.setattr(scorer, "score_transactions", fake_score)
+    rows, idem = [_tx("NEW", minutes_ago=10)], str(uuid.uuid4())
+    _post(client, key, rows, idem)
+    _post(client, key, [_tx("LATE_ARRIVAL", minutes_ago=300)])  # older ts, received after NEW's batch
+    _post(client, key, rows, idem)  # replay
+    assert seen[1] == ["EARLY"] and seen[-1] == ["EARLY"]
+
+
+def test_a_batch_spanning_more_than_31_days_is_scored_in_windows(svc):
+    client, _, _, _, key = svc
+    rows = [_tx(f"S{d}", minutes_ago=d * 24 * 60) for d in (1, 20, 45, 80)]
+    r = _post(client, key, rows)
+    assert r.status_code == 201, r.text
+    assert r.json()["scored"] == 4
+
+
+def test_amounts_beyond_the_model_range_are_stored_but_not_scored_and_never_break_history(svc):
+    client, _, _, _, key = svc
+    body = _post(client, key, [_tx("HUGE", amount="5000000000000000")]).json()
+    assert body["inserted"] == 1 and body["scored"] == 0 and "1e15" in body["not_scored"][0]["reason"]
+    later = _post(client, key, [_tx("NEXT", minutes_ago=5)])
+    assert later.status_code == 201 and later.json()["scored"] == 1
+
+
+@pytest.mark.parametrize("raw_amount, status", [("1e25", 422), ("1" + "0" * 30, 422), ("Infinity", 422)])
+def test_out_of_range_amount_strings_are_422_not_500(svc, raw_amount, status):
+    client, _, admin, _, key = svc
+    assert _post(client, key, [_tx("T1", amount=raw_amount)]).status_code == status
+    assert _count(admin) == 0
+
+
+def test_json_numbers_are_read_exactly(svc):
+    client, _, admin, _, key = svc
+    raw = '{"transactions": [' + json.dumps(_tx("N1"))[:-1] + ', "amount": 100.1}]}'
+    raw = raw.replace('"amount": "2500000", ', "")
+    r = client.post("/api/v1/transactions", content=raw,
+                    headers={"X-API-Key": key, "Idempotency-Key": str(uuid.uuid4()), "Content-Type": "application/json"})
+    assert r.status_code == 201, r.text
+    assert str(admin.execute("select amount from transactions").fetchone()[0]) == "100.1000"
+    bad = raw.replace("100.1", "1.234567").replace('"N1"', '"N2"')
+    r = client.post("/api/v1/transactions", content=bad,
+                    headers={"X-API-Key": key, "Idempotency-Key": str(uuid.uuid4()), "Content-Type": "application/json"})
+    assert r.status_code == 422
+
+
+@pytest.mark.parametrize("field, value", [("external_id", {"x": 1}), ("from_account", 12345),
+                                          ("counterparty_name", ["Nguyen"]), ("amount", True), ("ts", 1766300000)])
+def test_wrong_json_types_are_rejected(svc, field, value):
+    client, _, admin, _, key = svc
+    r = _post(client, key, [_tx("T1", **{field: value})])
+    assert r.status_code == 422 and _count(admin) == 0
+
+
+@pytest.mark.parametrize("csv_body", [
+    "external_id,external_id,ts\nA,B,C\n",
+    "external_id,,ts\nA,B,C\n",
+    "external_id,ts,from_account,to_account,amount,currency\nC1,2026-12-01T09:00:00+07:00,A,B,1,VND,EXTRA\n",
+    "external_id,ts,from_account,to_account,amount,currency\nC1,2026-12-01T09:00:00+07:00,A\n",
+    'external_id,ts\n"unterminated,2026\n',
+])
+def test_malformed_csv_is_rejected_without_storing(svc, csv_body):
+    client, _, admin, _, key = svc
+    h = {"X-API-Key": key, "Idempotency-Key": str(uuid.uuid4()), "Content-Type": "text/csv"}
+    r = client.post("/api/v1/transactions/csv", content=csv_body, headers=h)
+    assert r.status_code == 422, r.text
+    assert _count(admin) == 0
+
+
+def test_fractions_of_a_second_are_kept(svc):
+    client, _, admin, _, key = svc
+    base = (datetime.now(timezone.utc) - timedelta(minutes=5)).replace(microsecond=0)
+    rows = [_tx("F1", ts=(base + timedelta(microseconds=100)).isoformat()),
+            _tx("F2", ts=(base + timedelta(microseconds=900000)).isoformat())]
+    assert _post(client, key, rows).status_code == 201
+    stored = [r[0] for r in admin.execute("select ts from transactions order by external_id").fetchall()]
+    assert stored[0].microsecond == 100 and stored[1].microsecond == 900000
+
+
+def test_a_daylight_saving_zone_is_refused_before_anything_is_stored(svc, monkeypatch):
+    client, _, admin, _, key = svc
+    monkeypatch.setenv("AML_LOCAL_TZ", "Europe/Berlin")
+    r = _post(client, key, [_tx("T1")])
+    assert r.status_code == 503 and "fixed-offset" in r.text
+    assert _count(admin) == 0
+
+
+def test_history_is_read_newest_first_across_pages(svc, monkeypatch):
+    client, _, _, _, key = svc
+    old = [_tx(f"H{i:04d}", minutes_ago=3000 - i, to_account=f"P{i % 7}") for i in range(2400)]
+    assert _post(client, key, old).status_code == 201
+    seen = {}
+
+    def fake_score(tx_rows, hist_rows, model):
+        seen["n"] = len(hist_rows)
+        return {"model": {"version": "t", "threshold": 0.5}, "results": [
+            {"tx_id": r["tx_id"], "flagged": False, "risk_probability": 0.1, "risk_band": "Low",
+             "risk_score": 10.0, "reasons": []} for r in tx_rows]}
+
+    monkeypatch.setattr(scorer, "score_transactions", fake_score)
+    body = _post(client, key, [_tx("NOW", minutes_ago=1)]).json()
+    assert seen["n"] == 2400 and body["history_rows"] == 2400 and not body["history_truncated"]
+
+
+def test_the_rate_limit_applies_per_key(svc, monkeypatch):
+    from api.aml_service import routes
+    client, _, _, _, key = svc
+    monkeypatch.setattr(routes, "_limiter", scorer.SlidingWindowRateLimiter(max_requests=1, window_seconds=60))
+    assert _post(client, key, [_tx("T1")]).status_code == 201
+    assert _post(client, key, [_tx("T2")]).status_code == 429
+
+
+def test_postgrest_repo_maps_database_errors_to_http_statuses():
+    import httpx
+    from api.aml_service.repo import PostgrestRepo, RepoError
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        fn = request.url.path.rsplit("/", 1)[-1]
+        if fn == "aml_conflict":
+            return httpx.Response(400, json={"message": "[AML_CONFLICT] Idempotency-Key was already used"})
+        if fn == "aml_untagged":
+            return httpx.Response(500, json={"message": "connection reset"})
+        if fn == "aml_boom":
+            raise httpx.ConnectError("down", request=request)
+        assert request.headers["apikey"] == "svc" and json.loads(request.content) == {"p_x": "2026-12-01T00:00:00+00:00"}
+        return httpx.Response(200, json=[{"ok": 1}])
+
+    repo = PostgrestRepo("https://example.invalid", "svc")
+    repo._client = httpx.Client(transport=httpx.MockTransport(handler), headers=repo._client.headers)
+    assert repo.call("aml_ok", {"p_x": datetime(2026, 12, 1, tzinfo=timezone.utc)}) == [{"ok": 1}]
+    for fn, status in (("aml_conflict", 409), ("aml_untagged", 503), ("aml_boom", 503)):
+        with pytest.raises(RepoError) as exc:
+            repo.call(fn, {})
+        assert exc.value.status == status
