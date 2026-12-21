@@ -49,6 +49,7 @@ def user_from_authorization(authorization: str | None) -> str:
     if not authorization or not authorization.lower().startswith("bearer "):
         raise HTTPException(status_code=401, detail="Sign in first (Authorization: Bearer <access token>).")
     token = authorization[7:].strip()
-    if not token or len(token) > 4096:
+    # Bearer tokens are printable ASCII without spaces; anything else is a bad token (401), not a 500/503.
+    if not token or len(token) > 4096 or any(not ("\x21" <= ch <= "\x7e") for ch in token):
         raise HTTPException(status_code=401, detail="Invalid sign-in token.")
     return (_VERIFIER or _supabase_verify)(token)

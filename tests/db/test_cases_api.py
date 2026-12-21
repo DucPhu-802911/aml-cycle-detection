@@ -190,3 +190,51 @@ def test_a_case_with_more_than_1000_transactions_still_loads(env):
     detail = client.get(f"/api/v1/tenants/{tenant}/cases/{case}", headers=_h("analyst"))
     assert detail.status_code == 200 and len(detail.json()["transactions"]) == 1200
     assert client.get(f"/api/v1/tenants/{tenant}/cases/{case}/str-draft?format=md", headers=_h("analyst")).status_code == 200
+
+
+def test_malformed_bearer_tokens_are_401_not_500():
+    for header in ("Bearer t\u00f6ken", "Bearer a b", "Bearer abc\x7f", "Bearer \t"):
+        with pytest.raises(HTTPException) as exc:
+            auth.user_from_authorization(header)
+        assert exc.value.status_code == 401
+
+
+@pytest.mark.parametrize("revision", [0, 2_147_483_648, -1])
+def test_out_of_range_revisions_are_422(env, revision):
+    client, _, tenant, _, _, alerts, _ = env
+    case = client.post(f"/api/v1/tenants/{tenant}/cases", headers=_h("analyst"), json={"alert_ids": alerts[:1], "title": "x"}).json()["case_id"]
+    r = client.post(f"/api/v1/tenants/{tenant}/cases/{case}/notes", headers=_h("analyst"),
+                    json={"note": "hello", "expected_revision": revision})
+    assert r.status_code == 422
+
+
+def test_str_draft_keeps_returned_proposals_and_escapes_markdown_cells(env):
+    client, admin, tenant, _, _, _, _ = env
+    repo_rows = [{"external_id": "X|1", "ts": (datetime.now(timezone.utc) - timedelta(hours=1)).replace(microsecond=0).isoformat(),
+                  "from_account": "ACC-9", "to_account": "P|9", "amount": "5", "currency": "VND", "payment_format": "ACH",
+                  "counterparty_name": "Pipe | Co\nLine two"}]
+    from api.aml_service.repo import get_repo
+    repo = get_repo()
+    batch = repo.call("aml_ingest_batch", {"p_tenant_id": tenant, "p_idempotency_key": str(uuid.uuid4()),
+                                           "p_payload_sha256": payload_sha256(repo_rows), "p_source": "api", "p_rows": repo_rows})
+    now = repo.call("aml_batch_received_at", {"p_tenant_id": tenant, "p_batch_id": batch["batch_id"]}).isoformat()
+    alert = repo.call("aml_upsert_alerts", {"p_tenant_id": tenant, "p_alerts": [
+        {"source": "typology", "dedupe_key": "fan_out:ACC-9:x", "severity": "high", "account": "ACC-9",
+         "tx_external_ids": ["X|1"], "reasons": ["fan_out"], "as_of": now}]})["created"][0]
+    case = client.post(f"/api/v1/tenants/{tenant}/cases", headers=_h("analyst"),
+                       json={"alert_ids": [str(alert)], "title": "Pipes\nand lines"}).json()["case_id"]
+    rev = client.post(f"/api/v1/tenants/{tenant}/cases/{case}/propose", headers=_h("analyst"),
+                      json={"decision": "no_action", "reason": "Looks like payroll", "expected_revision": _rev(admin, case)}).json()["revision"]
+    r = client.post(f"/api/v1/tenants/{tenant}/cases/{case}/review", headers=_h("reviewer"),
+                    json={"action": "return", "reason": "Payroll claim needs evidence", "expected_revision": rev})
+    assert r.status_code == 200, r.text
+
+    draft = client.get(f"/api/v1/tenants/{tenant}/cases/{case}/str-draft", headers=_h("analyst")).json()
+    assert [(h["event"], h["reason"]) for h in draft["proposal_history"]] == [
+        ("decision_proposed", "Looks like payroll"), ("proposal_returned", "Payroll claim needs evidence")]
+    md = client.get(f"/api/v1/tenants/{tenant}/cases/{case}/str-draft?format=md", headers=_h("analyst")).text
+    assert "# STR draft: Pipes and lines\n" in md
+    assert "(returned for rework; no current proposal)" in md and "Payroll claim needs evidence" in md
+    row = next(line for line in md.splitlines() if line.startswith("| X"))
+    assert row.replace("\\|", "").count("|") == 7  # six columns, data pipes escaped
+    assert "Pipe \\| Co Line two" in row

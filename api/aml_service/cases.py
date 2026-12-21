@@ -12,7 +12,7 @@ from __future__ import annotations
 import uuid
 from datetime import datetime
 from decimal import Decimal
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Header, HTTPException, Query
 from fastapi.responses import PlainTextResponse
@@ -24,6 +24,10 @@ from .repo import RepoError, get_repo
 router = APIRouter(prefix="/api/v1", tags=["case management"])
 
 
+# cases.revision is a PostgreSQL integer: out-of-range values are input errors (422), not 503s.
+Revision = Annotated[int, Field(ge=1, le=2_147_483_647)]
+
+
 class OpenCase(BaseModel):
     alert_ids: list[uuid.UUID] = Field(min_length=1, max_length=500)
     title: str = Field(min_length=1, max_length=200)
@@ -31,24 +35,24 @@ class OpenCase(BaseModel):
 
 class Assign(BaseModel):
     assignee: uuid.UUID
-    expected_revision: int
+    expected_revision: Revision
 
 
 class Note(BaseModel):
     note: str = Field(min_length=1, max_length=4000)
-    expected_revision: int
+    expected_revision: Revision
 
 
 class Propose(BaseModel):
     decision: Literal["str_filed", "no_action"]
     reason: str = Field(min_length=10, max_length=4000)
-    expected_revision: int
+    expected_revision: Revision
 
 
 class Review(BaseModel):
     action: Literal["approve", "return"]
     reason: str = Field(min_length=10, max_length=4000)
-    expected_revision: int
+    expected_revision: Revision
 
 
 def _call(fn: str, args: dict[str, Any]) -> Any:
@@ -204,25 +208,50 @@ def str_draft(detail: dict[str, Any], tenant_name: str) -> dict[str, Any]:
                      "reasons": a.get("reasons"), "as_of": a.get("as_of"),
                      "transactions": a.get("tx_external_ids")} for a in alerts],
         "transactions": detail.get("transactions", []),
+        # Proposals and returns stay on the record even after a return clears the current proposal.
+        "proposal_history": [{"at": e["created_at"], "event": e["event_type"], "role": e["actor_role"],
+                              "decision": (e.get("payload") or {}).get("decision"),
+                              "reason": (e.get("payload") or {}).get("reason")}
+                             for e in detail["events"]
+                             if e["event_type"] in ("decision_proposed", "proposal_returned", "case_closed")],
         "timeline": [{"at": e["created_at"], "event": e["event_type"], "role": e["actor_role"]}
                      for e in detail["events"]],
     }
 
 
+def _one_line(value: Any) -> str:
+    """Untrusted text on a single Markdown line: no line breaks."""
+    return " ".join(str(value if value is not None else "").split())
+
+
+def _cell(value: Any) -> str:
+    """Untrusted text inside a Markdown table cell: one line, pipes escaped."""
+    return _one_line(value).replace("\\", "\\\\").replace("|", "\\|")
+
+
 def _md(draft: dict[str, Any]) -> str:
     c = draft["case"]
-    lines = [f"# STR draft: {c['title']}", "", f"> {draft['notice']}", "",
-             f"- Reporting tenant: {draft['reporting_tenant']}", f"- Case: {c['id']} (status {c['status']}, revision {c['revision']})",
+    lines = [f"# STR draft: {_one_line(c['title'])}", "", f"> {draft['notice']}", "",
+             f"- Reporting tenant: {_one_line(draft['reporting_tenant'])}", f"- Case: {c['id']} (status {c['status']}, revision {c['revision']})",
              f"- Decision: {c.get('decision') or 'not final'}" + (f" (proposed: {c['proposed_decision']})" if c.get('proposed_decision') else ""),
-             f"- Subject accounts: {', '.join(draft['subject_accounts']) or 'none'}", "", "## Grounds"]
+             f"- Subject accounts: {', '.join(_one_line(a) for a in draft['subject_accounts']) or 'none'}", "", "## Grounds"]
     for g in draft["grounds"]:
-        lines.append(f"- {g['source']} ({g['severity']}), as of {g['as_of']}: transactions {', '.join(g['transactions'] or []) or 'n/a'}")
+        lines.append(f"- {g['source']} ({g['severity']}), as of {g['as_of']}: transactions {', '.join(_one_line(t) for t in g['transactions'] or []) or 'n/a'}")
     lines += ["", "## Transactions", "", "| External id | Time | From | To | Amount | Counterparty |", "|---|---|---|---|---:|---|"]
     for t in draft["transactions"]:
-        lines.append(f"| {t['external_id']} | {t['ts']} | {t['from_account']} | {t['to_account']} | {t['amount']} {t['currency']} | "
-                     f"{t.get('counterparty_name') or ''} {t.get('counterparty_country') or ''} |")
-    lines += ["", "## Analyst narrative", "", c.get("proposal_reason") or "(not yet proposed)", "",
-              "## Reviewer decision", "", c.get("decision_reason") or "(not yet reviewed)", "", "## Timeline", ""]
+        party = f"{t.get('counterparty_name') or ''} {t.get('counterparty_country') or ''}"
+        lines.append(f"| {_cell(t['external_id'])} | {_cell(t['ts'])} | {_cell(t['from_account'])} | {_cell(t['to_account'])} | "
+                     f"{_cell(t['amount'])} {_cell(t['currency'])} | {_cell(party)} |")
+    returned = any(h["event"] == "proposal_returned" for h in draft["proposal_history"])
+    lines += ["", "## Analyst narrative", "",
+              c.get("proposal_reason") or ("(returned for rework; no current proposal)" if returned else "(not yet proposed)"), "",
+              "## Reviewer decision", "", c.get("decision_reason") or "(not yet reviewed)", ""]
+    if draft["proposal_history"]:
+        lines += ["## Proposal history", ""]
+        lines += [f"- {h['at']}: {h['event']} ({h['role']})" + (f", decision {h['decision']}" if h["decision"] else "")
+                  + f": {_one_line(h['reason'])}" for h in draft["proposal_history"]]
+        lines.append("")
+    lines += ["## Timeline", ""]
     lines += [f"- {e['at']}: {e['event']} ({e['role']})" for e in draft["timeline"]]
     return "\n".join(lines) + "\n"
 
