@@ -18,8 +18,10 @@ Contract:
   this batch was stored count, so replaying a batch reproduces its scores. The read is newest first
   and paged, and any cap on it is reported. Hour-of-day uses AML_LOCAL_TZ (default
   Asia/Ho_Chi_Minh), which must be a fixed-offset zone so that local and UTC ordering agree.
+- **Sanctions.** Counterparty names of new rows are screened against OFAC SDN + UN (api.aml_service.screening);
+  hits become sanctions alerts and the list versions are recorded per batch.
 - **Replays.** Replaying an Idempotency-Key with the same payload returns the stored result and
-  re-runs alert creation for its inserted rows. Alerts are deduplicated, so an alert step that
+  re-runs alert creation and screening for its inserted rows. Alerts are deduplicated, so an alert step that
   failed earlier is completed and nothing is doubled.
 """
 from __future__ import annotations
@@ -460,12 +462,41 @@ def ingest(repo: Repo, tenant_id: str, idempotency_key: str, source: str, raw_ro
         "p_tenant_id": tenant_id, "p_idempotency_key": key, "p_payload_sha256": payload_sha256(rows),
         "p_source": source, "p_rows": rows,
     })
-    scoring = score_and_alert(repo, tenant_id, str(stored["batch_id"]), rows, set(stored.get("inserted") or []), tz)
+    batch_id = str(stored["batch_id"])
+    inserted = set(stored.get("inserted") or [])
+    from .screening import screen_batch
+
+    # The two post-storage steps run independently: a model failure never skips screening, and the
+    # reverse. Once the batch is stored, any failure of either step (including a 4xx from an internal
+    # RPC) is reported as a 503 that names the batch and the unfinished steps; replaying the request
+    # completes them, idempotently. The caller's input was already accepted, so it is never blamed.
+    unfinished: list[str] = []
+    first_error: Exception | None = None
+    scoring: dict[str, Any] = {}
+    try:
+        scoring = score_and_alert(repo, tenant_id, batch_id, rows, inserted, tz)
+    except Exception as exc:  # noqa: BLE001
+        unfinished.append("model_scoring")
+        first_error = first_error or exc
+    sanctions: dict[str, Any] = {}
+    try:
+        received_at = repo.call("aml_batch_received_at", {"p_tenant_id": tenant_id, "p_batch_id": batch_id})
+        received_at = received_at.isoformat() if isinstance(received_at, datetime) else str(received_at)
+        sanctions = screen_batch(repo, tenant_id, batch_id, rows, inserted, received_at)
+    except Exception as exc:  # noqa: BLE001
+        unfinished.append("sanctions_screening")
+        first_error = first_error or exc
+    if unfinished:
+        raise IngestError(503, {
+            "message": "The batch was stored but some steps did not complete; replay the same request "
+                       "(same Idempotency-Key and body) to complete them.",
+            "batch_id": batch_id, "unfinished": unfinished,
+        }) from first_error
     body = {
         "batch_id": stored["batch_id"], "replayed": bool(stored.get("replayed")),
         "row_count": stored["row_count"], "inserted": len(stored.get("inserted") or []),
         "duplicates": stored.get("duplicates") or [], "conflicts": stored.get("conflicts") or [],
-        "sanctions_screening": "pending: added when the sanctions library (PR #2) is merged",
+        "sanctions": sanctions,
         **scoring,
     }
     return (200 if body["replayed"] else 201), body
