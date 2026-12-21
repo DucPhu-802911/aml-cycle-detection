@@ -23,7 +23,7 @@ if str(_REPO_ROOT) not in sys.path:
 
 from aml_detection.config import DEFAULT_CONFIG_PATH, load_config  # noqa: E402
 from aml_detection.repo import get_repo  # noqa: E402
-from aml_detection.runner import run_all_tenants, run_for_tenant  # noqa: E402
+from aml_detection.runner import _db_now, run_all_tenants, run_for_tenant  # noqa: E402
 
 
 def _parse_as_of(value: str | None) -> datetime | None:
@@ -62,7 +62,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--as-of",
         type=str,
         default=None,
-        help="Optional ISO-8601 UTC timestamp for point-in-time cutoff (defaults to now UTC).",
+        help="Optional ISO-8601 UTC timestamp for point-in-time cutoff (defaults to the database clock, aml_db_now()).",
     )
     return parser
 
@@ -75,6 +75,8 @@ def main(argv: list[str] | None = None) -> int:
     as_of = _parse_as_of(args.as_of)
     repo = get_repo()
     try:
+        if as_of is None:
+            as_of = _db_now(repo)  # one database-clock read shared by every tenant run and the output
         if args.tenant_id:
             summaries = [
                 run_for_tenant(
@@ -99,8 +101,7 @@ def main(argv: list[str] | None = None) -> int:
 
     had_error = any(s.get("status") != "ok" for s in summaries)
     output = {
-        # as_of came from the database clock when it was not given: report what the runs used.
-        "as_of": as_of.isoformat() if as_of is not None else (summaries[0].get("as_of") if summaries else None),
+        "as_of": as_of.isoformat(),
         "since_hours": config.since_hours if args.since_hours is None else args.since_hours,
         "tenants_processed": len(summaries),
         "total_rows_read": sum(int(s.get("rows_read", 0)) for s in summaries),

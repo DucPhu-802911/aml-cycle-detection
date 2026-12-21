@@ -224,7 +224,7 @@ def test_run_all_tenants_and_cli_respect_isolation_and_disabled_tenants(pg_db, m
 
         db_now = admin.execute("select now()").fetchone()[0]
         summaries = run_all_tenants(repo, as_of=db_now, since_hours=72)
-        assert [s["tenant_id"] for s in summaries] == [t_a, t_b]
+        assert [s["tenant_id"] for s in summaries] == sorted([t_a, t_b])  # keyset order by tenant id
         by_t = {s["tenant_id"]: s for s in summaries}
         assert by_t[t_a]["alerts_created"] == 1
         assert by_t[t_b]["alerts_created"] == 0

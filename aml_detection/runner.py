@@ -149,7 +149,8 @@ def run_for_tenant(
             ) or {}
             created_ids.extend(str(aid) for aid in (res.get("created") or []))
             alerts_existing += int(res.get("existing") or 0)
-        alerts_created = len(created_ids)
+            # Each chunk commits on its own: keep the counters true even if a later chunk fails.
+            alerts_created = len(created_ids)
 
         detections_by_typology = {
             "cycles_2hop": sum(1 for c in result.cycles if c.hops == 2),

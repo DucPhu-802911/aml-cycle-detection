@@ -230,17 +230,24 @@ def test_the_cli_runs_and_reports_as_of_when_it_is_omitted(monkeypatch, capsys):
     spec.loader.exec_module(mod)
     db_time = datetime(2026, 12, 1, 12, 0, tzinfo=timezone.utc)
 
-    class Repo:
-        def call(self, fn, args):
-            if fn == "aml_db_now":
-                return db_time
-            if fn == "aml_list_active_tenants":
-                return [{"id": "00000000-0000-4000-8000-000000000001"}] if args["p_after"] is None else []
-            if fn == "aml_read_tenant_window":
-                return []
-            return {"created": [], "existing": 0} if fn == "aml_upsert_alerts" else None
+    for tenants in ([{"id": "00000000-0000-4000-8000-000000000001"}], []):
+        calls: list[str] = []
 
-    monkeypatch.setattr(mod, "get_repo", lambda: Repo())
-    mod.main([])
-    printed = capsys.readouterr().out
-    assert db_time.isoformat() in printed
+        class Repo:
+            def call(self, fn, args, _tenants=tenants, _calls=calls):
+                _calls.append(fn)
+                if fn == "aml_db_now":
+                    return db_time
+                if fn == "aml_list_active_tenants":
+                    return _tenants if args["p_after"] is None else []
+                if fn == "aml_read_tenant_window":
+                    return []
+                return {"created": [], "existing": 0} if fn == "aml_upsert_alerts" else None
+
+        monkeypatch.setattr(mod, "get_repo", lambda: Repo())
+        rc = mod.main(["--since-hours", "72"])
+        payload = json.loads(capsys.readouterr().out)
+        assert rc == 0
+        assert payload["as_of"] == db_time.isoformat()  # top-level, also with 0 tenants
+        assert payload["tenants_processed"] == len(tenants)
+        assert calls.count("aml_db_now") == 1  # one database-clock read per sweep
