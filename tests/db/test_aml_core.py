@@ -21,12 +21,13 @@ psycopg = pytest.importorskip("psycopg")
 
 TABLES = (
     "tenants", "tenant_members", "api_keys", "ingest_batches", "transactions", "alerts", "cases",
-    "case_alerts", "case_events", "sanctions_list_versions",
+    "case_alerts", "case_events", "sanctions_list_versions", "batch_screenings",
 )
 ENTRY_POINTS = (
     "aml_resolve_api_key(text)",
     "aml_ingest_batch(uuid, uuid, text, text, jsonb)",
     "aml_upsert_alerts(uuid, jsonb)",
+    "aml_record_screening(uuid, uuid, jsonb)",
     "aml_case_open(uuid, uuid, uuid[], text)",
     "aml_case_assign(uuid, uuid, uuid, uuid, integer)",
     "aml_case_note(uuid, uuid, uuid, text, integer)",
@@ -235,6 +236,15 @@ def test_a_known_external_id_is_a_duplicate_when_identical(env):
     assert res["duplicates"] == ["T1"] and res["inserted"] == ["T1b"] and res["conflicts"] == []
 
 
+def test_received_amount_and_currency_are_each_compared(env):
+    t = _tenant(env, "neoviet")
+    base = _tx("T1", amount_received="60", currency_received="USD")
+    _ingest(env.rpc, t, [base])
+    for change in ({"amount_received": "61"}, {"currency_received": "EUR"}, {"amount_received": ..., "currency_received": ...}):
+        res = _ingest(env.rpc, t, [_tx("T1", **{"amount_received": "60", "currency_received": "USD", **change})])
+        assert res["conflicts"] == ["T1"], change
+
+
 @pytest.mark.parametrize("change", [
     {"ts": "2026-12-01T09:00:01+07:00"}, {"from_account": "A2"}, {"to_account": "B2"}, {"amount": "1500001"},
     {"currency": "USD"}, {"amount_received": "60", "currency_received": "USD"}, {"payment_format": "cash"},
@@ -271,7 +281,9 @@ def _future(minutes: int) -> str:
     {"amount": "abc"}, {"amount": "NaN"}, {"amount": "1.23456"}, {"amount_received": "NaN", "currency_received": "USD"},
     {"amount_received": "5"}, {"currency_received": "USD"}, {"counterparty_country": "VNM"},
     {"ts": "not a time"}, {"ts": ...}, {"from_account": None}, {"from_account": "   "}, {"external_id": ""},
-    {"ts": "FUTURE_1"},
+    {"ts": "FUTURE_1"}, {"amount": "1e20"}, {"amount": "100000000000000000000.5"}, {"amount": "Infinity"},
+    {"amount_received": "Infinity", "currency_received": "USD"}, {"ts": "-infinity"}, {"external_id": {"x": 1}},
+    {"counterparty_name": ["Nguyen"]}, {"from_account": 12345}, {"amount": True},
 ])
 def test_invalid_rows_reject_the_whole_batch(env, bad):
     t = _tenant(env, "neoviet")
@@ -283,11 +295,18 @@ def test_invalid_rows_reject_the_whole_batch(env, bad):
     assert env.sql.execute("select count(*) from ingest_batches").fetchone()[0] == 0
 
 
-def test_an_invalid_row_for_a_known_external_id_is_still_rejected(env):
+@pytest.mark.parametrize("bad", [
+    {"amount": "-1"}, {"amount": "abc"}, {"amount": "1e20"}, {"amount": "Infinity"}, {"amount": "NaN"},
+    {"currency": "vnd"}, {"counterparty_country": "VNM"}, {"amount_received": "5"}, {"ts": "-infinity"},
+    {"payment_format": {"a": 1}}, {"from_account": ["A1"]},
+])
+def test_an_invalid_row_for_a_known_external_id_is_still_rejected(env, bad):
     t = _tenant(env, "neoviet")
     _ingest(env.rpc, t, [_tx("T1")])
-    with pytest.raises(psycopg.Error, match="AML_VALIDATION"):
-        _ingest(env.rpc, t, [_tx("T1", amount="-1")])
+    with pytest.raises(psycopg.Error, match="AML_VALIDATION") as exc:
+        _ingest(env.rpc, t, [_tx("T2"), _tx("T1", **bad)])
+    assert exc.value.sqlstate == "22023"
+    assert env.sql.execute("select count(*) from transactions").fetchone()[0] == 1
 
 
 @pytest.mark.parametrize("rows", [
@@ -301,8 +320,10 @@ def test_malformed_batches_are_rejected(env, rows):
 
 def test_a_null_source_is_a_validation_error(env):
     t = _tenant(env, "neoviet")
-    with pytest.raises(psycopg.Error, match="AML_VALIDATION"):
-        env.rpc.execute("select aml_ingest_batch(%s, %s, %s, null, '[]'::jsonb)", (t, str(uuid.uuid4()), "0" * 64))
+    rows = [_tx("T1")]
+    with pytest.raises(psycopg.Error, match="source must be") as exc:
+        env.rpc.execute("select aml_ingest_batch(%s, %s, %s, null, %s::jsonb)", (t, str(uuid.uuid4()), _sha(rows), json.dumps(rows)))
+    assert exc.value.sqlstate == "22023"
 
 
 # -- alerts ----------------------------------------------------------------------------------------
@@ -424,6 +445,15 @@ def test_a_proposal_needs_a_valid_decision(case_env, decision):
         env.rpc.execute("select aml_case_propose(%s, %s, %s, %s, 'A long enough reason', %s)", (t, analyst, case, decision, _rev(env, case)))
 
 
+def test_an_analyst_who_did_not_propose_still_cannot_review(case_env):
+    env, t, analyst, reviewer, case, _ = case_env
+    second_analyst = _member(env, t, "analyst")
+    env.rpc.execute("select aml_case_propose(%s, %s, %s, 'no_action', 'Payroll pattern, explained', %s)", (t, analyst, case, _rev(env, case)))
+    with pytest.raises(psycopg.Error, match="AML_FORBIDDEN") as exc:
+        env.rpc.execute("select aml_case_review(%s, %s, %s, 'approve', 'Looks fine to me', %s)", (t, second_analyst, case, _rev(env, case)))
+    assert exc.value.sqlstate == "42501"
+
+
 def test_a_returned_proposal_reopens_the_case_and_needs_a_reason(case_env):
     env, t, analyst, reviewer, case, _ = case_env
     env.rpc.execute("select aml_case_propose(%s, %s, %s, 'no_action', 'Payroll pattern, explained', %s)", (t, analyst, case, _rev(env, case)))
@@ -483,3 +513,71 @@ def test_case_events_record_every_step_and_are_append_only(case_env):
         with pytest.raises(psycopg.Error) as exc:
             env.sql.execute(stmt)
         assert exc.value.sqlstate == "55000"
+
+
+# -- round 2: point-in-time references, screening trace, tenant disabled while waiting -------------
+def test_alerts_may_only_reference_the_tenants_transactions_up_to_as_of(env):
+    a, b = _tenant(env, "a"), _tenant(env, "b")
+    _ingest(env.rpc, a, [_tx("T1", ts="2026-12-01T09:00:00+07:00"), _tx("T2", ts="2026-12-01T11:00:00+07:00")])
+    _ingest(env.rpc, b, [_tx("B1", ts="2026-12-01T08:00:00+07:00")])
+    ok = _alert(env, a, "ok", tx_external_ids=["T1"], as_of="2026-12-01T09:00:00+07:00")
+    assert ok
+    for ids, key in ((["T2"], "after"), (["NOPE"], "missing"), (["B1"], "other_tenant"), (["T1", "T2"], "mixed")):
+        with pytest.raises(psycopg.Error, match="AML_VALIDATION"):
+            _alert(env, a, key, tx_external_ids=ids, as_of="2026-12-01T10:00:00+07:00")
+
+
+def test_an_infinite_alert_as_of_is_rejected(env):
+    t = _tenant(env, "neoviet")
+    with pytest.raises(psycopg.Error, match="AML_VALIDATION"):
+        _alert(env, t, "k", as_of="-infinity")
+
+
+def _versions(hits=0):
+    return [{"list": "OFAC_SDN", "version": "2026-12-17", "sha256": "a" * 64, "entry_count": 19635,
+             "fetched_at": "2026-12-21T15:16:00Z", "names_screened": 2, "hits": hits},
+            {"list": "UN", "version": "2026-12-20", "sha256": "b" * 64, "entry_count": 1008,
+             "fetched_at": "2026-12-21T15:16:00Z", "names_screened": 2, "hits": 0}]
+
+
+def test_every_batch_records_the_list_versions_that_screened_it_even_without_hits(env):
+    a, b = _tenant(env, "a"), _tenant(env, "b")
+    batch = _ingest(env.rpc, a, [_tx("T1")])["batch_id"]
+    assert env.rpc.execute("select aml_record_screening(%s, %s, %s::jsonb)", (a, batch, json.dumps(_versions()))).fetchone()[0] == 2
+    env.rpc.execute("select aml_record_screening(%s, %s, %s::jsonb)", (a, batch, json.dumps(_versions())))  # idempotent
+    rows = env.sql.execute(
+        "select v.list, v.version, s.hits from batch_screenings s join sanctions_list_versions v on v.id = s.list_version_id "
+        "where s.batch_id = %s order by v.list", (batch,)).fetchall()
+    assert rows == [("OFAC_SDN", "2026-12-17", 0), ("UN", "2026-12-20", 0)]
+    with pytest.raises(psycopg.Error, match="AML_NOT_FOUND"):
+        env.rpc.execute("select aml_record_screening(%s, %s, %s::jsonb)", (b, batch, json.dumps(_versions())))
+    bad = _versions()
+    bad[0]["entry_count"] = "many"
+    with pytest.raises(psycopg.Error, match="AML_VALIDATION"):
+        env.rpc.execute("select aml_record_screening(%s, %s, %s::jsonb)", (a, batch, json.dumps(bad)))
+
+
+def test_a_tenant_disabled_while_an_ingest_waits_for_the_lock_is_refused(env):
+    t = _tenant(env, "neoviet")
+    holder = psycopg.connect(env.url)
+    holder.execute("select pg_advisory_xact_lock(hashtextextended('aml_ingest:' || %s, 0))", (t,))
+    outcome: dict = {}
+
+    def waiter():
+        with psycopg.connect(env.url, autocommit=True) as conn:
+            conn.execute("set role service_role")
+            try:
+                outcome["result"] = _ingest(conn, t, [_tx("T1")])
+            except psycopg.Error as exc:
+                outcome["error"] = str(exc)
+
+    th = threading.Thread(target=waiter)
+    th.start()
+    import time
+    time.sleep(1.0)
+    env.sql.execute("update tenants set disabled_at = now() where id = %s", (t,))
+    holder.commit()
+    holder.close()
+    th.join(timeout=30)
+    assert "AML_FORBIDDEN" in outcome.get("error", ""), outcome
+    assert env.sql.execute("select count(*) from transactions").fetchone()[0] == 0
