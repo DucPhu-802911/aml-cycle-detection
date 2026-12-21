@@ -45,8 +45,8 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - run: pip install "psycopg[binary]>=3.2" pytest
-      - name: AML service schema on PostgreSQL 16 (isolation, idempotency, four-eyes, append-only)
+      - run: pip install -r api/requirements.txt "psycopg[binary]>=3.2" pytest
+      - name: AML service schema and /api/v1 ingestion on PostgreSQL 16
         run: pytest -q tests/db
       - name: Detection end-to-end on PostgreSQL 16 (ingest -> detect -> upsert, point-in-time)
         run: |

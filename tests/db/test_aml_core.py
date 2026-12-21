@@ -35,6 +35,11 @@ ENTRY_POINTS = (
     "aml_case_review(uuid, uuid, uuid, text, text, integer)",
     "aml_read_alerts(uuid, text, integer, timestamptz, uuid)",
     "aml_read_case(uuid, uuid)",
+    "aml_read_account_history(uuid, uuid, text[], timestamptz, timestamptz, timestamptz, text, integer)",
+    "aml_batch_received_at(uuid, uuid)",
+    "aml_create_tenant(text, text)",
+    "aml_create_api_key(uuid, text, text, text)",
+    "aml_add_member(uuid, uuid, text)",
     "aml_list_active_tenants(uuid, integer)",
     "aml_read_tenant_window(uuid, timestamptz, timestamptz, timestamptz, timestamptz, uuid, integer)",
     "aml_record_detection_run(uuid, timestamptz, timestamptz, timestamptz, integer, integer, integer, integer, text, jsonb)",
@@ -46,6 +51,8 @@ HELPERS = (
     "aml_require_role(uuid, uuid, text[])",
     "aml_append_case_event(uuid, uuid, uuid, text, text, jsonb)",
     "aml_lock_case(uuid, uuid, integer)",
+    "aml_assign_batch_seq()",
+    "aml_stamp_received_at()",
 )
 
 

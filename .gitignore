@@ -6,8 +6,10 @@ __pycache__/
 
 # Raw data (download from Kaggle, see README) - never committed
 data/raw/
+data/sanctions/raw/
 *.csv
 !web/**/*.csv
+!tests/fixtures/**/*.csv
 HI-Small_*
 
 # Local runs
