@@ -34,6 +34,10 @@ ENTRY_POINTS = (
     "aml_case_review(uuid, uuid, uuid, text, text, integer)",
     "aml_read_alerts(uuid, text, integer, timestamptz, uuid)",
     "aml_read_case(uuid, uuid)",
+    "aml_read_account_history(uuid, text[], timestamptz, timestamptz, integer)",
+    "aml_create_tenant(text, text)",
+    "aml_create_api_key(uuid, text, text, text)",
+    "aml_add_member(uuid, uuid, text)",
 )
 HELPERS = (
     "aml_reject_mutation()",

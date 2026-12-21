@@ -24,6 +24,11 @@ async def lifespan(_app):
 
 
 app = FastAPI(title="AML Round-Trip Detection API", version="1.1.0", lifespan=lifespan)
+
+# Monitoring service (tenant API keys, persistent ingestion): /api/v1/*
+from .aml_service.routes import router as _service_router  # noqa: E402
+
+app.include_router(_service_router)
 app.add_middleware(GZipMiddleware, minimum_size=1000)
 app.add_middleware(
     CORSMiddleware,
