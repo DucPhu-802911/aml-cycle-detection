@@ -520,9 +520,17 @@ def test_alerts_may_only_reference_the_tenants_transactions_up_to_as_of(env):
     a, b = _tenant(env, "a"), _tenant(env, "b")
     _ingest(env.rpc, a, [_tx("T1", ts="2026-12-01T09:00:00+07:00"), _tx("T2", ts="2026-12-01T11:00:00+07:00")])
     _ingest(env.rpc, b, [_tx("B1", ts="2026-12-01T08:00:00+07:00")])
-    ok = _alert(env, a, "ok", tx_external_ids=["T1"], as_of="2026-12-01T09:00:00+07:00")
-    assert ok
-    for ids, key in ((["T2"], "after"), (["NOPE"], "missing"), (["B1"], "other_tenant"), (["T1", "T2"], "mixed")):
+    now = datetime.now(timezone.utc).isoformat()
+    assert _alert(env, a, "ok", tx_external_ids=["T1"], as_of=now)
+    # T1 happened at 09:00 but was only received now: an alert dated 10:00 cannot use it.
+    with pytest.raises(psycopg.Error, match="AML_VALIDATION") as exc:
+        _alert(env, a, "late_arrival", tx_external_ids=["T1"], as_of="2026-12-01T10:00:00+07:00")
+    assert exc.value.sqlstate == "22023"
+    for ids, key in ((["NOPE"], "missing"), (["B1"], "other_tenant")):
+        with pytest.raises(psycopg.Error, match="AML_VALIDATION"):
+            _alert(env, a, key, tx_external_ids=ids, as_of=now)
+    env.sql.execute("update transactions set received_at = '2026-12-01T12:00:00+07:00' where external_id in ('T1', 'T2')")
+    for ids, key in ((["T2"], "after"), (["T1", "T2"], "mixed")):  # T2 happened after as_of
         with pytest.raises(psycopg.Error, match="AML_VALIDATION"):
             _alert(env, a, key, tx_external_ids=ids, as_of="2026-12-01T10:00:00+07:00")
 

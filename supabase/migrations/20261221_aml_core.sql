@@ -116,7 +116,8 @@ create table if not exists public.alerts (
   severity         text not null check (severity in ('low', 'medium', 'high')),
   reasons          jsonb not null default '[]'::jsonb,
   evidence         jsonb not null default '{}'::jsonb,
-  -- The point in time the alert describes (latest transaction ts it used): never after created_at.
+  -- The point in time of the alert's knowledge: every transaction it used happened and was received by
+  -- then (enforced in aml_upsert_alerts); never after created_at.
   as_of            timestamptz not null,
   status           text not null default 'open' check (status in ('open', 'in_case', 'closed')),
   created_at       timestamptz not null default now(),
@@ -510,10 +511,11 @@ begin
     if v_as_of is null or not isfinite(v_as_of) or v_as_of > now() then
       raise exception '[AML_VALIDATION] alert as_of is missing, infinite or in the future' using errcode = '22023';
     end if;
-    -- Point in time: every referenced transaction is this tenant's and happened by as_of.
+    -- Point in time: as_of is when the alert's knowledge existed, so every referenced transaction is this
+    -- tenant's, happened by as_of and had been received by as_of (late arrivals cannot back-date an alert).
     if cardinality(v_ids) > 0 and (
          select count(distinct t.external_id) from public.transactions t
-         where t.tenant_id = p_tenant_id and t.external_id = any (v_ids) and t.ts <= v_as_of
+         where t.tenant_id = p_tenant_id and t.external_id = any (v_ids) and t.ts <= v_as_of and t.received_at <= v_as_of
        ) <> cardinality(array(select distinct unnest(v_ids))) then
       raise exception '[AML_VALIDATION] alert % references transactions that are not this tenant''s or are after as_of',
         v_a->>'dedupe_key' using errcode = '22023';
