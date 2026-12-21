@@ -483,9 +483,9 @@ def test_each_account_group_has_its_own_history_cap(svc, monkeypatch):
     monkeypatch.setattr(scorer, "score_transactions", fake_score)
     _post(client, key, [_tx("A_NEW", minutes_ago=5, from_account="AA", to_account="AB"),
                         _tx("Z_NEW", minutes_ago=1, from_account="ZA", to_account="ZB")])
-    by_target = {next(iter(t)): h for t, h in calls}
-    assert by_target["A_NEW"] == ["A0", "A1", "A2"]  # Z's newer rows never push A's history out
-    assert len(by_target["Z_NEW"]) == 3
+    assert len(calls) == 1 and calls[0][0] == {"A_NEW", "Z_NEW"}
+    # Each group keeps its own newest rows: Z's 10 newer rows never push A's history out.
+    assert calls[0][1] == ["A0", "A1", "A2", "Z0", "Z1", "Z2"]
 
 
 def test_batch_times_are_stamped_after_the_lock_in_seq_order(svc, pg_db):
@@ -513,3 +513,27 @@ def test_direct_rpc_callers_cannot_store_fractional_seconds(svc):
         repo.call("aml_ingest_batch", {"p_tenant_id": tenant, "p_idempotency_key": str(uuid.uuid4()),
                                        "p_payload_sha256": ingest_mod.payload_sha256(rows), "p_source": "api", "p_rows": rows})
     assert exc.value.status == 422 and _count(admin) == 0
+
+
+def test_many_disjoint_groups_need_few_rpcs_and_one_scoring_call(svc, monkeypatch):
+    """Gemini round 3 HIGH: per-group scoring must not mean one RPC and one scoring session per group."""
+    client, repo, _, _, key = svc
+    rpc_calls, score_calls = [], []
+    real_call = repo.call
+
+    def counting_call(fn, args):
+        rpc_calls.append(fn)
+        return real_call(fn, args)
+
+    def fake_score(tx_rows, hist_rows, model):
+        score_calls.append(len(tx_rows))
+        return {"model": {"version": "t", "threshold": 0.5}, "results": [
+            {"tx_id": r["tx_id"], "flagged": False, "risk_probability": 0.1, "risk_band": "Low",
+             "risk_score": 10.0, "reasons": []} for r in tx_rows]}
+
+    monkeypatch.setattr(repo, "call", counting_call)
+    monkeypatch.setattr(scorer, "score_transactions", fake_score)
+    rows = [_tx(f"D{i}", minutes_ago=5, from_account=f"S{i}", to_account=f"R{i}") for i in range(200)]
+    body = _post(client, key, rows).json()
+    assert body["scored"] == 200 and score_calls == [200]
+    assert rpc_calls.count("aml_read_account_history") <= 2
