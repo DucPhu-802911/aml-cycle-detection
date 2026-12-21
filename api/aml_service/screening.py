@@ -57,7 +57,7 @@ def snapshot():
                 loaded = SanctionsScreener.from_parquet(copy)
             finally:
                 shutil.rmtree(tmp_dir, ignore_errors=True)
-            _state.update(key=key, screener=loaded, manifest=manifest)
+            _state.update(key=key, screener=loaded, manifest=manifest, cache={})
         return _state["screener"], _state["manifest"]
 
 
@@ -93,6 +93,24 @@ def list_versions(names_screened: int, hits_by_list: dict[str, int], manifest: d
     } for lst in ("OFAC_SDN", "UN")]
 
 
+_CACHE_MAX = 100_000
+
+
+def _screen_cached(s, name: str):
+    """Results of one snapshot for a name: counterparties repeat across batches. The cache belongs to the
+    snapshot it was filled with and is replaced together with it."""
+    cache = _state.get("cache") if _state.get("screener") is s else None
+    if cache is None:
+        return s.screen(name)
+    hit = cache.get(name)
+    if hit is None:
+        hit = tuple(s.screen(name))
+        if len(cache) >= _CACHE_MAX:
+            cache.clear()
+        cache[name] = hit
+    return hit
+
+
 def _recorded(repo: Repo, tenant_id: str, batch_id: str) -> dict[str, Any] | None:
     rows = repo.call("aml_read_batch_screening", {"p_tenant_id": tenant_id, "p_batch_id": batch_id}) or []
     if not rows:
@@ -112,7 +130,7 @@ def screen_batch(repo: Repo, tenant_id: str, batch_id: str, rows: list[dict[str,
     targets = [r for r in rows if r["external_id"] in inserted and r.get("counterparty_name")]
     s, manifest = snapshot()
     # Screen each distinct name once (a batch often repeats counterparties), then fan hits out to rows.
-    hits_by_name = {name: s.screen(name) for name in {r["counterparty_name"] for r in targets}}
+    hits_by_name = {name: _screen_cached(s, name) for name in {r["counterparty_name"] for r in targets}}
     alerts, hits_by_list = [], {}
     for r in targets:
         for h in hits_by_name[r["counterparty_name"]]:

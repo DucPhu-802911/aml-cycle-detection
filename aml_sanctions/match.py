@@ -702,6 +702,13 @@ class SanctionsScreener:
         best_by_entry: dict[int, Hit] = {}
         names = self._names
         entries = self._entries
+        # Sound pruning: token-sort and Jaro-Winkler are at most 1, the DOB adjustment at most its largest
+        # bonus and the alias-quality adjustment never positive. A candidate whose exact token-set score
+        # cannot lift that upper bound to the cutoff can never be a hit, so the expensive alignment is
+        # skipped for it. Results are identical; only the work changes.
+        dob_cfg = self._mcfg.dob
+        max_dob_bonus = max(0.0, dob_cfg.exact_match_bonus, dob_cfg.year_match_bonus) if dob else 0.0
+        need = cutoff - max_dob_bonus
 
         for idx in candidate_indices:
             cand = names[idx]
@@ -723,6 +730,20 @@ class SanctionsScreener:
                 base_score = 1.0
                 order_swapped = q_norm != c_norm
             else:
+                # The aligned strings hold the same tokens as the sorted ones, so both have the sorted
+                # lengths: an Indel ratio is at most 2*min/(a+b), and Jaro at most (2 + min/max)/3, which
+                # Winkler's prefix boost (<= 4 * 0.1) lifts to at most j + 0.4 * (1 - j).
+                c_len_s = len(c_sorted)
+                short, long_ = (q_len, c_len_s) if q_len <= c_len_s else (c_len_s, q_len)
+                tsort_ub = 2.0 * short / (short + long_) if long_ else 1.0
+                j_ub = (2.0 + short / long_) / 3.0 if long_ else 1.0
+                jw_ub = j_ub + 0.4 * (1.0 - j_ub)
+                partial_ub = w_sort * tsort_ub + w_jw * jw_ub
+                if partial_ub + w_set < need:
+                    continue
+                tset_raw = fuzz.token_set_ratio(q_norm, c_norm) / 100.0
+                if partial_ub + w_set * tset_raw < need:
+                    continue
                 q_aligned, c_aligned, order_swapped = _align_token_strings(
                     q_tokens, cand.tokens
                 )
@@ -730,7 +751,6 @@ class SanctionsScreener:
                 tsort_aligned = fuzz.ratio(q_aligned, c_aligned) / 100.0
                 tsort = max(tsort_sorted, tsort_aligned)
 
-                tset_raw = fuzz.token_set_ratio(q_norm, c_norm) / 100.0
                 jw_sorted = JaroWinkler.normalized_similarity(q_sorted, c_sorted)
                 jw_aligned = JaroWinkler.normalized_similarity(q_aligned, c_aligned)
                 jw = max(jw_sorted, jw_aligned)
