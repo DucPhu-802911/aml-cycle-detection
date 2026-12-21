@@ -36,6 +36,7 @@ ENTRY_POINTS = (
     "aml_read_alerts(uuid, text, integer, timestamptz, uuid)",
     "aml_read_case(uuid, uuid)",
     "aml_read_account_history(uuid, uuid, text[], timestamptz, timestamptz, timestamptz, text, integer)",
+    "aml_batch_received_at(uuid, uuid)",
     "aml_create_tenant(text, text)",
     "aml_create_api_key(uuid, text, text, text)",
     "aml_add_member(uuid, uuid, text)",

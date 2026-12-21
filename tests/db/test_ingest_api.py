@@ -218,6 +218,9 @@ def test_flagged_rows_become_deduplicated_alerts_and_a_replay_completes_them(svc
     assert again["alerts_created"] == 0 and again["alerts_flagged"] == 1
     a = admin.execute("select source, dedupe_key, severity, account, tx_external_ids, as_of <= created_at from alerts").fetchone()
     assert a == ("tx_model", "tx_model:HOT", "high", "ACC-1", ["HOT"], True)
+    # as_of comes from the database clock: exactly when the batch was stored.
+    assert admin.execute("select a.as_of = b.created_at from alerts a join ingest_batches b on b.id = %s",
+                         (body["batch_id"],)).fetchone()[0]
 
 
 def test_the_real_model_scores_a_batch_end_to_end(svc):
@@ -437,3 +440,26 @@ def test_postgrest_amounts_are_exact_decimals():
     repo._client = httpx.Client(transport=httpx.MockTransport(
         lambda req: httpx.Response(200, content=b'[{"amount": 1000000000000000.0001}]')))
     assert repo.call("aml_x", {})[0]["amount"] == Decimal("1000000000000000.0001")
+
+
+def test_alert_time_does_not_depend_on_the_api_hosts_clock(svc, monkeypatch):
+    """Gemini round 2 HIGH: an API clock ahead of the database used to make every alert fail (as_of > now())."""
+    client, _, admin, _, key = svc
+    real_datetime = ingest_mod.datetime
+
+    class AheadClock(real_datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return real_datetime.now(tz) + timedelta(minutes=10)
+
+    monkeypatch.setattr(ingest_mod, "datetime", AheadClock)
+
+    def fake_score(tx_rows, hist_rows, model):
+        return {"model": {"version": "t", "threshold": 0.5}, "results": [
+            {"tx_id": r["tx_id"], "flagged": True, "risk_probability": 0.9, "risk_band": "High",
+             "risk_score": 90.0, "reasons": []} for r in tx_rows]}
+
+    monkeypatch.setattr(scorer, "score_transactions", fake_score)
+    r = _post(client, key, [_tx("SKEW")])
+    assert r.status_code == 201, r.text
+    assert r.json()["alerts_created"] == 1

@@ -99,6 +99,28 @@ begin
 end;
 $$;
 
+-- When the database stored a batch (the received_at of its rows). Alerts raised for the batch use it as
+-- as_of, so their point in time comes from the database clock, never from the API host's clock.
+create or replace function public.aml_batch_received_at(p_tenant_id uuid, p_batch_id uuid)
+returns timestamptz
+language plpgsql
+stable
+security definer
+set search_path = pg_catalog, pg_temp
+as $$
+declare
+  v_at timestamptz;
+begin
+  select b.created_at into v_at
+  from public.ingest_batches b join public.tenants t on t.id = b.tenant_id and t.disabled_at is null
+  where b.id = p_batch_id and b.tenant_id = p_tenant_id;
+  if v_at is null then
+    raise exception '[AML_NOT_FOUND] batch not found for this tenant' using errcode = 'P0404';
+  end if;
+  return v_at;
+end;
+$$;
+
 create or replace function public.aml_create_tenant(p_name text, p_base_currency text)
 returns uuid
 language plpgsql
@@ -168,12 +190,14 @@ end;
 $$;
 
 alter function public.aml_read_account_history(uuid, uuid, text[], timestamptz, timestamptz, timestamptz, text, integer) owner to aml_owner;
+alter function public.aml_batch_received_at(uuid, uuid) owner to aml_owner;
 alter function public.aml_create_tenant(text, text) owner to aml_owner;
 alter function public.aml_create_api_key(uuid, text, text, text) owner to aml_owner;
 alter function public.aml_add_member(uuid, uuid, text) owner to aml_owner;
 
 revoke all on function
   public.aml_read_account_history(uuid, uuid, text[], timestamptz, timestamptz, timestamptz, text, integer),
+  public.aml_batch_received_at(uuid, uuid),
   public.aml_create_tenant(text, text),
   public.aml_create_api_key(uuid, text, text, text),
   public.aml_add_member(uuid, uuid, text)
@@ -181,6 +205,7 @@ from public, anon, authenticated, service_role;
 
 grant execute on function
   public.aml_read_account_history(uuid, uuid, text[], timestamptz, timestamptz, timestamptz, text, integer),
+  public.aml_batch_received_at(uuid, uuid),
   public.aml_create_tenant(text, text),
   public.aml_create_api_key(uuid, text, text, text),
   public.aml_add_member(uuid, uuid, text)

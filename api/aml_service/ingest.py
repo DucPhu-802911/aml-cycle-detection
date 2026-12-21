@@ -359,7 +359,9 @@ def score_and_alert(repo: Repo, tenant_id: str, batch_id: str, rows: list[dict[s
     out["scored"] = len(result["results"])
     out["model"] = {"version": result["model"]["version"], "threshold": result["model"]["threshold"]}
     by_id = {r["external_id"]: r for r in targets}
-    scored_at = datetime.now(timezone.utc).isoformat()
+    # as_of is when the database stored the batch: the database clock, stable across replays.
+    received_at = repo.call("aml_batch_received_at", {"p_tenant_id": tenant_id, "p_batch_id": batch_id})
+    received_at = received_at.isoformat() if isinstance(received_at, datetime) else str(received_at)
     alerts = []
     for res in result["results"]:
         if not res["flagged"]:
@@ -376,8 +378,7 @@ def score_and_alert(repo: Repo, tenant_id: str, batch_id: str, rows: list[dict[s
             "evidence": {"model_version": result["model"]["version"], "threshold": result["model"]["threshold"],
                          "risk_score": res["risk_score"], "history_rows": len(hist), "transaction_ts": r["ts"],
                          "batch_id": batch_id},
-            # When the knowledge existed: scoring time, after the transaction was received.
-            "as_of": scored_at,
+            "as_of": received_at,
         })
     out["alerts_flagged"] = len(alerts)
     if alerts:
