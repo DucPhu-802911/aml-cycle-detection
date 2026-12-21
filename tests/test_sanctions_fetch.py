@@ -9,7 +9,7 @@ from pathlib import Path
 import httpx
 import pytest
 
-from aml_sanctions.fetch import FetchError, fetch_all
+from aml_sanctions.fetch import FetchError, fetch_all, resolve_raw_bundle
 
 FIXTURE_DIR = Path(__file__).resolve().parent / "fixtures" / "sanctions"
 
@@ -46,8 +46,9 @@ def test_fetch_all_success_writes_files_and_sha256_manifest(tmp_path: Path):
 
     assert "fetched_at" in manifest
     assert set(manifest["files"].keys()) == set(payloads.keys())
+    resolved = resolve_raw_bundle(tmp_path)
     for fname, expected_bytes in payloads.items():
-        saved = tmp_path / fname
+        saved = resolved[fname]
         assert saved.exists()
         assert saved.read_bytes() == expected_bytes
         expected_sha = hashlib.sha256(expected_bytes).hexdigest()
@@ -110,8 +111,9 @@ def test_fetch_preserves_previous_snapshot_on_network_failure(tmp_path: Path):
             fetch_all(raw_dir=tmp_path, client=client, sleep_fn=lambda _: None)
 
     # Previous snapshot and manifest MUST be completely untouched (atomic all-or-nothing)
+    resolved = resolve_raw_bundle(tmp_path)
     for fname, expected_bytes in payloads.items():
-        assert (tmp_path / fname).read_bytes() == expected_bytes
+        assert resolved[fname].read_bytes() == expected_bytes
     assert json.loads((tmp_path / "manifest.json").read_text(encoding="utf-8")) == first_manifest
 
 
@@ -142,5 +144,166 @@ def test_fetch_refuses_empty_payload_and_keeps_previous_snapshot(tmp_path: Path)
         with pytest.raises(FetchError, match="empty"):
             fetch_all(raw_dir=tmp_path, client=client, sleep_fn=lambda _: None)
 
-    assert (tmp_path / "sdn.csv").read_bytes() == payloads["sdn.csv"]
+    resolved = resolve_raw_bundle(tmp_path)
+    assert resolved["sdn.csv"].read_bytes() == payloads["sdn.csv"]
     assert json.loads((tmp_path / "manifest.json").read_text(encoding="utf-8")) == first_manifest
+
+
+def test_fetch_rejects_html_waf_page_and_fails_over_to_fallback(tmp_path: Path):
+    """HTTP 200 HTML error/WAF page must fail validation inside retry loop and try fallback URL."""
+    payloads = _fixture_bytes()
+    seen_urls: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        url_str = str(request.url)
+        seen_urls.append(url_str)
+        path_lower = request.url.path.lower()
+        if path_lower.endswith("alt.csv"):
+            # Primary treasury.gov URL returns HTTP 200 HTML WAF page; fallback returns real CSV
+            if "treasury.gov" in request.url.host:
+                return httpx.Response(
+                    200,
+                    content=b"<!DOCTYPE html><html><body>Access Denied WAF</body></html>",
+                    headers={"content-type": "text/html"},
+                )
+            return httpx.Response(200, content=payloads["alt.csv"])
+        for fname, content in payloads.items():
+            if path_lower.endswith(fname):
+                return httpx.Response(200, content=content)
+        return httpx.Response(404)
+
+    with _make_mock_client(handler) as client:
+        manifest = fetch_all(raw_dir=tmp_path, client=client, sleep_fn=lambda _: None)
+
+    assert any("sanctionslistservice.ofac.treas.gov" in u for u in seen_urls)
+    assert manifest["files"]["alt.csv"]["sha256"] == hashlib.sha256(payloads["alt.csv"]).hexdigest()
+
+
+@pytest.mark.parametrize(
+    "bad_name,bad_bytes",
+    [
+        ("alt.csv", b"\x1a"),
+        ("sdn.csv", b"<html><body>Maintenance</body></html>"),
+        ("alt.csv", b"1001,only_two_cols\n"),
+        ("add.csv", b"1001,100,missing_cols\n"),
+        ("sdn.csv", b"1001,\xff\xfeinvalid_utf8," + b",".join([b"-0-"] * 10) + b"\n"),
+    ],
+)
+def test_fetch_rejects_malformed_or_invalid_csv_payloads(
+    tmp_path: Path, bad_name: str, bad_bytes: bytes
+):
+    payloads = _fixture_bytes()
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        path_lower = request.url.path.lower()
+        if path_lower.endswith(bad_name):
+            return httpx.Response(200, content=bad_bytes)
+        for fname, content in payloads.items():
+            if path_lower.endswith(fname):
+                return httpx.Response(200, content=content)
+        return httpx.Response(404)
+
+    with _make_mock_client(handler) as client:
+        with pytest.raises(FetchError):
+            fetch_all(raw_dir=tmp_path, client=client, sleep_fn=lambda _: None)
+
+
+def test_fetch_rejects_unlinked_alt_or_add_keys(tmp_path: Path):
+    payloads = _fixture_bytes()
+    # alt.csv references ent_num 99999 which does not exist in sdn.csv
+    payloads["alt.csv"] = b'99999,10,"aka","ORPHAN ALIAS",-0-\n'
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        path_lower = request.url.path.lower()
+        for fname, content in payloads.items():
+            if path_lower.endswith(fname):
+                return httpx.Response(200, content=content)
+        return httpx.Response(404)
+
+    with _make_mock_client(handler) as client:
+        with pytest.raises(FetchError, match="link"):
+            fetch_all(raw_dir=tmp_path, client=client, sleep_fn=lambda _: None)
+
+
+def test_fetch_rejects_alias_and_address_drift_before_replacing(tmp_path: Path):
+    payloads = _fixture_bytes()
+
+    def ok_handler(request: httpx.Request) -> httpx.Response:
+        path_lower = request.url.path.lower()
+        for fname, content in payloads.items():
+            if path_lower.endswith(fname):
+                return httpx.Response(200, content=content)
+        return httpx.Response(404)
+
+    with _make_mock_client(ok_handler) as client:
+        first_manifest = fetch_all(raw_dir=tmp_path, client=client, sleep_fn=lambda _: None)
+
+    # Drop 4 of 5 rows from alt.csv (80% alias drop while sdn.csv is unchanged)
+    shrunk_payloads = dict(payloads)
+    alt_lines = payloads["alt.csv"].decode("utf-8").splitlines()
+    shrunk_payloads["alt.csv"] = (alt_lines[0] + "\n").encode("utf-8")
+
+    def shrunk_handler(request: httpx.Request) -> httpx.Response:
+        path_lower = request.url.path.lower()
+        for fname, content in shrunk_payloads.items():
+            if path_lower.endswith(fname):
+                return httpx.Response(200, content=content)
+        return httpx.Response(404)
+
+    with _make_mock_client(shrunk_handler) as client:
+        with pytest.raises(FetchError, match="drift"):
+            fetch_all(raw_dir=tmp_path, client=client, sleep_fn=lambda _: None)
+
+    # Prior manifest must remain completely untouched
+    assert json.loads((tmp_path / "manifest.json").read_text(encoding="utf-8")) == first_manifest
+
+
+def test_fetch_publishes_versioned_release_atomically(tmp_path: Path, monkeypatch):
+    from aml_sanctions import fetch as fetch_mod
+
+    payloads = _fixture_bytes()
+
+    def ok_handler(request: httpx.Request) -> httpx.Response:
+        path_lower = request.url.path.lower()
+        for fname, content in payloads.items():
+            if path_lower.endswith(fname):
+                return httpx.Response(200, content=content)
+        return httpx.Response(404)
+
+    with _make_mock_client(ok_handler) as client:
+        first_manifest = fetch_all(raw_dir=tmp_path, client=client, sleep_fn=lambda _: None)
+
+    assert "release_dir" in first_manifest
+    resolved = fetch_mod.resolve_raw_bundle(tmp_path)
+    for fname, expected in payloads.items():
+        assert resolved[fname].read_bytes() == expected
+
+    # Simulate failure right when switching the top-level atomic manifest pointer
+    orig_atomic = fetch_mod._atomic_write_bytes
+
+    def fail_pointer(dest: Path, data: bytes) -> None:
+        if dest == tmp_path / "manifest.json":
+            raise OSError("simulated pointer switch crash")
+        orig_atomic(dest, data)
+
+    monkeypatch.setattr(fetch_mod, "_atomic_write_bytes", fail_pointer)
+
+    updated_payloads = dict(payloads)
+    updated_payloads["sdn.csv"] = payloads["sdn.csv"].replace(b"HOANG, Minh Quang", b"HOANG, Minh Quang V2")
+
+    def updated_handler(request: httpx.Request) -> httpx.Response:
+        path_lower = request.url.path.lower()
+        for fname, content in updated_payloads.items():
+            if path_lower.endswith(fname):
+                return httpx.Response(200, content=content)
+        return httpx.Response(404)
+
+    with _make_mock_client(updated_handler) as client:
+        with pytest.raises(OSError, match="simulated pointer switch crash"):
+            fetch_all(raw_dir=tmp_path, client=client, sleep_fn=lambda _: None)
+
+    # Active bundle MUST still be 100% the first version (no mixed files!)
+    assert json.loads((tmp_path / "manifest.json").read_text(encoding="utf-8")) == first_manifest
+    resolved_after = fetch_mod.resolve_raw_bundle(tmp_path)
+    for fname, expected in payloads.items():
+        assert resolved_after[fname].read_bytes() == expected

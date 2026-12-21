@@ -2,8 +2,11 @@
 
 Exposes:
 - ``Hit``: structured match result with list, entry_id, matched name/alias,
-  score in ``[0.0, 1.0]``, and analyst-readable reasons.
-- ``SanctionsScreener``: in-memory blocked index + RapidFuzz scorer.
+  full-precision score in ``[0.0, 1.0]``, alias quality, and analyst-readable
+  reasons.
+- ``SanctionsScreener``: in-memory blocked index + RapidFuzz scorer supporting
+  entity-type-aware normalisation, Unicode original-script & Latin keys,
+  DOB ranges, per-alias DOBs, and token-aligned fuzzy scoring.
 - ``screen(name, *, entity_type=None, dob=None, threshold=None) -> list[Hit]``:
   module-level convenience wrapper backed by the default committed snapshot
   (``data/sanctions/entries.parquet``) and ``config/sanctions.yml``.
@@ -32,12 +35,16 @@ from aml_sanctions.config import (
     load_config,
 )
 from aml_sanctions.normalize import (
+    has_non_latin,
     normalize_date_text,
     strip_diacritics,
     tokenize,
+    tokenize_latin,
 )
 
 _YEAR_EXTRACT_RE = re.compile(r"\b(1[89]\d{2}|20\d{2})\b")
+_LOW_QUALITY_SINGLE_TOKEN_PENALTY = 0.08
+_LOW_QUALITY_MULTI_TOKEN_PENALTY = 0.015
 
 
 @dataclass(frozen=True)
@@ -55,6 +62,7 @@ class Hit:
     dob: str | None = None
     nationality: str | None = None
     programs: tuple[str, ...] = ()
+    alias_quality: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -64,6 +72,7 @@ class Hit:
             "primary_name": self.primary_name,
             "matched_name": self.matched_name,
             "is_alias": self.is_alias,
+            "alias_quality": self.alias_quality,
             "score": self.score,
             "reasons": list(self.reasons),
             "dob": self.dob,
@@ -80,7 +89,7 @@ class _EntryRecord:
     primary_name: str
     dob: str | None
     dob_dates: tuple[str, ...]
-    dob_years: tuple[int, ...]
+    dob_year_ranges: tuple[tuple[int, int], ...]
     nationality: str | None
     programs: tuple[str, ...]
 
@@ -90,28 +99,72 @@ class _IndexedName:
     entry_idx: int
     raw_name: str
     is_alias: bool
+    tokens: tuple[str, ...]
     norm_name: str
     sorted_name: str
     has_diacritics: bool
+    alias_dob: str | None = None
+    alias_dob_dates: tuple[str, ...] = ()
+    alias_dob_year_ranges: tuple[tuple[int, int], ...] = ()
+    alias_quality: str = ""
 
 
-def _parse_dob_parts(dob_text: str | None) -> tuple[tuple[str, ...], tuple[int, ...]]:
+def _parse_dob_parts(
+    dob_text: str | None,
+) -> tuple[tuple[str, ...], tuple[tuple[int, int], ...]]:
+    """Parse DOB string into exact ``YYYY-MM-DD`` dates and ``(start_year, end_year)`` ranges.
+
+    Explicit ranges (``start..end`` or ``YYYY-YYYY``) populate ``year_ranges``
+    without fabricating exact single dates from their endpoints.
+    """
     if not dob_text:
         return (), ()
-    dates: list[str] = []
-    years: list[int] = []
-    for part in str(dob_text).split(";"):
+    exact_dates: list[str] = []
+    year_ranges: list[tuple[int, int]] = []
+    seen_dates: set[str] = set()
+    seen_ranges: set[tuple[int, int]] = set()
+
+    for raw_part in str(dob_text).split(";"):
+        part = raw_part.strip()
+        if not part:
+            continue
         norm = normalize_date_text(part)
-        if norm:
-            dates.append(norm)
-        for m in _YEAR_EXTRACT_RE.finditer(part):
-            yr = int(m.group(1))
-            if yr not in years:
-                years.append(yr)
-    return tuple(dates), tuple(years)
+        if not norm:
+            for m in _YEAR_EXTRACT_RE.finditer(part):
+                yr = int(m.group(1))
+                rng = (yr, yr)
+                if rng not in seen_ranges:
+                    seen_ranges.add(rng)
+                    year_ranges.append(rng)
+            continue
+
+        if ".." in norm:
+            start_s, end_s = norm.split("..", 1)
+            m1 = _YEAR_EXTRACT_RE.search(start_s)
+            m2 = _YEAR_EXTRACT_RE.search(end_s)
+            if m1 and m2:
+                y1, y2 = int(m1.group(1)), int(m2.group(1))
+                rng = (min(y1, y2), max(y1, y2))
+                if rng not in seen_ranges:
+                    seen_ranges.add(rng)
+                    year_ranges.append(rng)
+        else:
+            if len(norm) == 10 and norm not in seen_dates:
+                seen_dates.add(norm)
+                exact_dates.append(norm)
+            m = _YEAR_EXTRACT_RE.search(norm)
+            if m:
+                yr = int(m.group(1))
+                rng = (yr, yr)
+                if rng not in seen_ranges:
+                    seen_ranges.add(rng)
+                    year_ranges.append(rng)
+
+    return tuple(exact_dates), tuple(year_ranges)
 
 
-def _extract_trigrams(tokens: list[str]) -> set[str]:
+def _extract_trigrams(tokens: list[str] | tuple[str, ...]) -> set[str]:
+    """Extract blocking character grams including boundary & skip-bigrams for short tokens."""
     grams: set[str] = set()
     for tok in tokens:
         n = len(tok)
@@ -119,11 +172,88 @@ def _extract_trigrams(tokens: list[str]) -> set[str]:
             continue
         if n == 2:
             grams.add(f"^{tok}")
+            grams.add(f"{tok}$")
             continue
         grams.add(f"^{tok[:2]}")
+        grams.add(f"{tok[-2:]}$")
+        if n <= 4:
+            # First+last char skip-bigram catches 1-char interior edits in 3-4 char tokens
+            # (e.g. suri/sori -> s_i, zale/zole -> z_e, yug/yog -> y_g, alpa/alxa -> a_a).
+            grams.add(f"{tok[0]}_{tok[-1]}")
         for i in range(n - 2):
             grams.add(tok[i : i + 3])
     return grams
+
+
+def _align_token_strings(
+    q_tokens: list[str] | tuple[str, ...],
+    c_tokens: list[str] | tuple[str, ...],
+) -> tuple[str, str, bool]:
+    """Align query and candidate tokens so 1-char initial-letter differences don't flip order.
+
+    Returns ``(aligned_q_str, aligned_c_str, order_swapped)``.
+    """
+    q_len = len(q_tokens)
+    c_len = len(c_tokens)
+    if q_len <= 1 or c_len <= 1:
+        return " ".join(q_tokens), " ".join(c_tokens), False
+
+    used_c: set[int] = set()
+    matched_pairs: list[tuple[int, int]] = []
+    unmatched_q: list[int] = []
+
+    # Step 1: exact token matches first
+    c_positions: dict[str, list[int]] = defaultdict(list)
+    for ci, ctok in enumerate(c_tokens):
+        c_positions[ctok].append(ci)
+
+    for qi, qtok in enumerate(q_tokens):
+        pos_list = c_positions.get(qtok)
+        if pos_list:
+            ci = pos_list.pop(0)
+            used_c.add(ci)
+            matched_pairs.append((qi, ci))
+        else:
+            unmatched_q.append(qi)
+
+    unmatched_c = [ci for ci in range(c_len) if ci not in used_c]
+
+    # Step 2: pair remaining unmatched tokens by best edit similarity
+    if len(unmatched_q) == 1 and len(unmatched_c) == 1:
+        matched_pairs.append((unmatched_q[0], unmatched_c[0]))
+        unmatched_q = []
+        unmatched_c = []
+    elif unmatched_q and unmatched_c and len(unmatched_q) <= 6 and len(unmatched_c) <= 6:
+        scored: list[tuple[float, int, int]] = []
+        for qi in unmatched_q:
+            qtok = q_tokens[qi]
+            for ci in unmatched_c:
+                scored.append((fuzz.ratio(qtok, c_tokens[ci]), qi, ci))
+        scored.sort(key=lambda item: item[0], reverse=True)
+        paired_q: set[int] = set()
+        paired_c: set[int] = set()
+        for _, qi, ci in scored:
+            if qi in paired_q or ci in paired_c:
+                continue
+            paired_q.add(qi)
+            paired_c.add(ci)
+            matched_pairs.append((qi, ci))
+        unmatched_q = [qi for qi in unmatched_q if qi not in paired_q]
+        unmatched_c = [ci for ci in unmatched_c if ci not in paired_c]
+
+    matched_pairs.sort(key=lambda pair: pair[0])
+    # Detect whether matched candidate tokens appear in a different relative order than query tokens
+    c_order = [ci for _, ci in matched_pairs]
+    order_swapped = any(c_order[i] > c_order[i + 1] for i in range(len(c_order) - 1))
+
+    q_aligned = [q_tokens[qi] for qi, _ in matched_pairs]
+    c_aligned = [c_tokens[ci] for _, ci in matched_pairs]
+    if unmatched_q:
+        q_aligned.extend(sorted(q_tokens[qi] for qi in unmatched_q))
+    if unmatched_c:
+        c_aligned.extend(sorted(c_tokens[ci] for ci in unmatched_c))
+
+    return " ".join(q_aligned), " ".join(c_aligned), order_swapped
 
 
 def load_entries_parquet(parquet_path: str | Path = DEFAULT_PARQUET_PATH) -> list[dict[str, Any]]:
@@ -132,40 +262,45 @@ def load_entries_parquet(parquet_path: str | Path = DEFAULT_PARQUET_PATH) -> lis
     if not path.exists():
         raise FileNotFoundError(f"Sanctions snapshot not found: {path}")
 
+    desired_cols = [
+        "list",
+        "entry_id",
+        "entity_type",
+        "primary_name",
+        "aliases",
+        "alias_dobs",
+        "alias_qualities",
+        "dob",
+        "nationality",
+        "address_countries",
+        "programs",
+    ]
+
     try:
+        import pyarrow.parquet as pq
+
+        pf = pq.ParquetFile(path)
+        available = set(pf.schema_arrow.names)
+        cols_to_read = [c for c in desired_cols if c in available]
+        table = pq.read_table(path, columns=cols_to_read)
+        return table.to_pylist()
+    except ImportError:
         import duckdb
 
         con = duckdb.connect(":memory:")
         try:
             escaped = str(path).replace("'", "''")
-            cur = con.execute(
-                f"""
-                SELECT list, entry_id, entity_type, primary_name, aliases,
-                       dob, nationality, programs
-                FROM '{escaped}'
-                """
-            )
+            schema_rows = con.execute(
+                f"DESCRIBE SELECT * FROM '{escaped}'"
+            ).fetchall()
+            available = {row[0] for row in schema_rows}
+            cols_to_read = [c for c in desired_cols if c in available]
+            col_sql = ", ".join(cols_to_read)
+            cur = con.execute(f"SELECT {col_sql} FROM '{escaped}'")
             cols = [desc[0] for desc in cur.description]
             return [dict(zip(cols, row)) for row in cur.fetchall()]
         finally:
             con.close()
-    except ImportError:
-        import pyarrow.parquet as pq
-
-        table = pq.read_table(
-            path,
-            columns=[
-                "list",
-                "entry_id",
-                "entity_type",
-                "primary_name",
-                "aliases",
-                "dob",
-                "nationality",
-                "programs",
-            ],
-        )
-        return table.to_pylist()
 
 
 class SanctionsScreener:
@@ -184,6 +319,7 @@ class SanctionsScreener:
         self._entries: list[_EntryRecord] = []
         self._names: list[_IndexedName] = []
         self._name_entity_types: list[str] = []
+        self._cand_norm_denom: list[float] = []
 
         self._exact_sorted_index: dict[str, list[int]] = defaultdict(list)
         raw_token_index: dict[str, list[int]] = defaultdict(list)
@@ -192,7 +328,7 @@ class SanctionsScreener:
         for raw in entries:
             entry_idx = len(self._entries)
             dob_str = raw.get("dob")
-            dob_dates, dob_years = _parse_dob_parts(dob_str)
+            dob_dates, dob_year_ranges = _parse_dob_parts(dob_str)
             programs_raw = raw.get("programs") or ()
             rec = _EntryRecord(
                 list=str(raw["list"]),
@@ -201,41 +337,80 @@ class SanctionsScreener:
                 primary_name=str(raw["primary_name"]),
                 dob=str(dob_str) if dob_str else None,
                 dob_dates=dob_dates,
-                dob_years=dob_years,
+                dob_year_ranges=dob_year_ranges,
                 nationality=str(raw["nationality"]) if raw.get("nationality") else None,
                 programs=tuple(str(p) for p in programs_raw if p),
             )
             self._entries.append(rec)
 
-            candidates_for_entry: list[tuple[str, bool]] = [(rec.primary_name, False)]
-            for alias in raw.get("aliases") or ():
-                if alias and str(alias).strip():
-                    candidates_for_entry.append((str(alias), True))
+            # Collect (raw_name, is_alias, alias_dob, alias_quality)
+            candidates_for_entry: list[tuple[str, bool, str | None, str]] = [
+                (rec.primary_name, False, None, "")
+            ]
+            raw_aliases = list(raw.get("aliases") or ())
+            raw_alias_dobs = list(raw.get("alias_dobs") or ())
+            raw_alias_quals = list(raw.get("alias_qualities") or ())
 
-            for raw_name, is_alias in candidates_for_entry:
-                tokens = tokenize(raw_name, strip_affixes=True)
+            for i, alias in enumerate(raw_aliases):
+                if not alias or not str(alias).strip():
+                    continue
+                adob = str(raw_alias_dobs[i]).strip() if i < len(raw_alias_dobs) and raw_alias_dobs[i] else None
+                aqual = str(raw_alias_quals[i]).strip().lower() if i < len(raw_alias_quals) and raw_alias_quals[i] else ""
+                candidates_for_entry.append((str(alias), True, adob, aqual))
+
+            for raw_name, is_alias, adob, aqual in candidates_for_entry:
+                tokens = tokenize(raw_name, strip_affixes=True, entity_type=rec.entity_type)
                 if not tokens:
                     continue
-                norm_name = " ".join(tokens)
-                sorted_name = " ".join(sorted(tokens))
-                name_idx = len(self._names)
-                self._names.append(
-                    _IndexedName(
-                        entry_idx=entry_idx,
-                        raw_name=raw_name,
-                        is_alias=is_alias,
-                        norm_name=norm_name,
-                        sorted_name=sorted_name,
-                        has_diacritics=(strip_diacritics(raw_name) != raw_name),
-                    )
-                )
-                self._name_entity_types.append(rec.entity_type)
-                self._exact_sorted_index[sorted_name].append(name_idx)
 
-                for tok in set(tokens):
-                    raw_token_index[tok].append(name_idx)
-                for tg in _extract_trigrams(tokens):
-                    raw_trigram_index[tg].append(name_idx)
+                token_variants: list[list[str]] = [tokens]
+                # For mixed-script names (e.g. Arabic + parenthetical Latin), also index
+                # the separate Latin-only and non-Latin-only keys so queries in either script match.
+                if has_non_latin(raw_name):
+                    latin_toks = tokenize_latin(
+                        raw_name, strip_affixes=True, entity_type=rec.entity_type
+                    )
+                    if latin_toks and latin_toks != tokens:
+                        token_variants.append(latin_toks)
+                        non_latin_toks = [
+                            t for t in tokens if any(ord(ch) >= 128 for ch in t)
+                        ]
+                        if non_latin_toks and non_latin_toks != tokens:
+                            token_variants.append(non_latin_toks)
+
+                adob_dates, adob_ranges = _parse_dob_parts(adob) if adob else ((), ())
+                has_diac = strip_diacritics(raw_name) != raw_name
+
+                for toks in token_variants:
+                    norm_name = " ".join(toks)
+                    sorted_name = " ".join(sorted(toks))
+                    grams = _extract_trigrams(toks)
+                    name_idx = len(self._names)
+                    self._names.append(
+                        _IndexedName(
+                            entry_idx=entry_idx,
+                            raw_name=raw_name,
+                            is_alias=is_alias,
+                            tokens=tuple(toks),
+                            norm_name=norm_name,
+                            sorted_name=sorted_name,
+                            has_diacritics=has_diac,
+                            alias_dob=adob,
+                            alias_dob_dates=adob_dates,
+                            alias_dob_year_ranges=adob_ranges,
+                            alias_quality=aqual,
+                        )
+                    )
+                    self._name_entity_types.append(rec.entity_type)
+                    self._cand_norm_denom.append(
+                        math.sqrt(max(1.0, len(toks) + 0.35 * len(grams)))
+                    )
+                    self._exact_sorted_index[sorted_name].append(name_idx)
+
+                    for tok in set(toks):
+                        raw_token_index[tok].append(name_idx)
+                    for tg in grams:
+                        raw_trigram_index[tg].append(name_idx)
 
         max_tok_df = self._mcfg.blocking.max_token_df
         max_tg_df = self._mcfg.blocking.max_trigram_df
@@ -276,24 +451,29 @@ class SanctionsScreener:
 
     def _block_candidates(
         self,
-        q_tokens: list[str],
-        q_sorted: str,
+        q_token_variants: list[tuple[list[str], str]],
         target_entity_type: str | None,
     ) -> list[int]:
-        """Pre-filter candidate name indices using exact + token + trigram blocking."""
-        exact_hits = self._exact_sorted_index.get(q_sorted)
+        """Pre-filter candidate name indices using exact + token + length-normalised gram blocking."""
         name_types = self._name_entity_types
-
         cand_scores: dict[int, float] = {}
         exact_set: set[int] = set()
-        if exact_hits:
-            for idx in exact_hits:
-                if target_entity_type is None or name_types[idx] == target_entity_type:
-                    cand_scores[idx] = 100.0
-                    exact_set.add(idx)
+
+        all_unique_tokens: set[str] = set()
+        all_unique_grams: set[str] = set()
+
+        for q_tokens, q_sorted in q_token_variants:
+            exact_hits = self._exact_sorted_index.get(q_sorted)
+            if exact_hits:
+                for idx in exact_hits:
+                    if target_entity_type is None or name_types[idx] == target_entity_type:
+                        cand_scores[idx] = 100.0
+                        exact_set.add(idx)
+            all_unique_tokens.update(q_tokens)
+            all_unique_grams.update(_extract_trigrams(q_tokens))
 
         token_index = self._token_index
-        for tok in set(q_tokens):
+        for tok in all_unique_tokens:
             entry = token_index.get(tok)
             if entry is None:
                 continue
@@ -307,7 +487,7 @@ class SanctionsScreener:
                         cand_scores[idx] = cand_scores.get(idx, 0.0) + weight
 
         trigram_index = self._trigram_index
-        for tg in _extract_trigrams(q_tokens):
+        for tg in all_unique_grams:
             entry = trigram_index.get(tg)
             if entry is None:
                 continue
@@ -324,7 +504,12 @@ class SanctionsScreener:
         if len(cand_scores) <= max_cands:
             return list(cand_scores.keys())
 
-        top = heapq.nlargest(max_cands, cand_scores.items(), key=lambda kv: kv[1])
+        denoms = self._cand_norm_denom
+        top = heapq.nlargest(
+            max_cands,
+            cand_scores.items(),
+            key=lambda kv: kv[1] / denoms[kv[0]],
+        )
         selected = [idx for idx, _ in top]
         if exact_set:
             selected_set = set(selected)
@@ -333,30 +518,239 @@ class SanctionsScreener:
                     selected.append(idx)
         return selected
 
-    def _score_dob(
+    def _score_dob_against(
         self,
         q_dates: tuple[str, ...],
-        q_years: tuple[int, ...],
-        rec: _EntryRecord,
+        q_ranges: tuple[tuple[int, int], ...],
+        cand_dates: tuple[str, ...],
+        cand_ranges: tuple[tuple[int, int], ...],
     ) -> tuple[float, str | None]:
-        if not (q_dates or q_years) or not (rec.dob_dates or rec.dob_years):
+        if not (q_dates or q_ranges) or not (cand_dates or cand_ranges):
             return 0.0, None
 
         dob_cfg = self._mcfg.dob
-        # Exact YYYY-MM-DD match
         for qd in q_dates:
-            if len(qd) == 10 and qd in rec.dob_dates:
+            if len(qd) == 10 and qd in cand_dates:
                 return dob_cfg.exact_match_bonus, "dob_exact_match"
 
-        # Year comparison
-        if q_years and rec.dob_years:
-            min_diff = min(abs(qy - ey) for qy in q_years for ey in rec.dob_years)
+        if q_ranges and cand_ranges:
+            min_diff: int | None = None
+            for qlo, qhi in q_ranges:
+                for clo, chi in cand_ranges:
+                    if max(qlo, clo) <= min(qhi, chi):
+                        diff = 0
+                    else:
+                        diff = max(clo - qhi, qlo - chi)
+                    if min_diff is None or diff < min_diff:
+                        min_diff = diff
+                        if min_diff == 0:
+                            break
+                if min_diff == 0:
+                    break
             if min_diff == 0:
                 return dob_cfg.year_match_bonus, "dob_year_match"
-            if min_diff > dob_cfg.year_tolerance:
+            if min_diff is not None and min_diff > dob_cfg.year_tolerance:
                 return -dob_cfg.mismatch_penalty, "dob_mismatch"
 
         return 0.0, None
+
+    def _score_dob(
+        self,
+        q_dates: tuple[str, ...],
+        q_ranges: tuple[tuple[int, int], ...],
+        rec: _EntryRecord,
+        cand: _IndexedName,
+    ) -> tuple[float, str | None, bool]:
+        """Score DOB using both entry DOBs and per-alias DOBs when present.
+
+        Returns ``(adjustment, reason, used_alias_dob)``.
+        """
+        if cand.is_alias and (cand.alias_dob_dates or cand.alias_dob_year_ranges):
+            combined_dates = cand.alias_dob_dates + rec.dob_dates
+            combined_ranges = cand.alias_dob_year_ranges + rec.dob_year_ranges
+            adj, reason = self._score_dob_against(
+                q_dates, q_ranges, combined_dates, combined_ranges
+            )
+            alias_only_adj, _ = self._score_dob_against(
+                q_dates, q_ranges, cand.alias_dob_dates, cand.alias_dob_year_ranges
+            )
+            return adj, reason, alias_only_adj > 0.0
+
+        adj, reason = self._score_dob_against(
+            q_dates, q_ranges, rec.dob_dates, rec.dob_year_ranges
+        )
+        return adj, reason, False
+
+    def _prepare_query_forms(
+        self,
+        name: str,
+        target_type: str | None,
+    ) -> tuple[dict[str, tuple[list[str], str, str]], list[tuple[list[str], str]]]:
+        """Build entity-type-aware normalised query forms."""
+        if target_type is not None:
+            q_tokens = tokenize(name, strip_affixes=True, entity_type=target_type)
+            if not q_tokens:
+                return {}, []
+            q_norm = " ".join(q_tokens)
+            q_sorted = " ".join(sorted(q_tokens))
+            forms = {target_type: (q_tokens, q_norm, q_sorted)}
+            return forms, [(q_tokens, q_sorted)]
+
+        forms: dict[str, tuple[list[str], str, str]] = {}
+        unique_variants: list[tuple[list[str], str]] = []
+        seen_sorted: set[str] = set()
+
+        for etype in ("individual", "entity", "vessel", "aircraft"):
+            toks = tokenize(name, strip_affixes=True, entity_type=etype)
+            if not toks:
+                continue
+            q_norm = " ".join(toks)
+            q_sorted = " ".join(sorted(toks))
+            forms[etype] = (toks, q_norm, q_sorted)
+            if q_sorted not in seen_sorted:
+                seen_sorted.add(q_sorted)
+                unique_variants.append((toks, q_sorted))
+
+        return forms, unique_variants
+
+    def _score_candidates(
+        self,
+        candidate_indices: Iterable[int],
+        query_forms: dict[str, tuple[list[str], str, str]],
+        *,
+        q_has_diacritics: bool,
+        target_type: str | None,
+        dob: str | None,
+        q_dates: tuple[str, ...],
+        q_ranges: tuple[tuple[int, int], ...],
+        cutoff: float,
+        limit: int,
+    ) -> list[Hit]:
+        weights = self._mcfg.weights
+        w_sort = weights.token_sort
+        w_set = weights.token_set
+        w_jw = weights.jaro_winkler
+        min_len_ratio = self._mcfg.token_set_min_length_ratio
+        max_tset_lift = self._mcfg.token_set_max_lift
+
+        best_by_entry: dict[int, Hit] = {}
+        names = self._names
+        entries = self._entries
+
+        for idx in candidate_indices:
+            cand = names[idx]
+            rec = entries[cand.entry_idx]
+            q_form = query_forms.get(rec.entity_type)
+            if q_form is None:
+                continue
+            q_tokens, q_norm, q_sorted = q_form
+            q_len = len(q_sorted)
+
+            c_norm = cand.norm_name
+            c_sorted = cand.sorted_name
+            order_swapped = False
+
+            if q_sorted == c_sorted:
+                tsort = 1.0
+                tset = 1.0
+                jw = 1.0
+                base_score = 1.0
+                order_swapped = q_norm != c_norm
+            else:
+                q_aligned, c_aligned, order_swapped = _align_token_strings(
+                    q_tokens, cand.tokens
+                )
+                tsort_sorted = fuzz.ratio(q_sorted, c_sorted) / 100.0
+                tsort_aligned = fuzz.ratio(q_aligned, c_aligned) / 100.0
+                tsort = max(tsort_sorted, tsort_aligned)
+
+                tset_raw = fuzz.token_set_ratio(q_norm, c_norm) / 100.0
+                jw_sorted = JaroWinkler.normalized_similarity(q_sorted, c_sorted)
+                jw_aligned = JaroWinkler.normalized_similarity(q_aligned, c_aligned)
+                jw = max(jw_sorted, jw_aligned)
+
+                c_len = len(c_sorted)
+                len_ratio = min(q_len, c_len) / max(q_len, c_len)
+                if len_ratio < min_len_ratio:
+                    tset = min(tset_raw, tsort + max_tset_lift)
+                else:
+                    tset = tset_raw
+
+                base_score = (w_sort * tsort) + (w_set * tset) + (w_jw * jw)
+
+            dob_adj, dob_reason, used_alias_dob = (
+                self._score_dob(q_dates, q_ranges, rec, cand) if dob else (0.0, None, False)
+            )
+
+            quality_adj = 0.0
+            if cand.is_alias and cand.alias_quality == "low":
+                if len(cand.tokens) <= 1 and dob_reason not in ("dob_exact_match", "dob_year_match"):
+                    quality_adj = -_LOW_QUALITY_SINGLE_TOKEN_PENALTY
+                else:
+                    quality_adj = -_LOW_QUALITY_MULTI_TOKEN_PENALTY
+
+            final_score = max(0.0, min(1.0, base_score + dob_adj + quality_adj))
+
+            if final_score < cutoff:
+                continue
+
+            prev = best_by_entry.get(cand.entry_idx)
+            if prev is not None:
+                if prev.score > final_score:
+                    continue
+                if prev.score == final_score and not prev.is_alias and cand.is_alias:
+                    continue
+
+            reasons: list[str] = []
+            if q_sorted == c_sorted:
+                reasons.append("exact_normalized_match")
+            else:
+                reasons.append("fuzzy_match")
+            if order_swapped:
+                reasons.append("token_order_invariant")
+
+            reasons.append("alias_match" if cand.is_alias else "primary_name_match")
+            if cand.is_alias and cand.alias_quality:
+                reasons.append(f"alias_quality={cand.alias_quality}")
+            if q_has_diacritics or cand.has_diacritics:
+                reasons.append("diacritics_normalized")
+            if target_type is not None:
+                reasons.append(f"entity_type_filter={target_type}")
+            if dob_reason is not None:
+                reasons.append(dob_reason)
+            if used_alias_dob:
+                reasons.append("alias_dob_match")
+
+            reasons.append(f"token_sort={tsort:.3f}")
+            reasons.append(f"token_set={tset:.3f}")
+            reasons.append(f"jaro_winkler={jw:.3f}")
+
+            best_by_entry[cand.entry_idx] = Hit(
+                list=rec.list,
+                entry_id=rec.entry_id,
+                entity_type=rec.entity_type,
+                primary_name=rec.primary_name,
+                matched_name=cand.raw_name,
+                is_alias=cand.is_alias,
+                score=final_score,
+                reasons=tuple(reasons),
+                dob=cand.alias_dob or rec.dob,
+                nationality=rec.nationality,
+                programs=rec.programs,
+                alias_quality=cand.alias_quality or None,
+            )
+
+        hits = sorted(
+            best_by_entry.values(),
+            key=lambda h: (
+                -h.score,
+                h.is_alias,
+                h.alias_quality == "low",
+                h.list,
+                h.entry_id,
+            ),
+        )
+        return hits[:limit]
 
     def screen(
         self,
@@ -367,21 +761,7 @@ class SanctionsScreener:
         threshold: float | None = None,
         max_hits: int | None = None,
     ) -> list[Hit]:
-        """Screen ``name`` against OFAC SDN and UN lists.
-
-        Parameters
-        ----------
-        name:
-            Personal, company, vessel, or aircraft name to screen.
-        entity_type:
-            Optional filter (``"individual"`` | ``"entity"`` | ``"vessel"`` | ``"aircraft"``).
-        dob:
-            Optional date of birth string (e.g. ``"1975-03-14"`` or ``"1975"``).
-        threshold:
-            Optional score cutoff in ``[0.0, 1.0]`` overriding ``config/sanctions.yml``.
-        max_hits:
-            Optional maximum number of hits to return overriding ``config/sanctions.yml``.
-        """
+        """Screen ``name`` against OFAC SDN and UN lists."""
         if not name or not name.strip():
             return []
 
@@ -396,111 +776,77 @@ class SanctionsScreener:
         cutoff = self._mcfg.threshold if threshold is None else float(threshold)
         limit = self._mcfg.max_hits if max_hits is None else int(max_hits)
 
-        q_tokens = tokenize(name, strip_affixes=True)
-        if not q_tokens:
+        query_forms, unique_variants = self._prepare_query_forms(name, target_type)
+        if not unique_variants:
             return []
 
-        q_norm = " ".join(q_tokens)
-        q_sorted = " ".join(sorted(q_tokens))
         q_has_diacritics = strip_diacritics(name) != name
-        q_dates, q_years = _parse_dob_parts(dob) if dob else ((), ())
+        q_dates, q_ranges = _parse_dob_parts(dob) if dob else ((), ())
 
-        candidate_indices = self._block_candidates(q_tokens, q_sorted, target_type)
+        candidate_indices = self._block_candidates(unique_variants, target_type)
         if not candidate_indices:
             return []
 
-        weights = self._mcfg.weights
-        w_sort = weights.token_sort
-        w_set = weights.token_set
-        w_jw = weights.jaro_winkler
-        min_len_ratio = self._mcfg.token_set_min_length_ratio
-        max_tset_lift = self._mcfg.token_set_max_lift
-        q_len = len(q_sorted)
-
-        best_by_entry: dict[int, Hit] = {}
-        names = self._names
-        entries = self._entries
-
-        for idx in candidate_indices:
-            cand = names[idx]
-            c_norm = cand.norm_name
-            c_sorted = cand.sorted_name
-
-            if q_sorted == c_sorted:
-                tsort = 1.0
-                tset = 1.0
-                jw = 1.0
-                base_score = 1.0
-            else:
-                tsort = fuzz.token_sort_ratio(q_norm, c_norm) / 100.0
-                tset_raw = fuzz.token_set_ratio(q_norm, c_norm) / 100.0
-                jw = JaroWinkler.normalized_similarity(q_sorted, c_sorted)
-
-                c_len = len(c_sorted)
-                len_ratio = min(q_len, c_len) / max(q_len, c_len)
-                if len_ratio < min_len_ratio:
-                    tset = min(tset_raw, tsort + max_tset_lift)
-                else:
-                    tset = tset_raw
-
-                base_score = (w_sort * tsort) + (w_set * tset) + (w_jw * jw)
-
-            rec = entries[cand.entry_idx]
-            dob_adj, dob_reason = self._score_dob(q_dates, q_years, rec) if dob else (0.0, None)
-            final_score = max(0.0, min(1.0, base_score + dob_adj))
-
-            if final_score < cutoff:
-                continue
-
-            score_rounded = round(final_score, 4)
-            prev = best_by_entry.get(cand.entry_idx)
-            if prev is not None:
-                if prev.score > score_rounded:
-                    continue
-                if prev.score == score_rounded and not prev.is_alias and cand.is_alias:
-                    continue
-
-            reasons: list[str] = []
-            if q_sorted == c_sorted:
-                reasons.append("exact_normalized_match")
-                if q_norm != c_norm:
-                    reasons.append("token_order_invariant")
-            else:
-                reasons.append("fuzzy_match")
-                if q_norm != c_norm and sorted(q_norm.split()) == sorted(c_norm.split()):
-                    reasons.append("token_order_invariant")
-
-            reasons.append("alias_match" if cand.is_alias else "primary_name_match")
-            if q_has_diacritics or cand.has_diacritics:
-                reasons.append("diacritics_normalized")
-            if target_type is not None:
-                reasons.append(f"entity_type_filter={target_type}")
-            if dob_reason is not None:
-                reasons.append(dob_reason)
-
-            reasons.append(f"token_sort={tsort:.3f}")
-            reasons.append(f"token_set={tset:.3f}")
-            reasons.append(f"jaro_winkler={jw:.3f}")
-
-            best_by_entry[cand.entry_idx] = Hit(
-                list=rec.list,
-                entry_id=rec.entry_id,
-                entity_type=rec.entity_type,
-                primary_name=rec.primary_name,
-                matched_name=cand.raw_name,
-                is_alias=cand.is_alias,
-                score=score_rounded,
-                reasons=tuple(reasons),
-                dob=rec.dob,
-                nationality=rec.nationality,
-                programs=rec.programs,
-            )
-
-        hits = sorted(
-            best_by_entry.values(),
-            key=lambda h: (-h.score, h.is_alias, h.list, h.entry_id),
+        return self._score_candidates(
+            candidate_indices,
+            query_forms,
+            q_has_diacritics=q_has_diacritics,
+            target_type=target_type,
+            dob=dob,
+            q_dates=q_dates,
+            q_ranges=q_ranges,
+            cutoff=cutoff,
+            limit=limit,
         )
-        return hits[:limit]
+
+    def brute_force_screen(
+        self,
+        name: str,
+        *,
+        entity_type: str | None = None,
+        dob: str | None = None,
+        threshold: float | None = None,
+        max_hits: int | None = None,
+    ) -> list[Hit]:
+        """Score every indexed name matching ``entity_type`` without blocking (for recall auditing)."""
+        if not name or not name.strip():
+            return []
+
+        target_type: str | None = None
+        if entity_type is not None:
+            target_type = entity_type.strip().lower()
+            if target_type not in VALID_ENTITY_TYPES:
+                raise ValueError(
+                    f"Unsupported entity_type {entity_type!r}; expected one of {sorted(VALID_ENTITY_TYPES)}"
+                )
+
+        cutoff = self._mcfg.threshold if threshold is None else float(threshold)
+        limit = self._mcfg.max_hits if max_hits is None else int(max_hits)
+
+        query_forms, unique_variants = self._prepare_query_forms(name, target_type)
+        if not unique_variants:
+            return []
+
+        q_has_diacritics = strip_diacritics(name) != name
+        q_dates, q_ranges = _parse_dob_parts(dob) if dob else ((), ())
+
+        if target_type is None:
+            all_indices: Iterable[int] = range(len(self._names))
+        else:
+            name_types = self._name_entity_types
+            all_indices = [i for i, et in enumerate(name_types) if et == target_type]
+
+        return self._score_candidates(
+            all_indices,
+            query_forms,
+            q_has_diacritics=q_has_diacritics,
+            target_type=target_type,
+            dob=dob,
+            q_dates=q_dates,
+            q_ranges=q_ranges,
+            cutoff=cutoff,
+            limit=limit,
+        )
 
 
 @lru_cache(maxsize=4)

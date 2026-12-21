@@ -172,3 +172,207 @@ def test_count_drift_validation_fails_loudly(tmp_path: Path):
     assert parquet_path.read_bytes() == good_parquet_bytes
     saved_manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
     assert saved_manifest["counts_by_list"]["OFAC_SDN"] == 5
+
+
+def test_parse_requires_alt_and_add_files_and_verifies_raw_sha256(tmp_path: Path):
+    raw_dir = tmp_path / "raw"
+    shutil.copytree(FIXTURE_DIR, raw_dir)
+
+    # Missing alt.csv must fail loudly instead of silently dropping all OFAC aliases
+    (raw_dir / "alt.csv").unlink()
+    with pytest.raises(ParseError, match="alt.csv"):
+        build_snapshot(
+            raw_dir=raw_dir,
+            parquet_path=tmp_path / "entries.parquet",
+            manifest_path=tmp_path / "manifest.json",
+        )
+
+    # Restore alt.csv, write a raw manifest with a tampered sha256 -> must fail before parsing
+    shutil.copy2(FIXTURE_DIR / "alt.csv", raw_dir / "alt.csv")
+    raw_manifest = {
+        "fetched_at": "2026-12-21T00:00:00Z",
+        "files": {
+            "sdn.csv": {"sha256": "0" * 64},
+            "alt.csv": {"sha256": "0" * 64},
+            "add.csv": {"sha256": "0" * 64},
+            "consolidated.xml": {"sha256": "0" * 64},
+        },
+    }
+    (raw_dir / "manifest.json").write_text(json.dumps(raw_manifest), encoding="utf-8")
+    with pytest.raises(ParseError, match="SHA-256 mismatch"):
+        build_snapshot(
+            raw_dir=raw_dir,
+            parquet_path=tmp_path / "entries.parquet",
+            manifest_path=tmp_path / "manifest.json",
+        )
+
+
+def test_alias_drift_validation_catches_lost_aliases_when_primary_unchanged(tmp_path: Path):
+    raw_dir = tmp_path / "raw"
+    shutil.copytree(FIXTURE_DIR, raw_dir)
+    parquet_path = tmp_path / "entries.parquet"
+    manifest_path = tmp_path / "manifest.json"
+    build_snapshot(raw_dir=raw_dir, parquet_path=parquet_path, manifest_path=manifest_path)
+
+    # Keep sdn.csv identical, but drop 4 of 5 rows from alt.csv (75%+ alias drop)
+    alt_lines = (raw_dir / "alt.csv").read_text(encoding="utf-8").splitlines()
+    (raw_dir / "alt.csv").write_text(alt_lines[0] + "\n", encoding="utf-8")
+
+    with pytest.raises(ParseError, match="alias"):
+        build_snapshot(
+            raw_dir=raw_dir,
+            parquet_path=parquet_path,
+            manifest_path=manifest_path,
+            validate_against_existing=True,
+            max_count_drift=0.20,
+        )
+
+
+def test_content_hash_ignores_volatile_un_date_generated(tmp_path: Path):
+    """Daily UN dateGenerated bump with identical entries must skip rewrite."""
+    raw_dir = tmp_path / "raw"
+    shutil.copytree(FIXTURE_DIR, raw_dir)
+    parquet_path = tmp_path / "entries.parquet"
+    manifest_path = tmp_path / "manifest.json"
+
+    m1, changed1 = build_snapshot(
+        raw_dir=raw_dir, parquet_path=parquet_path, manifest_path=manifest_path
+    )
+    assert changed1 is True
+
+    # Bump dateGenerated in consolidated.xml without changing any entry data
+    xml_path = raw_dir / "consolidated.xml"
+    xml_path.write_text(
+        xml_path.read_text(encoding="utf-8").replace("2026-12-20", "2026-12-21"),
+        encoding="utf-8",
+    )
+
+    m2, changed2 = build_snapshot(
+        raw_dir=raw_dir,
+        parquet_path=parquet_path,
+        manifest_path=manifest_path,
+        skip_if_unchanged=True,
+    )
+    assert changed2 is False
+    assert m2["entries_content_sha256"] == m1["entries_content_sha256"]
+
+
+def test_skip_if_unchanged_verifies_parquet_sha256_and_rolls_back_on_manifest_error(
+    tmp_path: Path, monkeypatch
+):
+    from aml_sanctions import parse as parse_mod
+
+    raw_dir = tmp_path / "raw"
+    shutil.copytree(FIXTURE_DIR, raw_dir)
+    parquet_path = tmp_path / "entries.parquet"
+    manifest_path = tmp_path / "manifest.json"
+
+    m1, _ = build_snapshot(raw_dir=raw_dir, parquet_path=parquet_path, manifest_path=manifest_path)
+    good_parquet = parquet_path.read_bytes()
+    good_manifest = manifest_path.read_text(encoding="utf-8")
+
+    # 1) Corrupt entries.parquet on disk: skip_if_unchanged must detect parquet_sha256 mismatch and repair!
+    parquet_path.write_bytes(b"corrupted-parquet-bytes")
+    m_repaired, changed = build_snapshot(
+        raw_dir=raw_dir,
+        parquet_path=parquet_path,
+        manifest_path=manifest_path,
+        skip_if_unchanged=True,
+    )
+    assert changed is True
+    assert parquet_path.read_bytes() != b"corrupted-parquet-bytes"
+    assert m_repaired["parquet_sha256"] == parse_mod._sha256_file(parquet_path)
+
+    # Reset baseline bytes after repair
+    good_parquet = parquet_path.read_bytes()
+    good_manifest = manifest_path.read_text(encoding="utf-8")
+
+    # 2) Simulate mid-write failure when writing manifest after parquet is updated -> must roll back parquet!
+    (raw_dir / "sdn.csv").write_text(
+        (raw_dir / "sdn.csv").read_text(encoding="utf-8").replace("HOANG, Minh Quang", "HOANG, Minh Quang V2"),
+        encoding="utf-8",
+    )
+
+    def fail_manifest_write(dest: Path, payload: dict) -> None:
+        raise OSError("simulated manifest write failure")
+
+    monkeypatch.setattr(parse_mod, "_atomic_write_json", fail_manifest_write)
+    with pytest.raises(OSError, match="simulated manifest write failure"):
+        build_snapshot(raw_dir=raw_dir, parquet_path=parquet_path, manifest_path=manifest_path)
+
+    # Parquet and manifest MUST remain in sync at the previous version
+    assert parquet_path.read_bytes() == good_parquet
+    assert manifest_path.read_text(encoding="utf-8") == good_manifest
+
+
+def test_parse_ofac_dob_ranges_and_un_alias_dobs_qualities_and_multi_nationalities(tmp_path: Path):
+    # OFAC CSV with DOB range and individual without nationality (only address country)
+    sdn_csv = tmp_path / "sdn.csv"
+    sdn_csv.write_text(
+        '2001,"RANGE, Test One","individual","SDGT",-0-,-0-,-0-,-0-,-0-,-0-,-0-,'
+        '"DOB 01 Jan 1977 to 31 Dec 1985; alt. DOB 1955 to 1957; alt. DOB circa 1979-1982."\n',
+        encoding="utf-8",
+    )
+    alt_csv = tmp_path / "alt.csv"
+    alt_csv.write_text('2001,1,"aka","RANGE, Alias",-0-\n', encoding="utf-8")
+    add_csv = tmp_path / "add.csv"
+    add_csv.write_text('2001,1,"Street","City","Syria",-0-\n', encoding="utf-8")
+
+    ofac_rows = parse_ofac_sdn(sdn_csv, alt_csv, add_csv)
+    assert len(ofac_rows) == 1
+    rec = ofac_rows[0]
+    assert rec["dob"] == "1977-01-01..1985-12-31; 1955..1957; 1979..1982"
+    # Individual nationality must NOT be fabricated from address country
+    assert rec["nationality"] is None
+    assert rec["address_countries"] == ["Syria"]
+
+    # UN XML with multi-VALUE nationality, BETWEEN DOB range, and alias DATE_OF_BIRTH + QUALITY
+    un_xml = tmp_path / "consolidated.xml"
+    un_xml.write_text(
+        """<?xml version="1.0" encoding="UTF-8"?>
+<CONSOLIDATED_LIST dateGenerated="2026-12-20T00:00:00Z">
+  <INDIVIDUALS>
+    <INDIVIDUAL>
+      <DATAID>700001</DATAID>
+      <FIRST_NAME>TEST</FIRST_NAME>
+      <SECOND_NAME>PERSON</SECOND_NAME>
+      <UN_LIST_TYPE>Al-Qaida</UN_LIST_TYPE>
+      <NATIONALITY>
+        <VALUE>Chad</VALUE>
+        <VALUE>Central African Republic</VALUE>
+        <VALUE>Congo</VALUE>
+      </NATIONALITY>
+      <INDIVIDUAL_DATE_OF_BIRTH>
+        <TYPE_OF_DATE>BETWEEN</TYPE_OF_DATE>
+        <FROM_YEAR>1959</FROM_YEAR>
+        <TO_YEAR>1965</TO_YEAR>
+      </INDIVIDUAL_DATE_OF_BIRTH>
+      <INDIVIDUAL_ALIAS>
+        <QUALITY>Good</QUALITY>
+        <ALIAS_NAME>Djamal Mostafa</ALIAS_NAME>
+        <DATE_OF_BIRTH>1979-12-31</DATE_OF_BIRTH>
+      </INDIVIDUAL_ALIAS>
+      <INDIVIDUAL_ALIAS>
+        <QUALITY>Good</QUALITY>
+        <ALIAS_NAME>Djamal Mostafa</ALIAS_NAME>
+        <DATE_OF_BIRTH>1982-06-10</DATE_OF_BIRTH>
+      </INDIVIDUAL_ALIAS>
+      <INDIVIDUAL_ALIAS>
+        <QUALITY>Low</QUALITY>
+        <ALIAS_NAME>Weak Alias</ALIAS_NAME>
+      </INDIVIDUAL_ALIAS>
+    </INDIVIDUAL>
+  </INDIVIDUALS>
+  <ENTITIES/>
+</CONSOLIDATED_LIST>
+""",
+        encoding="utf-8",
+    )
+    un_rows = parse_un_consolidated(un_xml)
+    assert len(un_rows) == 1
+    urec = un_rows[0]
+    assert urec["nationality"] == "Chad; Central African Republic; Congo"
+    assert urec["dob"] == "1959..1965"
+    assert urec["aliases"] == ["Djamal Mostafa", "Weak Alias"]
+    assert urec["alias_dobs"] == ["1979-12-31; 1982-06-10", ""]
+    assert urec["alias_qualities"] == ["good", "low"]

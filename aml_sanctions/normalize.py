@@ -3,13 +3,26 @@
 Rules:
 1. Map non-decomposable Latin letters first (Vietnamese ``đ``/``Đ`` -> ``d``,
    plus standard European Latin letters such as ``ł``, ``ø``, ``ß``).
-2. Unicode NFKD decomposition and strip combining diacritical marks (``Mn``).
-3. Lowercase, drop apostrophes in-word, replace remaining punctuation with
-   spaces, and collapse whitespace.
-4. For matching only, remove a small, documented list of honorifics and
-   corporate legal suffixes (including Vietnamese ``CONG TY``, ``TNHH``,
-   ``CO., LTD``, ``JSC``). Never return an empty result if stripping would
-   consume all tokens.
+2. Decompose Latin characters with NFKD and strip combining diacritical marks
+   (``Mn``); preserve non-Latin Unicode letters and digits (Arabic, Cyrillic,
+   CJK, etc.) under NFKC while stripping combining marks (such as Arabic
+   harakat) and tatweel. Expose a separate ASCII Latin key via
+   ``normalize_latin`` alongside the Unicode key.
+3. Lowercase, drop in-word apostrophes (including U+2018 ``‘`` and U+2019
+   ``’``), replace remaining punctuation with spaces, and collapse whitespace.
+4. For matching only, apply entity-type-aware affix stripping:
+   - ``individual``: strip unambiguous personal honorifics only; never strip
+     corporate legal suffixes (preserving personal tokens like ``Ag``, ``Sa``,
+     ``Co``, and initials like ``S. A.``).
+   - ``entity``: strip documented corporate legal phrases (including compound
+     Latin-American forms like ``S.A. DE C.V.`` and ``S. DE R.L. DE C.V.``
+     before shorter forms), single-token legal suffixes, and trailing 2-letter
+     / dotted legal suffixes when not adjacent to single-letter acronym tokens.
+   - ``vessel`` / ``aircraft``: preserve all tokens.
+   - ``None`` (unknown): strip unambiguous honorifics and unambiguous corporate
+     phrases/suffixes, while preserving ambiguous short tokens (``sa``, ``co``,
+     ``ag``, ``s a``, ``b v``, ``n v``).
+   Never return an empty result if stripping would consume all tokens.
 5. Tokenise and expose sorted token forms so token order (e.g., Vietnamese
    family-name-first vs Western given-name-first) does not affect matching.
 """
@@ -39,36 +52,56 @@ _SPECIAL_LATIN_MAP: dict[str, str] = {
 }
 _SPECIAL_LATIN_TABLE = str.maketrans(_SPECIAL_LATIN_MAP)
 
-_APOSTROPHE_RE = re.compile(r"['’`ʼ]")
-_NON_ALNUM_RE = re.compile(r"[^a-z0-9]+")
+_APOSTROPHE_RE = re.compile(r"['’‘`ʼ]")
+_ASCII_NON_ALNUM_RE = re.compile(r"[^a-z0-9]+")
+_ASCII_TOKEN_RE = re.compile(r"^[a-z0-9]+$")
+_LATIN_CHAR_THRESHOLD = 0x0370  # Basic Latin + Latin-1/Extended-A/B + IPA/Modifiers
+_LATIN_EXT_ADDITIONAL_LO = 0x1E00  # Vietnamese precomposed Latin Extended Additional
+_LATIN_EXT_ADDITIONAL_HI = 0x1EFF
 
-# Small, documented multi-word legal phrases stripped for matching only.
-# Ordered longest-first so compound Vietnamese/international forms match cleanly.
+# Unambiguous multi-word legal phrases stripped for entities (and unknown entity_type).
+# Ordered longest-first so compound forms (e.g. S.A. DE C.V.) match before shorter forms.
 MULTI_WORD_LEGAL_SUFFIXES: tuple[tuple[str, ...], ...] = (
     ("cong", "ty", "trach", "nhiem", "huu", "han"),
+    ("s", "de", "r", "l", "de", "c", "v"),
+    ("s", "a", "p", "i", "de", "c", "v"),
+    ("s", "a", "de", "c", "v"),
     ("cong", "ty", "co", "phan"),
     ("cong", "ty", "tnhh", "mtv"),
+    ("s", "a", "s", "e", "u"),
+    ("s", "de", "r", "l"),
+    ("s", "a", "r", "l"),
+    ("p", "j", "s", "c"),
     ("cong", "ty", "tnhh"),
-    ("cong", "ty"),
     ("limited", "liability", "company"),
     ("joint", "stock", "company"),
+    ("sa", "de", "cv"),
+    ("p", "l", "c"),
+    ("l", "l", "c"),
+    ("j", "s", "c"),
+    ("cong", "ty"),
     ("joint", "stock"),
     ("co", "phan"),
     ("tnhh", "mtv"),
     ("co", "ltd"),
     ("pte", "ltd"),
     ("sdn", "bhd"),
-    ("s", "a", "r", "l"),
-    ("p", "j", "s", "c"),
-    ("p", "l", "c"),
-    ("l", "l", "c"),
-    ("j", "s", "c"),
+)
+
+# Dotted corporate suffixes stripped ONLY for entity_type="entity", ONLY at the
+# trailing position, and ONLY when not immediately preceded by another 1-letter
+# acronym token (so M.A.T.S.A. is never corrupted while AVIANDINA S.A.C. strips cleanly).
+TRAILING_DOTTED_LEGAL_SUFFIXES: tuple[tuple[str, ...], ...] = (
+    ("s", "a", "s"),
+    ("s", "a", "c"),
+    ("s", "a", "l"),
+    ("s", "r", "l"),
     ("s", "a"),
     ("b", "v"),
     ("n", "v"),
 )
 
-# Unambiguous single-token corporate legal suffixes stripped anywhere for matching.
+# Unambiguous single-token corporate legal suffixes stripped for entities (and unknown type).
 LEGAL_SUFFIXES: frozenset[str] = frozenset(
     {
         "tnhh",
@@ -96,8 +129,8 @@ LEGAL_SUFFIXES: frozenset[str] = frozenset(
     }
 )
 
-# Short 2-letter legal suffixes stripped only when trailing (and not the sole token)
-# to avoid stripping personal name tokens such as "Co", "Sa", or "Ag" in names.
+# Short 2-letter legal suffixes stripped ONLY for entity_type="entity" at trailing
+# position (when >1 token remains and not preceded by a 1-letter acronym token).
 TRAILING_SHORT_LEGAL_SUFFIXES: frozenset[str] = frozenset(
     {
         "co",
@@ -131,26 +164,72 @@ HONORIFICS: frozenset[str] = frozenset(
 )
 
 
+def _is_latin_codepoint(cp: int) -> bool:
+    return cp < _LATIN_CHAR_THRESHOLD or (
+        _LATIN_EXT_ADDITIONAL_LO <= cp <= _LATIN_EXT_ADDITIONAL_HI
+    )
+
+
 def strip_diacritics(text: str) -> str:
-    """Fold Vietnamese ``đ``/``Đ`` (and similar Latin strokes) and strip NFKD marks."""
+    """Fold Vietnamese ``đ``/``Đ`` (and similar Latin strokes) and strip combining marks.
+
+    Latin characters are NFKD-decomposed so diacritics are stripped cleanly,
+    while non-Latin scripts (Arabic, Cyrillic, CJK, Hangul) are NFKC-normalised
+    with combining marks (``Mn``) and Arabic tatweel removed so original-script
+    characters remain intact.
+    """
     if not text:
         return ""
     folded = text.translate(_SPECIAL_LATIN_TABLE)
-    decomposed = unicodedata.normalize("NFKD", folded)
-    return "".join(ch for ch in decomposed if unicodedata.category(ch) != "Mn")
+    out: list[str] = []
+    for ch in folded:
+        if ch == "\u0640":  # Arabic tatweel
+            continue
+        cp = ord(ch)
+        if cp < 128:
+            out.append(ch)
+        elif _is_latin_codepoint(cp):
+            for dec in unicodedata.normalize("NFKD", ch):
+                if unicodedata.category(dec) != "Mn":
+                    out.append(dec)
+        else:
+            for norm_ch in unicodedata.normalize("NFKC", ch):
+                if unicodedata.category(norm_ch) != "Mn":
+                    out.append(norm_ch)
+    return "".join(out)
+
+
+def has_non_latin(text: str) -> bool:
+    """Return True if ``text`` contains any non-ASCII alphabetic character after diacritic folding."""
+    for ch in strip_diacritics(text):
+        if ord(ch) >= 128 and ch.isalpha():
+            return True
+    return False
 
 
 def normalize_basic(text: str) -> str:
-    """Normalise text without removing honorifics or legal suffixes."""
+    """Normalise text preserving Unicode letters & digits without removing affixes."""
     cleaned = strip_diacritics(text).lower()
     cleaned = _APOSTROPHE_RE.sub("", cleaned)
-    cleaned = _NON_ALNUM_RE.sub(" ", cleaned)
+    # Replace non-alphanumeric punctuation/symbols with spaces while keeping all Unicode letters/digits.
+    chars = [ch if ch.isalnum() else " " for ch in cleaned]
+    return " ".join("".join(chars).split())
+
+
+def normalize_basic_latin(text: str) -> str:
+    """Normalise text keeping only ASCII Latin letters and digits (no affix removal)."""
+    cleaned = strip_diacritics(text).lower()
+    cleaned = _APOSTROPHE_RE.sub("", cleaned)
+    cleaned = _ASCII_NON_ALNUM_RE.sub(" ", cleaned)
     return " ".join(cleaned.split())
 
 
-def _strip_multi_word_phrases(tokens: list[str]) -> list[str]:
+def _strip_multi_word_phrases(
+    tokens: list[str],
+    phrases: tuple[tuple[str, ...], ...],
+) -> list[str]:
     result = list(tokens)
-    for phrase in MULTI_WORD_LEGAL_SUFFIXES:
+    for phrase in phrases:
         plen = len(phrase)
         if len(result) < plen:
             continue
@@ -166,45 +245,140 @@ def _strip_multi_word_phrases(tokens: list[str]) -> list[str]:
     return result
 
 
-def strip_affixes_from_tokens(tokens: list[str]) -> list[str]:
-    """Remove documented honorifics and legal suffixes from a token list.
+def _strip_trailing_dotted_suffixes(tokens: list[str]) -> list[str]:
+    """Strip trailing dotted legal suffixes when not adjacent to another 1-letter acronym token."""
+    result = list(tokens)
+    changed = True
+    while changed and len(result) > 1:
+        changed = False
+        for phrase in TRAILING_DOTTED_LEGAL_SUFFIXES:
+            plen = len(phrase)
+            if len(result) <= plen:
+                continue
+            if tuple(result[-plen:]) == phrase:
+                prev_tok = result[-(plen + 1)]
+                # Do not strip if immediately preceded by a 1-letter acronym token (e.g. M.A.T.S.A.)
+                if len(prev_tok) == 1:
+                    continue
+                result = result[:-plen]
+                changed = True
+                break
+    return result
+
+
+def strip_affixes_from_tokens(
+    tokens: list[str],
+    *,
+    entity_type: str | None = None,
+) -> list[str]:
+    """Remove documented honorifics and/or legal suffixes according to ``entity_type``.
 
     If stripping would remove every token, the original tokens are preserved.
     """
     if not tokens:
         return []
 
-    filtered = _strip_multi_word_phrases(tokens)
+    etype = entity_type.strip().lower() if entity_type else None
+
+    if etype in ("vessel", "aircraft"):
+        return list(tokens)
+
+    if etype == "individual":
+        filtered = [tok for tok in tokens if tok not in HONORIFICS]
+        return filtered if filtered else list(tokens)
+
+    if etype == "entity":
+        filtered = _strip_multi_word_phrases(tokens, MULTI_WORD_LEGAL_SUFFIXES)
+        filtered = [tok for tok in filtered if tok not in LEGAL_SUFFIXES]
+        # Iteratively strip trailing dotted & short 2-letter legal suffixes with acronym guard
+        changed = True
+        while changed and len(filtered) > 1:
+            changed = False
+            before = len(filtered)
+            filtered = _strip_trailing_dotted_suffixes(filtered)
+            if len(filtered) != before:
+                changed = True
+                continue
+            if (
+                len(filtered) > 1
+                and filtered[-1] in TRAILING_SHORT_LEGAL_SUFFIXES
+                and len(filtered[-2]) > 1
+            ):
+                filtered.pop()
+                changed = True
+        return filtered if filtered else list(tokens)
+
+    # Unknown entity_type (None): strip unambiguous honorifics & unambiguous corporate suffixes,
+    # never ambiguous 2-letter trailing suffixes ("sa", "co", "ag", ...) or bare "s a"/"b v"/"n v".
+    filtered = _strip_multi_word_phrases(tokens, MULTI_WORD_LEGAL_SUFFIXES)
     filtered = [
         tok
         for tok in filtered
         if tok not in HONORIFICS and tok not in LEGAL_SUFFIXES
     ]
-    while len(filtered) > 1 and filtered[-1] in TRAILING_SHORT_LEGAL_SUFFIXES:
-        filtered.pop()
-
     return filtered if filtered else list(tokens)
 
 
-def tokenize(text: str, *, strip_affixes: bool = True) -> list[str]:
-    """Normalise ``text`` and split into tokens."""
+def tokenize(
+    text: str,
+    *,
+    strip_affixes: bool = True,
+    entity_type: str | None = None,
+) -> list[str]:
+    """Normalise ``text`` (preserving Unicode letters/digits) and split into tokens."""
     basic = normalize_basic(text)
     if not basic:
         return []
     tokens = basic.split(" ")
     if strip_affixes:
-        return strip_affixes_from_tokens(tokens)
+        return strip_affixes_from_tokens(tokens, entity_type=entity_type)
     return tokens
 
 
-def normalize_name(text: str, *, strip_affixes: bool = True) -> str:
+def tokenize_latin(
+    text: str,
+    *,
+    strip_affixes: bool = True,
+    entity_type: str | None = None,
+) -> list[str]:
+    """Normalise ``text`` into ASCII Latin tokens only."""
+    basic = normalize_basic_latin(text)
+    if not basic:
+        return []
+    tokens = basic.split(" ")
+    if strip_affixes:
+        return strip_affixes_from_tokens(tokens, entity_type=entity_type)
+    return tokens
+
+
+def normalize_name(
+    text: str,
+    *,
+    strip_affixes: bool = True,
+    entity_type: str | None = None,
+) -> str:
     """Normalise a personal, company, vessel, or aircraft name for matching."""
-    return " ".join(tokenize(text, strip_affixes=strip_affixes))
+    return " ".join(tokenize(text, strip_affixes=strip_affixes, entity_type=entity_type))
 
 
-def canonical_sorted_name(text: str, *, strip_affixes: bool = True) -> str:
+def normalize_latin(
+    text: str,
+    *,
+    strip_affixes: bool = True,
+    entity_type: str | None = None,
+) -> str:
+    """Return the ASCII Latin normalised key for ``text`` (empty for pure non-Latin scripts)."""
+    return " ".join(tokenize_latin(text, strip_affixes=strip_affixes, entity_type=entity_type))
+
+
+def canonical_sorted_name(
+    text: str,
+    *,
+    strip_affixes: bool = True,
+    entity_type: str | None = None,
+) -> str:
     """Return a token-order-invariant normalised form (tokens sorted alphabetically)."""
-    tokens = tokenize(text, strip_affixes=strip_affixes)
+    tokens = tokenize(text, strip_affixes=strip_affixes, entity_type=entity_type)
     if not tokens:
         return ""
     return " ".join(sorted(tokens))
@@ -239,12 +413,16 @@ _MONTH_MAP: dict[str, str] = {
 _DMY_RE = re.compile(r"\b(\d{1,2})\s+([A-Za-z]{3,9})\.?\s+(\d{4})\b")
 _MY_RE = re.compile(r"\b([A-Za-z]{3,9})\.?\s+(\d{4})\b")
 _ISO_DATE_RE = re.compile(r"\b(\d{4})-(\d{2})-(\d{2})\b")
+_ISO_YM_RE = re.compile(r"\b(1[89]\d{2}|20\d{2})-(0[1-9]|1[0-2])\b")
 _YEAR_RE = re.compile(r"\b(1[89]\d{2}|20\d{2})\b")
+_RANGE_TO_RE = re.compile(r"\s+(?:to|through|thru)\s+", re.IGNORECASE)
+_RANGE_BETWEEN_RE = re.compile(r"\bbetween\s+(.+?)\s+and\s+(.+)", re.IGNORECASE)
+_RANGE_DOTDOT_RE = re.compile(r"\s*\.\.\s*")
+_YEAR_RANGE_HYPHEN_RE = re.compile(r"\b(1[89]\d{2}|20\d{2})\s*[-–]\s*(1[89]\d{2}|20\d{2})\b")
 
 
-def normalize_date_text(raw: str) -> str | None:
-    """Normalise a date string into ``YYYY-MM-DD``, ``YYYY-MM``, or ``YYYY``."""
-    text = raw.strip()
+def _normalize_single_date(text: str) -> str | None:
+    text = text.strip()
     if not text:
         return None
     iso_m = _ISO_DATE_RE.search(text)
@@ -263,7 +441,46 @@ def normalize_date_text(raw: str) -> str | None:
         year = my_m.group(2)
         if month:
             return f"{year}-{month}"
+    iso_ym_m = _ISO_YM_RE.search(text)
+    if iso_ym_m:
+        return f"{iso_ym_m.group(1)}-{iso_ym_m.group(2)}"
     y_m = _YEAR_RE.search(text)
     if y_m:
         return y_m.group(1)
     return None
+
+
+def normalize_date_text(raw: str) -> str | None:
+    """Normalise a date or date range into ``YYYY-MM-DD``, ``YYYY-MM``, ``YYYY``, or ``start..end``."""
+    text = raw.strip()
+    if not text:
+        return None
+
+    if ".." in text:
+        parts = _RANGE_DOTDOT_RE.split(text, maxsplit=1)
+        if len(parts) == 2:
+            start = _normalize_single_date(parts[0])
+            end = _normalize_single_date(parts[1])
+            if start and end:
+                return f"{start}..{end}" if start != end else start
+
+    between_m = _RANGE_BETWEEN_RE.search(text)
+    if between_m:
+        start = _normalize_single_date(between_m.group(1))
+        end = _normalize_single_date(between_m.group(2))
+        if start and end:
+            return f"{start}..{end}" if start != end else start
+
+    to_parts = _RANGE_TO_RE.split(text, maxsplit=1)
+    if len(to_parts) == 2:
+        start = _normalize_single_date(to_parts[0])
+        end = _normalize_single_date(to_parts[1])
+        if start and end:
+            return f"{start}..{end}" if start != end else start
+
+    yr_m = _YEAR_RANGE_HYPHEN_RE.search(text)
+    if yr_m:
+        y1, y2 = yr_m.group(1), yr_m.group(2)
+        return f"{y1}..{y2}" if y1 != y2 else y1
+
+    return _normalize_single_date(text)

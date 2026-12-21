@@ -1,0 +1,6 @@
+# Minimal pinned dependencies for the daily sanctions snapshot refresh workflow.
+httpx==0.29.0
+pyarrow==26.0.1
+pytest==9.2.0
+PyYAML==6.0.4
+rapidfuzz==3.14.7

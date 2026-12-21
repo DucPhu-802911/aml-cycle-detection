@@ -7,15 +7,19 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: sanctions-refresh
   cancel-in-progress: false
 
 jobs:
-  refresh-sanctions:
+  build-and-verify:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      changed: ${{ steps.check-diff.outputs.changed }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -25,34 +29,95 @@ jobs:
         with:
           python-version: "3.12"
           cache: pip
+          cache-dependency-path: aml_sanctions/requirements-refresh.txt
 
-      - name: Install sanctions library dependencies
-        run: pip install --no-cache-dir -r api/requirements.txt httpx pyarrow
+      - name: Install pinned sanctions refresh dependencies
+        run: pip install -r aml_sanctions/requirements-refresh.txt
 
       - name: Fetch official OFAC SDN and UN consolidated lists
         run: python -m aml_sanctions.fetch
 
-      - name: Parse and validate counts within +-20% of previous snapshot
+      - name: Parse and validate snapshot using config/sanctions.yml thresholds
         run: |
           python -m aml_sanctions.parse \
             --validate-against-existing \
-            --max-count-drift 0.20 \
             --skip-if-unchanged
 
-      - name: Verify committed snapshot size under 5 MB
+      - name: Verify snapshot size under 5 MB and manifest SHA-256 consistency
         run: |
           python -c "
+          import hashlib, json
           from pathlib import Path
-          p = Path('data/sanctions/entries.parquet')
-          size = p.stat().st_size
+          pq = Path('data/sanctions/entries.parquet')
+          mf = Path('data/sanctions/manifest.json')
+          size = pq.stat().st_size
           assert size < 5 * 1024 * 1024, f'Snapshot too large: {size} bytes'
-          print(f'Snapshot size OK: {size:,} bytes')
+          manifest = json.loads(mf.read_text(encoding='utf-8'))
+          actual_sha = hashlib.sha256(pq.read_bytes()).hexdigest()
+          assert manifest['parquet_sha256'] == actual_sha, 'Manifest parquet_sha256 mismatch'
+          assert manifest['parquet_size_bytes'] == size, 'Manifest parquet_size_bytes mismatch'
+          print(f'Snapshot OK: {size:,} bytes, sha256={actual_sha[:12]}')
           "
 
-      - name: Commit updated snapshot only when content changed
+      - name: Run sanctions test suite against refreshed snapshot
+        run: pytest -q tests/test_sanctions_fetch.py tests/test_sanctions_normalize.py tests/test_sanctions_parse.py tests/test_sanctions_match.py tests/test_sanctions_eval.py
+
+      - name: Check whether snapshot content changed
+        id: check-diff
         run: |
           if git diff --quiet -- data/sanctions/entries.parquet data/sanctions/manifest.json; then
-            echo "Sanctions snapshot content unchanged; skipping commit."
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            echo "Sanctions snapshot content unchanged; skipping publish."
+          else
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Upload verified snapshot artifact
+        if: steps.check-diff.outputs.changed == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: sanctions-snapshot
+          path: |
+            data/sanctions/entries.parquet
+            data/sanctions/manifest.json
+          retention-days: 1
+
+  publish-snapshot:
+    needs: build-and-verify
+    if: needs.build-and-verify.outputs.changed == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Download verified snapshot artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: sanctions-snapshot
+          path: data/sanctions
+
+      - name: Re-verify Parquet size and manifest SHA-256 before committing
+        run: |
+          python3 -c "
+          import hashlib, json
+          from pathlib import Path
+          pq = Path('data/sanctions/entries.parquet')
+          mf = Path('data/sanctions/manifest.json')
+          size = pq.stat().st_size
+          assert size < 5 * 1024 * 1024, f'Snapshot too large: {size} bytes'
+          manifest = json.loads(mf.read_text(encoding='utf-8'))
+          actual_sha = hashlib.sha256(pq.read_bytes()).hexdigest()
+          assert manifest['parquet_sha256'] == actual_sha, 'Manifest parquet_sha256 mismatch'
+          assert manifest['parquet_size_bytes'] == size, 'Manifest parquet_size_bytes mismatch'
+          print(f'Publish verification OK: {size:,} bytes, sha256={actual_sha[:12]}')
+          "
+
+      - name: Commit and push updated snapshot
+        run: |
+          if git diff --quiet -- data/sanctions/entries.parquet data/sanctions/manifest.json; then
+            echo "No changes to commit."
             exit 0
           fi
           git config user.name "github-actions[bot]"

@@ -26,8 +26,8 @@ refresh_validation:
 
 matching:
   # Default similarity threshold in [0.0, 1.0]. Tuned strictly on dev split only
-  # (midpoint between max dev hard-negative 0.9237 and min dev typo positive 0.9473,
-  # biased slightly toward recall at 0.93) and frozen before measuring on test.
+  # (maximises dev F1 at 0.9592 with FPR 0.02 while rejecting exact-name DOB mismatches
+  # whose score drops from 1.00 to 0.92) and frozen before measuring on test.
   threshold: 0.93
   # Maximum hits returned per screen() call.
   max_hits: 10
@@ -45,8 +45,9 @@ matching:
     year_match_bonus: 0.02
     mismatch_penalty: 0.08
     year_tolerance: 1
-  # Pre-filtering (blocking) parameters to keep single-call latency well under 50 ms.
+  # Pre-filtering (blocking) parameters to keep single-call latency well under 50 ms
+  # while preserving high recall on short tokens and common prefixes (e.g. ^al).
   blocking:
-    max_candidates: 350
-    max_token_df: 4000
-    max_trigram_df: 6000
+    max_candidates: 600
+    max_token_df: 5000
+    max_trigram_df: 12000
