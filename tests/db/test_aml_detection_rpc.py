@@ -69,8 +69,11 @@ def test_list_active_tenants_excludes_disabled(env):
     t3 = _tenant(env, "gamma")
     env.sql.execute("update tenants set disabled_at = now() where id = %s", (t2,))
 
-    active = [str(r[0]) for r in env.rpc.execute("select id from aml_list_active_tenants()").fetchall()]
-    assert active == [t1, t3]
+    active = [str(r[0]) for r in env.rpc.execute("select id from aml_list_active_tenants(null, 1000)").fetchall()]
+    assert active == sorted([t1, t3])  # keyset order by id
+    first = active[0]
+    rest = [str(r[0]) for r in env.rpc.execute("select id from aml_list_active_tenants(%s, 1000)", (first,)).fetchall()]
+    assert rest == active[1:]
 
 
 def test_read_tenant_window_isolation_window_and_received_at_cut(env):
@@ -266,7 +269,7 @@ def test_record_detection_run_validations_and_role_isolation(env):
         with psycopg.connect(env.url, autocommit=True) as conn:
             conn.execute(f"set role {role}")
             with pytest.raises(psycopg.errors.InsufficientPrivilege):
-                conn.execute("select * from aml_list_active_tenants()")
+                conn.execute("select * from aml_list_active_tenants(null, 1000)")
             with pytest.raises(psycopg.errors.InsufficientPrivilege):
                 conn.execute("select * from aml_detection_runs")
             with pytest.raises(psycopg.errors.InsufficientPrivilege):

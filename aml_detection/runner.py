@@ -69,14 +69,15 @@ def read_tenant_window(
 
 def list_active_tenants(repo: Repo) -> list[str]:
     """Return active (non-disabled) tenant IDs via aml_list_active_tenants."""
-    rows = repo.call("aml_list_active_tenants", {}) or []
     tenant_ids: list[str] = []
-    for row in rows:
-        if isinstance(row, dict):
-            tenant_ids.append(str(row["id"]))
-        else:
-            tenant_ids.append(str(row))
-    return tenant_ids
+    after = None
+    while True:  # keyset pages: PostgREST returns at most 1000 rows per call
+        rows = repo.call("aml_list_active_tenants", {"p_after": after, "p_limit": 1000}) or []
+        page = [str(r["id"]) if isinstance(r, dict) else str(r) for r in rows]
+        tenant_ids.extend(page)
+        if len(page) < 1000:
+            return tenant_ids
+        after = page[-1]
 
 
 def _db_now(repo: Any) -> datetime:

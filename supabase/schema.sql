@@ -915,7 +915,7 @@ to service_role;
 -- Migration: 20261223_aml_detection.sql
 --
 -- Adds:
---   - aml_list_active_tenants(): active (non-disabled) tenant IDs for scheduled sweeps.
+--   - aml_list_active_tenants(p_after, p_limit): active tenant IDs for scheduled sweeps, keyset pages of <= 1000.
 --   - aml_read_tenant_window(...): point-in-time keyset-paged window read of a tenant's
 --     transactions (p_since <= ts <= p_until, received_at <= p_received_by), newest first,
 --     max 1000 rows per page, rejecting windows over 31 days and infinite timestamps.
@@ -971,7 +971,9 @@ create trigger trg_aml_detection_runs_no_truncate
 -- -----------------------------------------------------------------------------
 -- 2. Detection RPCs
 -- -----------------------------------------------------------------------------
-create or replace function public.aml_list_active_tenants()
+-- Keyset pages by id (PostgREST returns at most 1000 rows per call, so the sweep pages through).
+drop function if exists public.aml_list_active_tenants();
+create or replace function public.aml_list_active_tenants(p_after uuid, p_limit integer)
 returns table (id uuid)
 language sql
 stable
@@ -980,8 +982,9 @@ set search_path = pg_catalog, pg_temp
 as $$
   select t.id
   from public.tenants t
-  where t.disabled_at is null
-  order by t.created_at, t.id;
+  where t.disabled_at is null and (p_after is null or t.id > p_after)
+  order by t.id
+  limit least(greatest(coalesce(p_limit, 1000), 1), 1000);
 $$;
 
 create or replace function public.aml_read_tenant_window(
@@ -1120,12 +1123,12 @@ alter table public.aml_detection_runs enable row level security;
 revoke all on table public.aml_detection_runs from public, anon, authenticated, service_role;
 revoke all on sequence public.aml_detection_runs_id_seq from public, anon, authenticated, service_role;
 
-alter function public.aml_list_active_tenants() owner to aml_owner;
+alter function public.aml_list_active_tenants(uuid, integer) owner to aml_owner;
 alter function public.aml_read_tenant_window(uuid, timestamptz, timestamptz, timestamptz, timestamptz, uuid, integer) owner to aml_owner;
 alter function public.aml_record_detection_run(uuid, timestamptz, timestamptz, timestamptz, integer, integer, integer, integer, text, jsonb) owner to aml_owner;
 
 revoke all on function
-  public.aml_list_active_tenants(),
+  public.aml_list_active_tenants(uuid, integer),
   public.aml_read_tenant_window(uuid, timestamptz, timestamptz, timestamptz, timestamptz, uuid, integer),
   public.aml_record_detection_run(uuid, timestamptz, timestamptz, timestamptz, integer, integer, integer, integer, text, jsonb)
 from public, anon, authenticated, service_role;
@@ -1144,7 +1147,7 @@ revoke all on function public.aml_db_now() from public, anon, authenticated, ser
 
 grant execute on function
   public.aml_db_now(),
-  public.aml_list_active_tenants(),
+  public.aml_list_active_tenants(uuid, integer),
   public.aml_read_tenant_window(uuid, timestamptz, timestamptz, timestamptz, timestamptz, uuid, integer),
   public.aml_record_detection_run(uuid, timestamptz, timestamptz, timestamptz, integer, integer, integer, integer, text, jsonb)
 to service_role;

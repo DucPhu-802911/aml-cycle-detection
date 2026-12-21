@@ -194,3 +194,53 @@ def test_repo_error_tag_mapping_and_cli_smoke(monkeypatch, capsys):
     assert payload["tenants_processed"] == 1
     assert payload["total_detections"] == 1
     assert payload["total_alerts_created"] == 1
+
+
+def test_tenants_are_listed_across_pages():
+    """dot round 2 HIGH: with PostgREST's 1000-row cap, tenant 1001 must still be swept."""
+    from aml_detection.runner import list_active_tenants
+
+    ids = sorted(f"{i:08d}-0000-4000-8000-000000000000" for i in range(1001))
+
+    class Paged:
+        def call(self, fn, args):
+            assert fn == "aml_list_active_tenants"
+            after, limit = args["p_after"], args["p_limit"]
+            return [{"id": t} for t in ids if after is None or t > after][:limit]
+
+    assert list_active_tenants(Paged()) == ids
+
+
+def test_cycle_keys_are_unambiguous_when_ids_contain_commas():
+    from aml_detection.alerts import cycle_dedupe_key
+
+    assert cycle_dedupe_key(["a,b", "c"]) != cycle_dedupe_key(["a", "b,c"])
+    assert cycle_dedupe_key(["c", "a,b"]) == cycle_dedupe_key(["a,b", "c"])
+    assert cycle_dedupe_key(["x", "y"]) == "typology:cycle:x,y"
+
+
+def test_the_cli_runs_and_reports_as_of_when_it_is_omitted(monkeypatch, capsys):
+    import importlib.util
+    import json
+    from datetime import datetime, timezone
+    from pathlib import Path
+
+    spec = importlib.util.spec_from_file_location("run_detection_cli", Path(__file__).resolve().parents[1] / "scripts" / "run_detection.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    db_time = datetime(2026, 12, 1, 12, 0, tzinfo=timezone.utc)
+
+    class Repo:
+        def call(self, fn, args):
+            if fn == "aml_db_now":
+                return db_time
+            if fn == "aml_list_active_tenants":
+                return [{"id": "00000000-0000-4000-8000-000000000001"}] if args["p_after"] is None else []
+            if fn == "aml_read_tenant_window":
+                return []
+            return {"created": [], "existing": 0} if fn == "aml_upsert_alerts" else None
+
+    monkeypatch.setattr(mod, "get_repo", lambda: Repo())
+    mod.main([])
+    printed = capsys.readouterr().out
+    assert db_time.isoformat() in printed

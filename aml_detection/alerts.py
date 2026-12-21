@@ -22,7 +22,8 @@ def cycle_dedupe_key(tx_ids: tuple[str, ...] | list[str]) -> str:
     """Stable dedupe key for a cycle, derived solely from its sorted transaction external IDs."""
     sorted_ids = sorted(str(t) for t in tx_ids)
     key = f"typology:cycle:{','.join(sorted_ids)}"
-    if len(key) <= MAX_DEDUPE_KEY_LEN:
+    # Joining with commas is only unambiguous when no id contains one ("a,b"+"c" vs "a"+"b,c").
+    if len(key) <= MAX_DEDUPE_KEY_LEN and not any("," in t for t in sorted_ids):
         return key
     digest = hashlib.sha256(json.dumps(sorted_ids, separators=(",", ":")).encode("utf-8")).hexdigest()
     return f"typology:cycle:sha256:{digest}"

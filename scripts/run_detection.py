@@ -99,7 +99,8 @@ def main(argv: list[str] | None = None) -> int:
 
     had_error = any(s.get("status") != "ok" for s in summaries)
     output = {
-        "as_of": as_of.isoformat(),
+        # as_of came from the database clock when it was not given: report what the runs used.
+        "as_of": as_of.isoformat() if as_of is not None else (summaries[0].get("as_of") if summaries else None),
         "since_hours": config.since_hours if args.since_hours is None else args.since_hours,
         "tenants_processed": len(summaries),
         "total_rows_read": sum(int(s.get("rows_read", 0)) for s in summaries),
