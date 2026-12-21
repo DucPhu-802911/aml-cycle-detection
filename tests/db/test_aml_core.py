@@ -29,6 +29,7 @@ ENTRY_POINTS = (
     "aml_upsert_alerts(uuid, jsonb)",
     "aml_record_screening(uuid, uuid, jsonb)",
     "aml_screen_commit(uuid, uuid, jsonb, jsonb)",
+    "aml_read_batch_screening(uuid, uuid)",
     "aml_case_open(uuid, uuid, uuid[], text)",
     "aml_case_assign(uuid, uuid, uuid, uuid, integer)",
     "aml_case_note(uuid, uuid, uuid, text, integer)",

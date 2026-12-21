@@ -71,11 +71,20 @@ def list_versions(names_screened: int, hits_by_list: dict[str, int], manifest: d
 
 def screen_batch(repo: Repo, tenant_id: str, batch_id: str, rows: list[dict[str, Any]], inserted: set[str],
                  as_of: str) -> dict[str, Any]:
+    # Already screened (a replay, possibly after a snapshot refresh): report what was recorded, never a
+    # re-screen with another snapshot.
+    recorded = repo.call("aml_read_batch_screening", {"p_tenant_id": tenant_id, "p_batch_id": batch_id}) or []
+    if recorded:
+        return {"names_screened": max(int(r["names_screened"]) for r in recorded),
+                "hits": sum(int(r["hits"]) for r in recorded), "alerts_created": 0, "already_screened": True,
+                "list_versions": {r["list"]: r["version"] for r in recorded}}
     targets = [r for r in rows if r["external_id"] in inserted and r.get("counterparty_name")]
     s, manifest = snapshot()
+    # Screen each distinct name once (a batch often repeats counterparties), then fan hits out to rows.
+    hits_by_name = {name: s.screen(name) for name in {r["counterparty_name"] for r in targets}}
     alerts, hits_by_list = [], {}
     for r in targets:
-        for h in s.screen(r["counterparty_name"]):
+        for h in hits_by_name[r["counterparty_name"]]:
             hits_by_list[h.list] = hits_by_list.get(h.list, 0) + 1
             alerts.append({
                 "source": "sanctions",

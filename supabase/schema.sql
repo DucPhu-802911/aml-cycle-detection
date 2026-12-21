@@ -1200,6 +1200,26 @@ begin
 end;
 $$;
 
+-- What screened a batch, as recorded: a replay reports this instead of re-screening.
+create or replace function public.aml_read_batch_screening(p_tenant_id uuid, p_batch_id uuid)
+returns table (list text, version text, names_screened integer, hits integer, screened_at timestamptz)
+language sql
+stable
+security definer
+set search_path = pg_catalog, pg_temp
+as $$
+  select v.list, v.version, s.names_screened, s.hits, s.screened_at
+  from public.batch_screenings s
+  join public.sanctions_list_versions v on v.id = s.list_version_id
+  join public.tenants t on t.id = s.tenant_id and t.disabled_at is null
+  where s.batch_id = p_batch_id and s.tenant_id = p_tenant_id
+  order by v.list;
+$$;
+
+alter function public.aml_read_batch_screening(uuid, uuid) owner to aml_owner;
+revoke all on function public.aml_read_batch_screening(uuid, uuid) from public, anon, authenticated, service_role;
+grant execute on function public.aml_read_batch_screening(uuid, uuid) to service_role;
+
 alter function public.aml_screen_commit(uuid, uuid, jsonb, jsonb) owner to aml_owner;
 revoke all on function public.aml_screen_commit(uuid, uuid, jsonb, jsonb) from public, anon, authenticated, service_role;
 grant execute on function public.aml_screen_commit(uuid, uuid, jsonb, jsonb) to service_role;

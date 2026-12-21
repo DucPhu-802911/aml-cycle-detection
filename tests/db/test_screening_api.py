@@ -167,3 +167,44 @@ def test_the_matcher_and_its_versions_reload_together_when_the_snapshot_changes(
     s2, m2 = screening.snapshot()
     assert s2 is not s1 and m2["snapshot_id"] == m1["snapshot_id"]
     screening.reset_screener()
+
+
+# -- review round 1 (Gemini) -----------------------------------------------------------------------
+def test_a_replay_reports_the_recorded_screening_and_never_rescreens(svc, listed_name, monkeypatch):
+    client, admin, key = svc
+    rows, idem = [_tx("RR1", listed_name)], str(uuid.uuid4())
+    first = _post(client, key, rows, idem).json()["sanctions"]
+    calls = []
+    real = screening.snapshot
+
+    def counting():
+        calls.append(1)
+        return real()
+
+    monkeypatch.setattr(screening, "snapshot", counting)
+    again = _post(client, key, rows, idem).json()["sanctions"]
+    assert calls == [] and again["already_screened"] and again["list_versions"] == first["list_versions"]
+    assert again["hits"] == first["hits"]
+
+
+def test_repeated_counterparties_are_screened_once(svc, monkeypatch):
+    client, admin, key = svc
+    s, _ = screening.snapshot()
+    seen = []
+    real_screen = type(s).screen
+
+    def counting(self, name, *a, **k):
+        seen.append(name)
+        return real_screen(self, name, *a, **k)
+
+    monkeypatch.setattr(type(s), "screen", counting)
+    rows = [_tx(f"P{i}", "Cong ty TNHH Banh Mi Ngon") for i in range(50)]
+    assert _post(client, key, rows).status_code == 201
+    assert seen == ["Cong ty TNHH Banh Mi Ngon"]
+
+
+def test_the_container_image_ships_the_sanctions_library_and_snapshot():
+    from pathlib import Path
+    docker = (Path(__file__).resolve().parents[2] / "Dockerfile").read_text(encoding="utf-8")
+    for needed in ("aml_sanctions", "config/sanctions.yml", "data/sanctions/entries.parquet"):
+        assert needed in docker, needed
