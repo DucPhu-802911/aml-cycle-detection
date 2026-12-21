@@ -1,0 +1,158 @@
+"""Data access for the monitoring service: the SECURITY DEFINER functions of supabase/migrations.
+
+Two interchangeable backends:
+- ``PostgrestRepo`` calls the functions through Supabase PostgREST with the service-role key
+  (production, on Render). It needs ``AML_SUPABASE_URL`` and ``AML_SUPABASE_SERVICE_ROLE_KEY``.
+- ``PsycopgRepo`` calls the same functions over a direct connection that switches to the
+  ``service_role`` role, which gives it the same privileges. Tests and local runs use it.
+
+Database errors carry a tag ([AML_VALIDATION], [AML_CONFLICT], ...) that maps to an HTTP status.
+"""
+from __future__ import annotations
+
+import json
+import os
+from decimal import Decimal
+import re
+import threading
+from datetime import datetime
+from typing import Any, Protocol
+
+_TAG_STATUS = {
+    "AML_VALIDATION": 422,
+    "AML_CONFLICT": 409,
+    "AML_FORBIDDEN": 403,
+    "AML_NOT_FOUND": 404,
+}
+_TAG_RE = re.compile(r"\[(AML_[A-Z_]+)\]\s*(.*)", re.S)
+
+
+class RepoError(Exception):
+    """A tagged database error, or an unavailable backend (status 503)."""
+
+    def __init__(self, status: int, message: str, tag: str | None = None):
+        super().__init__(message)
+        self.status = status
+        self.message = message
+        self.tag = tag
+
+
+def _from_db_message(message: str) -> RepoError:
+    m = _TAG_RE.search(message or "")
+    if m and m.group(1) in _TAG_STATUS:
+        return RepoError(_TAG_STATUS[m.group(1)], m.group(2).strip().splitlines()[0], m.group(1))
+    return RepoError(503, "The monitoring database rejected the request.")
+
+
+class Repo(Protocol):
+    def call(self, fn: str, args: dict[str, Any]) -> Any: ...
+
+
+def _jsonable(value: Any) -> Any:
+    if isinstance(value, datetime):
+        return value.isoformat()
+    return value
+
+
+class PostgrestRepo:
+    def __init__(self, url: str, service_key: str, timeout_s: float = 20.0):
+        import httpx
+
+        self._base = url.rstrip("/") + "/rest/v1/rpc/"
+        self._client = httpx.Client(
+            timeout=timeout_s,
+            headers={"apikey": service_key, "Authorization": f"Bearer {service_key}", "Content-Type": "application/json"},
+        )
+
+    def call(self, fn: str, args: dict[str, Any]) -> Any:
+        import httpx
+
+        try:
+            resp = self._client.post(self._base + fn, content=json.dumps({k: _jsonable(v) for k, v in args.items()}))
+        except httpx.HTTPError as exc:
+            raise RepoError(503, f"Monitoring database unreachable: {type(exc).__name__}") from exc
+        if resp.status_code >= 400:
+            try:
+                body = resp.json()
+                message = str(body.get("message") or body)
+            except ValueError:
+                message = resp.text
+            raise _from_db_message(message)
+        # Exact decimals (amounts), as psycopg returns them: never floats.
+        return json.loads(resp.text, parse_float=Decimal) if resp.content else None
+
+
+class PsycopgRepo:
+    """Same functions over a direct connection, executed as service_role (tests, local runs)."""
+
+    def __init__(self, dsn: str):
+        import psycopg
+
+        try:
+            self._conn = psycopg.connect(dsn, autocommit=True, connect_timeout=10)
+            self._conn.execute("set role service_role")
+        except psycopg.Error as exc:
+            raise RepoError(503, "Monitoring database unreachable.") from exc
+        self._lock = threading.Lock()
+
+    def call(self, fn: str, args: dict[str, Any]) -> Any:
+        import psycopg
+        from psycopg import sql
+        from psycopg.types.json import Jsonb
+
+        if not re.fullmatch(r"aml_[a-z_]+", fn):
+            raise ValueError(f"not an AML function: {fn}")
+        params = {k: (Jsonb(v) if isinstance(v, (dict, list)) and not _is_text_array(k) else v) for k, v in args.items()}
+        named = sql.SQL(", ").join(
+            sql.SQL("{} => {}").format(sql.Identifier(k), sql.Placeholder(k)) for k in params
+        )
+        query = sql.SQL("select * from {}({})").format(sql.Identifier(fn), named)
+        with self._lock:
+            try:
+                cur = self._conn.execute(query, params)
+                cols = [c.name for c in cur.description] if cur.description else []
+                rows = cur.fetchall() if cur.description else []
+            except psycopg.Error as exc:
+                raise _from_db_message(str(exc)) from exc
+        # Mirror PostgREST: a scalar function returns its value, a set-returning one a list of objects.
+        if len(cols) == 1 and cols[0] == fn:
+            return rows[0][0] if rows else None
+        return [dict(zip(cols, r)) for r in rows]
+
+    def close(self) -> None:
+        self._conn.close()
+
+
+_TEXT_ARRAY_ARGS = {"p_accounts"}
+
+
+def _is_text_array(name: str) -> bool:
+    return name in _TEXT_ARRAY_ARGS
+
+
+_REPO: Repo | None = None
+_REPO_LOCK = threading.Lock()
+
+
+def get_repo() -> Repo:
+    """The process-wide repository, built from the environment on first use."""
+    global _REPO
+    with _REPO_LOCK:
+        if _REPO is None:
+            url = os.environ.get("AML_SUPABASE_URL", "").strip()
+            key = os.environ.get("AML_SUPABASE_SERVICE_ROLE_KEY", "").strip()
+            dsn = os.environ.get("AML_DATABASE_URL", "").strip()
+            if url and key:
+                _REPO = PostgrestRepo(url, key)
+            elif dsn:
+                _REPO = PsycopgRepo(dsn)
+            else:
+                raise RepoError(503, "The monitoring service is not configured (no database).")
+        return _REPO
+
+
+def set_repo(repo: Repo | None) -> None:
+    """Install a repository (tests) or reset to the environment default (None)."""
+    global _REPO
+    with _REPO_LOCK:
+        _REPO = repo
