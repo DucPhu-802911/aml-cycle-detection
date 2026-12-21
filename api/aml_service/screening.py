@@ -40,7 +40,7 @@ def snapshot():
     The manifest is the one embedded in that file, so the versions recorded for a batch always describe
     the data the matcher used. When the file is replaced (daily refresh), both are reloaded together.
     """
-    from aml_sanctions.match import SanctionsScreener, snapshot_manifest
+    from aml_sanctions.match import SanctionsScreener, SnapshotIntegrityError, snapshot_manifest
 
     path = _snapshot_path()
     st = path.stat()
@@ -53,7 +53,16 @@ def snapshot():
             try:
                 copy = Path(tmp_dir) / path.name
                 shutil.copyfile(path, copy)
-                manifest = snapshot_manifest(copy) or json.loads(MANIFEST_PATH.read_text(encoding="utf-8"))
+                manifest = snapshot_manifest(copy)
+                if manifest is None:
+                    # Older snapshot without an embedded manifest: the copy must be the file manifest.json
+                    # describes, or the versions recorded for a batch would not describe the data used.
+                    manifest = json.loads(MANIFEST_PATH.read_text(encoding="utf-8"))
+                    actual = hashlib.sha256(copy.read_bytes()).hexdigest()
+                    if manifest.get("parquet_sha256") != actual:
+                        raise SnapshotIntegrityError(
+                            f"{path.name} (sha256 {actual[:12]}) does not match manifest.json; "
+                            "the snapshot is mid-update or damaged")
                 loaded = SanctionsScreener.from_parquet(copy)
             finally:
                 shutil.rmtree(tmp_dir, ignore_errors=True)

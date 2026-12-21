@@ -303,3 +303,47 @@ def test_an_internal_4xx_after_storage_is_a_503_naming_the_batch(svc, monkeypatc
     detail = r.json()["detail"]
     assert detail["unfinished"] == [step] and detail["batch_id"] and "replay" in detail["message"]
     assert admin.execute("select count(*) from transactions where external_id = %s", (f"E-{step}",)).fetchone()[0] == 1
+
+
+# -- review round 3 (Gemini) -----------------------------------------------------------------------
+def test_a_snapshot_without_embedded_manifest_must_match_manifest_json(monkeypatch, tmp_path):
+    import aml_sanctions.match as match
+    from aml_sanctions.config import DEFAULT_PARQUET_PATH
+    import shutil
+
+    live = tmp_path / "entries.parquet"
+    shutil.copy(DEFAULT_PARQUET_PATH, live)
+    stale = tmp_path / "manifest.json"
+    stale.write_text(json.dumps({"parquet_sha256": "0" * 64, "versions": {}}), encoding="utf-8")
+    monkeypatch.setattr(match, "snapshot_manifest", lambda path: None)
+    monkeypatch.setattr(screening, "_snapshot_path", lambda: live)
+    monkeypatch.setattr(screening, "MANIFEST_PATH", stale)
+    screening.reset_screener()
+    try:
+        with pytest.raises(match.SnapshotIntegrityError):
+            screening.snapshot()
+    finally:
+        screening.reset_screener()
+
+
+def test_a_5000_distinct_name_batch_screens_within_the_request_budget():
+    """Largest valid batch (MAX_BATCH_ROWS) with no repeated counterparty: about 23 s locally after pruning."""
+    import random
+    import time
+
+    screening.reset_screener()
+    s, _ = screening.snapshot()
+    rng = random.Random(5)
+    first = ["Nguyen", "Tran", "Le", "Pham", "Hoang", "Cong ty", "Smith", "Global", "Trading", "Mohammed", "Ivan", "Li"]
+    mid = ["Van", "Thi", "Minh", "Logistics", "Holdings", "Petro", "Ahmad", "Wei", "Alexei", "Export", "Bank", "Group"]
+    names = list(dict.fromkeys(f"{rng.choice(first)} {rng.choice(mid)} {rng.choice(mid)} {i}" for i in range(5000)))
+    assert len(names) == 5000
+    started = time.perf_counter()
+    for n in names:
+        screening._screen_cached(s, n)
+    assert time.perf_counter() - started < 90
+    started = time.perf_counter()
+    for n in names:  # the same counterparties in a later batch come from the cache
+        screening._screen_cached(s, n)
+    assert time.perf_counter() - started < 1
+    screening.reset_screener()
