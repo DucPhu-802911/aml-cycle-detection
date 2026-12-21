@@ -170,3 +170,23 @@ def test_postgrest_repo_serializes_uuids_and_uuid_lists():
     t, a = uuid.uuid4(), uuid.uuid4()
     repo.call("aml_case_open", {"p_tenant_id": t, "p_alert_ids": [a], "p_amount": Decimal("1.5"), "p_title": "x"})
     assert seen == {"p_tenant_id": str(t), "p_alert_ids": [str(a)], "p_amount": "1.5", "p_title": "x"}
+
+
+def test_a_case_with_more_than_1000_transactions_still_loads(env):
+    """dot round 2 HIGH: the transaction read takes 1,000 ids per call; a bigger case must still load."""
+    client, admin, tenant, _, users, _, _ = env
+    from api.aml_service.repo import get_repo
+    repo = get_repo()
+    ts = (datetime.now(timezone.utc) - timedelta(hours=2)).replace(microsecond=0).isoformat()
+    rows = [{"external_id": f"BIG{i:05d}", "ts": ts, "from_account": "ACC-9", "to_account": f"Q{i}", "amount": "10",
+             "currency": "VND", "payment_format": "ACH"} for i in range(1200)]
+    b = repo.call("aml_ingest_batch", {"p_tenant_id": tenant, "p_idempotency_key": str(uuid.uuid4()),
+                                       "p_payload_sha256": payload_sha256(rows), "p_source": "api", "p_rows": rows})
+    as_of = repo.call("aml_batch_received_at", {"p_tenant_id": tenant, "p_batch_id": b["batch_id"]}).isoformat()
+    alert = repo.call("aml_upsert_alerts", {"p_tenant_id": tenant, "p_alerts": [{
+        "source": "typology", "dedupe_key": "fan_out:ACC-9:big", "severity": "high", "account": "ACC-9",
+        "tx_external_ids": [r["external_id"] for r in rows], "reasons": ["fan_out"], "as_of": as_of}]})["created"][0]
+    case = client.post(f"/api/v1/tenants/{tenant}/cases", headers=_h("analyst"), json={"alert_ids": [str(alert)], "title": "big"}).json()["case_id"]
+    detail = client.get(f"/api/v1/tenants/{tenant}/cases/{case}", headers=_h("analyst"))
+    assert detail.status_code == 200 and len(detail.json()["transactions"]) == 1200
+    assert client.get(f"/api/v1/tenants/{tenant}/cases/{case}/str-draft?format=md", headers=_h("analyst")).status_code == 200

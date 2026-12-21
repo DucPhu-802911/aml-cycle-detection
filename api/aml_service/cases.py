@@ -146,7 +146,11 @@ def get_case(tenant_id: uuid.UUID, case_id: uuid.UUID, authorization: str | None
     _member(authorization, tenant_id)
     detail = _case_detail(tenant_id, case_id)
     ids = sorted({x for a in detail["alerts"] for x in (a.get("tx_external_ids") or [])})
-    detail["transactions"] = _call("aml_read_transactions", {"p_tenant_id": tenant_id, "p_external_ids": ids}) if ids else []
+    # A case may reference any number of transactions; the read takes at most 1,000 ids per call.
+    txs: list[dict[str, Any]] = []
+    for i in range(0, len(ids), 1000):
+        txs.extend(_call("aml_read_transactions", {"p_tenant_id": tenant_id, "p_external_ids": ids[i:i + 1000]}) or [])
+    detail["transactions"] = sorted(txs, key=lambda t: (str(t["ts"]), t["external_id"]))
     return _jsonable(detail)
 
 
