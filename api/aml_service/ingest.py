@@ -464,19 +464,18 @@ def ingest(repo: Repo, tenant_id: str, idempotency_key: str, source: str, raw_ro
     })
     batch_id = str(stored["batch_id"])
     inserted = set(stored.get("inserted") or [])
-    from .repo import RepoError
     from .screening import screen_batch
 
     # The two post-storage steps run independently: a model failure never skips screening, and the
-    # reverse. A failed step gets a 503 that names it; replaying the request completes it, idempotently.
+    # reverse. Once the batch is stored, any failure of either step (including a 4xx from an internal
+    # RPC) is reported as a 503 that names the batch and the unfinished steps; replaying the request
+    # completes them, idempotently. The caller's input was already accepted, so it is never blamed.
     unfinished: list[str] = []
     first_error: Exception | None = None
     scoring: dict[str, Any] = {}
     try:
         scoring = score_and_alert(repo, tenant_id, batch_id, rows, inserted, tz)
     except Exception as exc:  # noqa: BLE001
-        if isinstance(exc, (RepoError, IngestError)) and getattr(exc, "status", 503) not in (503, 500):
-            raise
         unfinished.append("model_scoring")
         first_error = first_error or exc
     sanctions: dict[str, Any] = {}
@@ -485,8 +484,6 @@ def ingest(repo: Repo, tenant_id: str, idempotency_key: str, source: str, raw_ro
         received_at = received_at.isoformat() if isinstance(received_at, datetime) else str(received_at)
         sanctions = screen_batch(repo, tenant_id, batch_id, rows, inserted, received_at)
     except Exception as exc:  # noqa: BLE001
-        if isinstance(exc, RepoError) and exc.status != 503:
-            raise
         unfinished.append("sanctions_screening")
         first_error = first_error or exc
     if unfinished:

@@ -208,3 +208,98 @@ def test_the_container_image_ships_the_sanctions_library_and_snapshot():
     docker = (Path(__file__).resolve().parents[2] / "Dockerfile").read_text(encoding="utf-8")
     for needed in ("aml_sanctions", "config/sanctions.yml", "data/sanctions/entries.parquet"):
         assert needed in docker, needed
+
+
+# -- review round 2 (dot) --------------------------------------------------------------------------
+def test_a_snapshot_replaced_between_reads_never_pairs_data_b_with_versions_a(monkeypatch, tmp_path):
+    """The refresh swaps the live file right after the manifest is read: data and versions stay from A."""
+    import shutil
+    import aml_sanctions.match as match
+    pq = pytest.importorskip("pyarrow.parquet")
+    from aml_sanctions.config import DEFAULT_PARQUET_PATH
+
+    live = tmp_path / "entries.parquet"
+    shutil.copy(DEFAULT_PARQUET_PATH, live)
+    table_a = pq.read_table(live)
+    manifest_a = match.snapshot_manifest(live)
+    small = table_a.slice(0, 10)
+    manifest_b = {**manifest_a, "snapshot_id": "B", "total_entries": 10}
+    meta = dict(small.schema.metadata or {})
+    meta[b"aml_sanctions_manifest"] = json.dumps(manifest_b).encode()
+    b_file = tmp_path / "b.parquet"
+    pq.write_table(small.replace_schema_metadata(meta), b_file)
+
+    real = match.snapshot_manifest
+    swapped = []
+
+    def manifest_then_swap(path):
+        out = real(path)
+        if not swapped:
+            shutil.copyfile(b_file, live)  # the refresh lands between the two reads
+            swapped.append(1)
+        return out
+
+    monkeypatch.setattr(match, "snapshot_manifest", manifest_then_swap)
+    monkeypatch.setattr(screening, "_snapshot_path", lambda: live)
+    screening.reset_screener()
+    try:
+        s, m = screening.snapshot()
+        assert swapped and m["snapshot_id"] == manifest_a["snapshot_id"]
+        assert s.entry_count == manifest_a["total_entries"] == table_a.num_rows
+    finally:
+        screening.reset_screener()
+
+
+def test_an_alias_only_ofac_update_is_a_new_list_version():
+    base = {"raw_file_sha256": {"sdn.csv": "a" * 64, "alt.csv": "b" * 64, "add.csv": "c" * 64, "consolidated.xml": "d" * 64}}
+    alias_only = {"raw_file_sha256": {**base["raw_file_sha256"], "alt.csv": "e" * 64}}
+    assert screening.list_content_sha256(base, "OFAC_SDN") != screening.list_content_sha256(alias_only, "OFAC_SDN")
+    assert screening.list_content_sha256(base, "UN") == screening.list_content_sha256(alias_only, "UN") == "d" * 64
+    assert len(screening.list_content_sha256(base, "OFAC_SDN")) == 64
+
+
+def test_a_request_that_loses_the_screening_race_reports_the_winners_record(svc, listed_name, monkeypatch):
+    client, admin, key = svc
+    first = _post(client, key, [_tx("RACE1", listed_name)]).json()
+    batch = first["batch_id"]
+    tenant = str(admin.execute("select tenant_id from ingest_batches where id = %s", (batch,)).fetchone()[0])
+    as_of = admin.execute("select created_at from ingest_batches where id = %s", (batch,)).fetchone()[0].isoformat()
+
+    from api.aml_service.repo import get_repo
+    real_repo = get_repo()
+    reads = []
+
+    class StaleFirstRead:  # this request read "not screened yet" before the winner committed
+        def call(self, fn, args):
+            if fn == "aml_read_batch_screening" and not reads:
+                reads.append(1)
+                return []
+            return real_repo.call(fn, args)
+
+    class NoHits:
+        def screen(self, name):
+            return []
+
+    _, manifest = screening.snapshot()
+    monkeypatch.setattr(screening, "snapshot", lambda: (NoHits(), {**manifest, "versions": {"OFAC_SDN": "X", "UN": "Y"}}))
+    loser = screening.screen_batch(StaleFirstRead(), tenant, batch, [_tx("RACE1", listed_name)], {"RACE1"}, as_of)
+    assert loser["already_screened"] and loser["hits"] == first["sanctions"]["hits"] >= 1
+    assert loser["list_versions"] == first["sanctions"]["list_versions"]
+
+
+@pytest.mark.parametrize("step", ["model_scoring", "sanctions_screening"])
+def test_an_internal_4xx_after_storage_is_a_503_naming_the_batch(svc, monkeypatch, step):
+    from api.aml_service import ingest
+    from api.aml_service.repo import RepoError
+    client, admin, key = svc
+
+    def fail(*a, **k):
+        raise RepoError(422, "[AML_VALIDATION] internal payload rejected")
+
+    monkeypatch.setattr(ingest if step == "model_scoring" else screening,
+                        "score_and_alert" if step == "model_scoring" else "screen_batch", fail)
+    r = _post(client, key, [_tx(f"E-{step}", "Cong ty TNHH Banh Mi Ngon")])
+    assert r.status_code == 503, r.text
+    detail = r.json()["detail"]
+    assert detail["unfinished"] == [step] and detail["batch_id"] and "replay" in detail["message"]
+    assert admin.execute("select count(*) from transactions where external_id = %s", (f"E-{step}",)).fetchone()[0] == 1

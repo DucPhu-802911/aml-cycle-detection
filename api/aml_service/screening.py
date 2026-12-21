@@ -9,7 +9,10 @@ and completed by replaying the batch.
 """
 from __future__ import annotations
 
+import hashlib
 import json
+import shutil
+import tempfile
 import threading
 from pathlib import Path
 from typing import Any
@@ -18,7 +21,9 @@ from .repo import Repo
 
 ROOT = Path(__file__).resolve().parents[2]
 MANIFEST_PATH = ROOT / "data" / "sanctions" / "manifest.json"
-_RAW_FILE = {"OFAC_SDN": "sdn.csv", "UN": "consolidated.xml"}
+# Every raw source a list is built from: OFAC SDN aliases and addresses come from alt.csv and add.csv,
+# so an alias-only update must give a new version identity.
+_RAW_FILES = {"OFAC_SDN": ("sdn.csv", "alt.csv", "add.csv"), "UN": ("consolidated.xml",)}
 _lock = threading.Lock()
 _state: dict[str, Any] = {}  # {"key": (path, mtime_ns, size), "screener": ..., "manifest": ...}
 
@@ -42,8 +47,17 @@ def snapshot():
     key = (str(path), st.st_mtime_ns, st.st_size)
     with _lock:
         if _state.get("key") != key:
-            manifest = snapshot_manifest(path) or json.loads(MANIFEST_PATH.read_text(encoding="utf-8"))
-            _state.update(key=key, screener=SanctionsScreener.from_parquet(path), manifest=manifest)
+            # Copy the file once and read data and embedded manifest from that private copy: a refresh
+            # that replaces the live file between two reads cannot pair data B with versions A.
+            tmp_dir = tempfile.mkdtemp(prefix="aml_sanctions_")
+            try:
+                copy = Path(tmp_dir) / path.name
+                shutil.copyfile(path, copy)
+                manifest = snapshot_manifest(copy) or json.loads(MANIFEST_PATH.read_text(encoding="utf-8"))
+                loaded = SanctionsScreener.from_parquet(copy)
+            finally:
+                shutil.rmtree(tmp_dir, ignore_errors=True)
+            _state.update(key=key, screener=loaded, manifest=manifest)
         return _state["screener"], _state["manifest"]
 
 
@@ -56,12 +70,22 @@ def reset_screener() -> None:
         _state.clear()
 
 
+def list_content_sha256(manifest: dict[str, Any], lst: str) -> str:
+    """Identity of one list's content: the SHA-256 of its single raw file, or of every raw file it is built from."""
+    files = _RAW_FILES[lst]
+    hashes = manifest["raw_file_sha256"]
+    if len(files) == 1:
+        return hashes[files[0]]
+    joined = "\n".join(f"{name}:{hashes[name]}" for name in files if name in hashes)
+    return hashlib.sha256(joined.encode("utf-8")).hexdigest()
+
+
 def list_versions(names_screened: int, hits_by_list: dict[str, int], manifest: dict[str, Any] | None = None) -> list[dict[str, Any]]:
     m = manifest if manifest is not None else snapshot()[1]
     return [{
         "list": lst,
         "version": m["versions"][lst],
-        "sha256": m["raw_file_sha256"][_RAW_FILE[lst]],
+        "sha256": list_content_sha256(m, lst),
         "entry_count": m["counts_by_list"][lst],
         "fetched_at": m["built_at"],
         "names_screened": names_screened,
@@ -69,15 +93,22 @@ def list_versions(names_screened: int, hits_by_list: dict[str, int], manifest: d
     } for lst in ("OFAC_SDN", "UN")]
 
 
+def _recorded(repo: Repo, tenant_id: str, batch_id: str) -> dict[str, Any] | None:
+    rows = repo.call("aml_read_batch_screening", {"p_tenant_id": tenant_id, "p_batch_id": batch_id}) or []
+    if not rows:
+        return None
+    return {"names_screened": max(int(r["names_screened"]) for r in rows),
+            "hits": sum(int(r["hits"]) for r in rows), "alerts_created": 0, "already_screened": True,
+            "list_versions": {r["list"]: r["version"] for r in rows}}
+
+
 def screen_batch(repo: Repo, tenant_id: str, batch_id: str, rows: list[dict[str, Any]], inserted: set[str],
                  as_of: str) -> dict[str, Any]:
     # Already screened (a replay, possibly after a snapshot refresh): report what was recorded, never a
     # re-screen with another snapshot.
-    recorded = repo.call("aml_read_batch_screening", {"p_tenant_id": tenant_id, "p_batch_id": batch_id}) or []
-    if recorded:
-        return {"names_screened": max(int(r["names_screened"]) for r in recorded),
-                "hits": sum(int(r["hits"]) for r in recorded), "alerts_created": 0, "already_screened": True,
-                "list_versions": {r["list"]: r["version"] for r in recorded}}
+    recorded = _recorded(repo, tenant_id, batch_id)
+    if recorded is not None:
+        return recorded
     targets = [r for r in rows if r["external_id"] in inserted and r.get("counterparty_name")]
     s, manifest = snapshot()
     # Screen each distinct name once (a batch often repeats counterparties), then fan hits out to rows.
@@ -103,6 +134,11 @@ def screen_batch(repo: Repo, tenant_id: str, batch_id: str, rows: list[dict[str,
     # Alerts and the version record in one database transaction; a batch already screened is kept as is.
     res = repo.call("aml_screen_commit", {"p_tenant_id": tenant_id, "p_batch_id": batch_id,
                                           "p_versions": versions, "p_alerts": alerts}) or {}
+    if res.get("already_screened"):
+        # A concurrent request committed first (possibly with another snapshot): its record is the truth.
+        recorded = _recorded(repo, tenant_id, batch_id)
+        if recorded is not None:
+            return recorded
     return {"names_screened": len(targets), "hits": len(alerts), "alerts_created": len(res.get("created") or []),
             "already_screened": bool(res.get("already_screened")),
             "list_versions": {v["list"]: v["version"] for v in versions}}
