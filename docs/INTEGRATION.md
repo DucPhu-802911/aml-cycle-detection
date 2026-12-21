@@ -23,7 +23,7 @@ Body: `{"transactions": [...]}`, 1 to 5,000 rows, at most 5 MB.
 | `external_id` | yes | your unique id, 1–128 characters. Resending it with the same content is reported as a duplicate; with different content, as a conflict. The stored row is never overwritten. |
 | `ts` | yes | ISO 8601 with an explicit offset and whole seconds, e.g. `2026-12-21T09:30:00+07:00`. Not in the future. |
 | `from_account`, `to_account` | yes | strings, 1–128 characters. |
-| `amount`, `currency` | yes | amount > 0 with at most 4 decimals, below 1e20. `currency` must have a reference rate: VND, USD, EUR, GBP, CHF, CAD, AUD, ILS, SAR, BRL, CNY, MXN, INR, RUB, JPY, XBT. Other codes are rejected, never converted at 1.0. |
+| `amount`, `currency` | yes | amount > 0 with at most 4 decimals, below 1e20, sent as a decimal string (`"1500000.00"`) so no float rounding changes it. `currency` must have a reference rate: VND, USD, EUR, GBP, CHF, CAD, AUD, ILS, SAR, BRL, CNY, MXN, INR, RUB, JPY, XBT. Other codes are rejected, never converted at 1.0. |
 | `amount_received`, `currency_received` | together or neither | same rules |
 | `payment_format` | no | the model scores only `ACH`, `Cheque`, `Credit Card`, `Cash`, `Reinvestment`, `Wire`, `Bitcoin`. Other formats are stored and listed as `not_scored` with the reason. |
 | `counterparty_name`, `counterparty_country` | no | name up to 300 characters; country as ISO 3166 alpha-2 |

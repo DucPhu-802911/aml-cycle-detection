@@ -26,7 +26,7 @@ _PREFIX_RE = re.compile(r"^[A-Za-z0-9_]{6,16}$")
 
 def new_api_key(prefix: str) -> tuple[str, str]:
     """(plain key, sha256 hex). The plain key matches the format the API accepts."""
-    if not _PREFIX_RE.match(prefix):
+    if not _PREFIX_RE.fullmatch(prefix):
         raise ValueError("prefix must be 6 to 16 letters, digits or underscores")
     key = f"amlk_{prefix}_{secrets.token_urlsafe(32)}"
     return key, hashlib.sha256(key.encode()).hexdigest()
@@ -51,9 +51,9 @@ def validate(tenant: str, currency: str, members: list[tuple[str, str]], prefix:
         tenant_id = str(uuid.UUID(tenant_id))
     elif not (1 <= len(tenant.strip()) <= 120):
         raise ValueError("tenant name must be 1 to 120 characters")
-    if not _CURRENCY_RE.match(currency):
+    if not _CURRENCY_RE.fullmatch(currency):
         raise ValueError("currency must be an ISO 4217 code such as VND")
-    if prefix is not None and not _PREFIX_RE.match(prefix):
+    if prefix is not None and not _PREFIX_RE.fullmatch(prefix):
         raise ValueError("prefix must be 6 to 16 letters, digits or underscores")
     checked = []
     for user_id, role in members:

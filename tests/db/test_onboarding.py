@@ -144,3 +144,16 @@ def test_transient_failures_are_retried_with_the_same_key_and_a_persistent_one_s
     assert sleeps[0] == 3.0  # honours Retry-After
     assert totals["inserted"] == 1 and totals["stopped_at_batch"] == 1
     assert len(set(sent[4:])) == 1 and sent[4] != sent[0] and len(sent) == 8  # batch 1 tried 4 times; batch 2 never sent
+
+
+def test_replay_rejects_batch_sizes_the_api_would_refuse():
+    for size in (0, -1, 5_001):
+        with pytest.raises(ValueError):
+            replay(object(), "k", [{"external_id": "x"}], batch_size=size)
+
+
+def test_a_trailing_newline_never_passes_validation(repo):
+    with pytest.raises(ValueError):
+        onboard(repo, "NeoViet360", "VND", "prod", [], prefix="nv_live1\n")
+    with pytest.raises(ValueError):
+        onboard(repo, "NeoViet360", "VND\n", "prod", [])

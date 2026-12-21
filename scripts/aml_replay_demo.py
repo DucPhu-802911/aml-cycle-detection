@@ -12,7 +12,7 @@
   would round to 0 are skipped and counted too.
 - Batches use deterministic Idempotency-Keys (uuid5 of the slice, the anchor and the batch), so running
   the same replay again stores nothing twice. A different anchor gives new keys, but the transaction ids are
-  the same, so those rows come back as duplicates and are not stored again either.
+  the same, so those rows come back as conflicts (same id, other time) and are not stored again either.
 - Transient failures (429, 5xx, network errors) are retried with the same Idempotency-Key. If a batch still
   fails, the replay stops there: later batches are never sent ahead of an earlier one.
 """
@@ -30,7 +30,7 @@ from typing import Any, Iterable
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from api.aml_service.ingest import ISO_TO_MODEL_CURRENCY  # noqa: E402
+from api.aml_service.ingest import ISO_TO_MODEL_CURRENCY, MAX_BATCH_ROWS  # noqa: E402
 
 MODEL_TO_ISO = {v: k for k, v in ISO_TO_MODEL_CURRENCY.items()}
 VN = timezone(timedelta(hours=7))
@@ -124,6 +124,8 @@ def replay(client: Any, api_key: str, rows: list[dict[str, Any]], *, batch_size:
 
     Stops at the first batch that still fails after retries, so history is never sent out of order.
     """
+    if not 1 <= batch_size <= MAX_BATCH_ROWS:
+        raise ValueError(f"batch_size must be between 1 and {MAX_BATCH_ROWS}")
     totals = {"batches": 0, "replayed_batches": 0, "inserted": 0, "duplicates": 0, "conflicts": 0, "scored": 0,
               "alerts_created": 0, "errors": [], "stopped_at_batch": None}
     for n, chunk in enumerate(batches(rows, batch_size)):
@@ -161,6 +163,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--anchor", help="ISO time the newest row lands on (default: start of this UTC hour - 1 h); "
                                      "reuse the printed value to retry the same replay")
     args = ap.parse_args(argv)
+    if not 1 <= args.batch_size <= MAX_BATCH_ROWS:
+        ap.error(f"--batch-size must be between 1 and {MAX_BATCH_ROWS}")
     now = datetime.now(timezone.utc)
     anchor = datetime.fromisoformat(args.anchor) if args.anchor else default_anchor(now)
     if anchor.tzinfo is None:
