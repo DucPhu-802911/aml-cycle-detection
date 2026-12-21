@@ -1,0 +1,471 @@
+"""Ingest a tenant's transactions: validate, store idempotently, score new rows, raise alerts.
+
+Contract:
+- **Rows.** Required fields: external_id, ts, from_account, to_account, amount, currency. Optional:
+  amount_received + currency_received (both or neither), payment_format, counterparty_name,
+  counterparty_country.
+- **Types.** Text fields must be JSON strings. Amounts are strings or numbers; JSON numbers are read as
+  exact decimals, never floats.
+- **Timestamps** need an explicit UTC offset; a naive timestamp is ambiguous and is rejected.
+  Timestamps must have whole seconds, because the model's features use one-second resolution.
+- **Currencies** must be ISO codes with a fixed reference rate in pipeline.config.FX_TO_USD. Any
+  other code is rejected, never converted at 1.0 (no silent FX).
+- **Scoring.** The frozen transaction model scores only newly stored rows whose payment_format and
+  amounts are within what it supports. The other rows are stored and reported as not scored, with
+  the reason.
+- **History.** Model features use the tenant's stored transactions on the same accounts in the
+  7 days before each row, the model's longest window. Only transactions the tenant had sent when
+  this batch was stored count, so replaying a batch reproduces its scores. The read is newest first
+  and paged, and any cap on it is reported. Hour-of-day uses AML_LOCAL_TZ (default
+  Asia/Ho_Chi_Minh), which must be a fixed-offset zone so that local and UTC ordering agree.
+- **Replays.** Replaying an Idempotency-Key with the same payload returns the stored result and
+  re-runs alert creation for its inserted rows. Alerts are deduplicated, so an alert step that
+  failed earlier is completed and nothing is doubled.
+"""
+from __future__ import annotations
+
+import csv
+import hashlib
+import io
+import json
+import os
+import re
+import uuid
+from datetime import datetime, timedelta, timezone
+from decimal import Decimal, InvalidOperation
+from typing import Any
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+from pipeline.config import FX_TO_USD
+from pipeline.tx_features import PAYMENT_FORMATS
+
+from .repo import Repo
+
+MAX_BATCH_ROWS = 5_000
+MAX_HISTORY_ROWS = 15_000  # the scorer accepts at most 20,000 rows per call (batch + history)
+HISTORY_PAGE = 1_000  # <= PostgREST's default row cap
+HISTORY_FETCH_CAP: int | None = None  # rows fetched before stopping; default MAX_HISTORY_FETCH
+MAX_HISTORY_FETCH = 200_000  # one fetch for the whole batch; each account group is then capped on its own
+SCORER_MAX_ROWS = 20_000  # api.scorer.MAX_ROWS: batch + history rows per scoring call
+MAX_ERRORS = 100
+HISTORY_WINDOW = timedelta(days=7)
+MAX_RPC_WINDOW = timedelta(days=31)
+MAX_STORED_AMOUNT = Decimal("1e20")  # numeric(24, 4)
+MAX_MODEL_AMOUNT = Decimal("1e15")  # api.scorer.MAX_AMOUNT
+
+# ISO 4217 (and XBT for Bitcoin) -> the currency names the model and FX table use.
+ISO_TO_MODEL_CURRENCY: dict[str, str] = {
+    "USD": "US Dollar", "EUR": "Euro", "GBP": "UK Pound", "CHF": "Swiss Franc", "CAD": "Canadian Dollar",
+    "AUD": "Australian Dollar", "ILS": "Shekel", "SAR": "Saudi Riyal", "BRL": "Brazil Real", "CNY": "Yuan",
+    "MXN": "Mexican Peso", "INR": "Rupee", "RUB": "Ruble", "JPY": "Yen", "XBT": "Bitcoin", "VND": "VND",
+}
+assert set(ISO_TO_MODEL_CURRENCY.values()) <= set(FX_TO_USD), "every accepted currency needs a reference rate"
+_FORMAT_BY_LOWER = {f.lower(): f for f in PAYMENT_FORMATS}
+_FIELDS = (
+    "external_id", "ts", "from_account", "to_account", "amount", "currency", "amount_received",
+    "currency_received", "payment_format", "counterparty_name", "counterparty_country",
+)
+_REQUIRED_TEXT = ("external_id", "ts", "from_account", "to_account", "currency")
+_OPTIONAL_TEXT = ("currency_received", "payment_format", "counterparty_name", "counterparty_country")
+_COUNTRY_RE = re.compile(r"^[A-Z]{2}$")
+
+
+class IngestError(Exception):
+    def __init__(self, status: int, detail: Any):
+        super().__init__(str(detail))
+        self.status = status
+        self.detail = detail
+
+
+def local_tz() -> ZoneInfo:
+    """The configured local zone; it must have one fixed UTC offset (no daylight saving)."""
+    name = os.environ.get("AML_LOCAL_TZ", "Asia/Ho_Chi_Minh")
+    try:
+        tz = ZoneInfo(name)
+    except (ZoneInfoNotFoundError, ValueError) as exc:
+        raise IngestError(503, f"AML_LOCAL_TZ={name!r} is not a known time zone.") from exc
+    year = datetime.now(timezone.utc).year
+    offsets = {datetime(year, m, 1, tzinfo=timezone.utc).astimezone(tz).utcoffset() for m in (1, 4, 7, 10)}
+    if len(offsets) != 1:
+        raise IngestError(503, f"AML_LOCAL_TZ={name!r} changes offset during the year; use a fixed-offset zone.")
+    return tz
+
+
+# -- parsing ---------------------------------------------------------------------------------------
+def parse_json_payload(raw: bytes) -> list[dict[str, Any]]:
+    try:
+        data = json.loads(raw.decode("utf-8"), parse_float=Decimal, parse_constant=lambda c: c)
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise IngestError(422, f"Body is not valid UTF-8 JSON: {exc}") from exc
+    if isinstance(data, dict):
+        data = data.get("transactions")
+    if not isinstance(data, list) or not all(isinstance(r, dict) for r in data):
+        raise IngestError(422, 'Send a JSON array of transactions or {"transactions": [...]}.')
+    return data
+
+
+def parse_csv_payload(raw: bytes) -> list[dict[str, Any]]:
+    try:
+        text = raw.decode("utf-8-sig")
+    except UnicodeDecodeError as exc:
+        raise IngestError(422, "CSV must be UTF-8 encoded.") from exc
+    try:
+        rows = list(csv.reader(io.StringIO(text, newline=""), strict=True))
+    except csv.Error as exc:
+        raise IngestError(422, f"Malformed CSV: {exc}") from exc
+    if not rows:
+        raise IngestError(422, "CSV needs a header row.")
+    header = [h.strip() for h in rows[0]]
+    if any(not h for h in header):
+        raise IngestError(422, "CSV header has an empty column name.")
+    if len(set(header)) != len(header):
+        raise IngestError(422, "CSV header repeats a column name.")
+    unknown = [h for h in header if h not in _FIELDS]
+    if unknown:
+        raise IngestError(422, f"Unknown CSV columns: {', '.join(unknown)}. Allowed: {', '.join(_FIELDS)}.")
+    out: list[dict[str, Any]] = []
+    errors = []
+    for n, cells in enumerate(rows[1:], start=2):
+        if not cells:
+            continue
+        if len(cells) != len(header):
+            errors.append({"line": n, "message": f"has {len(cells)} cells, the header has {len(header)}"})
+            continue
+        out.append({h: (c if c != "" else None) for h, c in zip(header, cells)})
+    if errors:
+        raise IngestError(422, {"message": "Malformed CSV rows; nothing was stored.", "errors": errors[:MAX_ERRORS]})
+    return out
+
+
+# -- validation ------------------------------------------------------------------------------------
+def _amount(value: Any) -> Decimal | None:
+    if isinstance(value, bool) or not isinstance(value, (str, int, Decimal)):
+        return None
+    try:
+        d = Decimal(value.strip()) if isinstance(value, str) else Decimal(value)
+        if not d.is_finite() or d <= 0 or d >= MAX_STORED_AMOUNT:
+            return None
+        if d != d.quantize(Decimal("0.0001")):
+            return None
+    except (InvalidOperation, ValueError):
+        return None
+    return d.normalize()
+
+
+def validate_rows(rows: list[dict[str, Any]], now: datetime) -> list[dict[str, Any]]:
+    """Return canonical rows, or raise 422 with per-row errors (the whole batch is rejected)."""
+    if not rows:
+        raise IngestError(422, "The batch is empty.")
+    if len(rows) > MAX_BATCH_ROWS:
+        raise IngestError(413, f"At most {MAX_BATCH_ROWS:,} transactions per batch (got {len(rows):,}).")
+    errors: list[dict[str, Any]] = []
+    out: list[dict[str, Any]] = []
+    seen: set[str] = set()
+
+    def err(i: int, field: str, msg: str) -> None:
+        if len(errors) < MAX_ERRORS:
+            errors.append({"row": i, "field": field, "message": msg})
+
+    for i, r in enumerate(rows):
+        extra = set(r) - set(_FIELDS)
+        if extra:
+            err(i, ",".join(sorted(extra)), "unknown field")
+        text: dict[str, str | None] = {}
+        for f in _REQUIRED_TEXT + _OPTIONAL_TEXT:
+            v = r.get(f)
+            if v is None or (isinstance(v, str) and not v.strip()):
+                text[f] = None
+            elif isinstance(v, str):
+                text[f] = v.strip()
+            else:
+                err(i, f, "must be a JSON string")
+                text[f] = None
+        ext = text["external_id"]
+        if not ext or len(ext) > 128:
+            err(i, "external_id", "required, 1 to 128 characters")
+        elif ext in seen:
+            err(i, "external_id", "appears twice in the batch")
+        else:
+            seen.add(ext)
+        ts = None
+        if text["ts"]:
+            try:
+                ts = datetime.fromisoformat(text["ts"].replace("Z", "+00:00"))
+            except ValueError:
+                ts = None
+        if ts is None:
+            err(i, "ts", "required ISO 8601 timestamp")
+        elif ts.tzinfo is None:
+            err(i, "ts", "needs an explicit UTC offset, e.g. 2026-12-21T09:30:00+07:00")
+        elif ts > now:
+            err(i, "ts", "is in the future")
+        elif ts.microsecond:
+            err(i, "ts", "must have whole seconds: the model's features use one-second resolution")
+        for f in ("from_account", "to_account"):
+            if not text[f] or len(text[f]) > 128:
+                err(i, f, "required, 1 to 128 characters")
+        amount = _amount(r.get("amount"))
+        if amount is None:
+            err(i, "amount", "positive number below 1e20 with at most 4 decimals")
+        if text["currency"] not in ISO_TO_MODEL_CURRENCY:
+            err(i, "currency", f"must be one of {', '.join(sorted(ISO_TO_MODEL_CURRENCY))} (no reference rate otherwise)")
+        amount_r_raw = r.get("amount_received")
+        amount_r = None
+        if (amount_r_raw in (None, "")) != (text["currency_received"] is None):
+            err(i, "amount_received", "amount_received and currency_received go together")
+        elif text["currency_received"] is not None:
+            amount_r = _amount(amount_r_raw)
+            if amount_r is None:
+                err(i, "amount_received", "positive number below 1e20 with at most 4 decimals")
+            if text["currency_received"] not in ISO_TO_MODEL_CURRENCY:
+                err(i, "currency_received", f"must be one of {', '.join(sorted(ISO_TO_MODEL_CURRENCY))}")
+        country = text["counterparty_country"]
+        if country is not None and not _COUNTRY_RE.match(country):
+            err(i, "counterparty_country", "ISO 3166 alpha-2 code, e.g. VN")
+        if text["counterparty_name"] is not None and len(text["counterparty_name"]) > 300:
+            err(i, "counterparty_name", "at most 300 characters")
+        if text["payment_format"] is not None and len(text["payment_format"]) > 64:
+            err(i, "payment_format", "at most 64 characters")
+        out.append({
+            "external_id": ext, "ts": ts.isoformat() if ts and ts.tzinfo else None,
+            "from_account": text["from_account"], "to_account": text["to_account"],
+            "amount": str(amount) if amount is not None else None, "currency": text["currency"],
+            "amount_received": str(amount_r) if amount_r is not None else None,
+            "currency_received": text["currency_received"], "payment_format": text["payment_format"],
+            "counterparty_name": text["counterparty_name"], "counterparty_country": country,
+        })
+    if errors:
+        raise IngestError(422, {"message": "The batch was rejected; nothing was stored.", "errors": errors})
+    return out
+
+
+def payload_sha256(rows: list[dict[str, Any]]) -> str:
+    return hashlib.sha256(json.dumps(rows, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+
+
+# -- scoring ---------------------------------------------------------------------------------------
+def _ts(value: Any) -> datetime:
+    return value if isinstance(value, datetime) else datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+
+
+def _pseudo_bank(account: str) -> str:
+    return "b" + hashlib.sha256(account.encode()).hexdigest()[:15]
+
+
+def _scorer_row(r: dict[str, Any], tz: ZoneInfo, *, history: bool) -> dict[str, Any]:
+    local = _ts(r["ts"]).astimezone(tz).replace(tzinfo=None)  # fixed offset: same order as UTC
+    received = r.get("amount_received") or r["amount"]
+    received_cur = r.get("currency_received") or r["currency"]
+    return {
+        "tx_id": r["external_id"],
+        "timestamp": local.strftime("%Y-%m-%d %H:%M:%S"),
+        # The service receives no bank codes. Each account gets its own placeholder bank, so bank-pair
+        # features count only that account pair's activity and never unrelated accounts in the batch
+        # (is_same_bank is 0 for every row; real bank codes are a documented follow-up).
+        "from_bank": _pseudo_bank(r["from_account"]), "from_account": r["from_account"],
+        "to_bank": _pseudo_bank(r["to_account"]), "to_account": r["to_account"],
+        "amount_paid": float(Decimal(str(r["amount"]))),
+        "payment_currency": ISO_TO_MODEL_CURRENCY[r["currency"]],
+        "amount_received": float(Decimal(str(received))),
+        "receiving_currency": ISO_TO_MODEL_CURRENCY[received_cur],
+        "payment_format": _FORMAT_BY_LOWER[str(r["payment_format"]).lower()],
+        "is_history": history,
+    }
+
+
+def _scorable(r: dict[str, Any]) -> str | None:
+    """None when the model can score (or use) the row, otherwise the reason."""
+    fmt = r.get("payment_format")
+    if not fmt or str(fmt).lower() not in _FORMAT_BY_LOWER:
+        return f"payment_format must be one of {', '.join(PAYMENT_FORMATS)} for model scoring"
+    if r["currency"] not in ISO_TO_MODEL_CURRENCY or (r.get("currency_received") or r["currency"]) not in ISO_TO_MODEL_CURRENCY:
+        return "currency has no reference rate"
+    for f in ("amount", "amount_received"):
+        if r.get(f) is not None and Decimal(str(r[f])) > MAX_MODEL_AMOUNT:
+            return f"{f} is above the model's supported range (1e15)"
+    return None
+
+
+def account_groups(rows: list[dict[str, Any]]) -> list[list[dict[str, Any]]]:
+    """Connected groups of rows: two rows are in one group when they share an account (directly or not)."""
+    parent: dict[str, str] = {}
+
+    def find(a: str) -> str:
+        while parent.setdefault(a, a) != a:
+            parent[a] = parent[parent[a]]
+            a = parent[a]
+        return a
+
+    for r in rows:
+        ra, rb = find(r["from_account"]), find(r["to_account"])
+        if ra != rb:
+            parent[rb] = ra
+    groups: dict[str, list[dict[str, Any]]] = {}
+    for r in rows:
+        groups.setdefault(find(r["from_account"]), []).append(r)
+    return list(groups.values())
+
+
+def _windows(times: list[datetime]) -> list[tuple[datetime, datetime]]:
+    """Merge [t - 7 days, t] intervals, keeping every merged window within the 31-day RPC limit."""
+    out: list[list[datetime]] = []
+    for t in sorted(times):
+        start = t - HISTORY_WINDOW
+        if out and start <= out[-1][1] and t - out[-1][0] <= MAX_RPC_WINDOW:
+            out[-1][1] = max(out[-1][1], t)
+        else:
+            out.append([start, t])
+    return [(a, b) for a, b in out]
+
+
+def load_history(repo: Repo, tenant_id: str, batch_id: str, accounts: list[str],
+                 times: list[datetime]) -> tuple[list[dict[str, Any]], bool]:
+    """Newest-first, paged history for the batch's accounts; truncated=True if the cap was reached."""
+    rows: dict[str, dict[str, Any]] = {}
+    truncated = False
+    cap = HISTORY_FETCH_CAP if HISTORY_FETCH_CAP is not None else MAX_HISTORY_FETCH
+    for since, until in sorted(_windows(times), key=lambda w: w[1], reverse=True):  # newest window first
+        if truncated:
+            break
+        cursor: tuple[Any, Any] = (None, None)
+        while True:
+            page = repo.call("aml_read_account_history", {
+                "p_tenant_id": tenant_id, "p_batch_id": batch_id, "p_accounts": accounts,
+                "p_since": since, "p_until": until, "p_before_ts": cursor[0], "p_before_id": cursor[1],
+                "p_limit": HISTORY_PAGE,
+            }) or []
+            for h in page:
+                if len(rows) >= cap and h["external_id"] not in rows:
+                    truncated = True
+                    break
+                rows.setdefault(h["external_id"], h)
+            if truncated or len(page) < HISTORY_PAGE:
+                break
+            cursor = (page[-1]["ts"], page[-1]["external_id"])
+    return list(rows.values()), truncated
+
+
+def score_and_alert(repo: Repo, tenant_id: str, batch_id: str, rows: list[dict[str, Any]], inserted: set[str],
+                    tz: ZoneInfo) -> dict[str, Any]:
+    from api import scorer
+    from api.db import DATA_DIR
+
+    targets, not_scored = [], []
+    for r in rows:
+        if r["external_id"] not in inserted:
+            continue
+        reason = _scorable(r)
+        if reason:
+            not_scored.append({"external_id": r["external_id"], "reason": reason})
+        else:
+            targets.append(r)
+    out: dict[str, Any] = {"scored": 0, "not_scored": not_scored, "alerts_created": 0, "alerts_flagged": 0,
+                           "alert_ids": [], "history_rows": 0, "history_truncated": False}
+    if not targets:
+        return out
+    model = scorer.get_model(DATA_DIR)
+    target_ids = {r["external_id"] for r in targets}
+    # One paged history fetch for the whole batch, then per-group history and caps computed locally:
+    # a row's features never depend on unrelated accounts, and the number of RPCs does not grow with
+    # the number of groups.
+    groups = account_groups(targets)
+    group_of: dict[str, int] = {}
+    for gi, g in enumerate(groups):
+        for r in g:
+            group_of[r["from_account"]] = gi
+            group_of[r["to_account"]] = gi
+    all_accounts = sorted(group_of)
+    history, truncated = load_history(repo, tenant_id, batch_id, all_accounts, [_ts(r["ts"]) for r in targets])
+    out["history_truncated"] = truncated
+    group_hist: list[list[dict[str, Any]]] = [[] for _ in groups]
+    for h in history:
+        if h["external_id"] in target_ids or _scorable(h) is not None:
+            continue
+        for gi in {group_of.get(h["from_account"]), group_of.get(h["to_account"])} - {None}:
+            group_hist[gi].append(h)
+    for gi, hist in enumerate(group_hist):
+        if len(hist) > MAX_HISTORY_ROWS:  # keep the most recent rows; reported, never hidden
+            group_hist[gi] = sorted(hist, key=lambda h: (_ts(h["ts"]), h["external_id"]))[-MAX_HISTORY_ROWS:]
+            out["history_truncated"] = True
+    # Pack groups into as few scoring calls as fit the scorer's row limit (features are per account/pair,
+    # so groups scored together stay independent).
+    calls: list[tuple[list[dict[str, Any]], dict[str, dict[str, Any]]]] = []
+    cur_t: list[dict[str, Any]] = []
+    cur_h: dict[str, dict[str, Any]] = {}
+    for g, hist in zip(groups, group_hist):
+        extra = {h["external_id"]: h for h in hist if h["external_id"] not in cur_h}
+        if cur_t and len(cur_t) + len(g) + len(cur_h) + len(extra) > SCORER_MAX_ROWS:
+            calls.append((cur_t, cur_h))
+            cur_t, cur_h = [], {}
+            extra = {h["external_id"]: h for h in hist}
+        cur_t = cur_t + g
+        cur_h.update(extra)
+    if cur_t:
+        calls.append((cur_t, cur_h))
+    results: list[dict[str, Any]] = []
+    hist_counts: dict[str, int] = {}
+    for gi, g in enumerate(groups):
+        for r in g:
+            hist_counts[r["external_id"]] = len(group_hist[gi])
+    out["history_rows"] = sum(len(h) for h in group_hist)
+    for call_targets, call_hist in calls:
+        result = scorer.score_transactions(
+            [_scorer_row(r, tz, history=False) for r in call_targets],
+            [_scorer_row(h, tz, history=True) for h in call_hist.values()],
+            model,
+        )
+        out["model"] = {"version": result["model"]["version"], "threshold": result["model"]["threshold"]}
+        results.extend(result["results"])
+    out["scored"] = len(results)
+    result = {"model": out["model"], "results": results}
+    by_id = {r["external_id"]: r for r in targets}
+    # as_of is when the database stored the batch: the database clock, stable across replays.
+    received_at = repo.call("aml_batch_received_at", {"p_tenant_id": tenant_id, "p_batch_id": batch_id})
+    received_at = received_at.isoformat() if isinstance(received_at, datetime) else str(received_at)
+    alerts = []
+    for res in result["results"]:
+        if not res["flagged"]:
+            continue
+        r = by_id[res["tx_id"]]
+        alerts.append({
+            "source": "tx_model",
+            "dedupe_key": f"tx_model:{r['external_id']}",
+            "account": r["from_account"],
+            "tx_external_ids": [r["external_id"]],
+            "score": res["risk_probability"],
+            "severity": "high" if res["risk_band"] == "High" else "medium",
+            "reasons": res["reasons"],
+            "evidence": {"model_version": result["model"]["version"], "threshold": result["model"]["threshold"],
+                         "risk_score": res["risk_score"], "history_rows": hist_counts.get(res["tx_id"], 0), "transaction_ts": r["ts"],
+                         "batch_id": batch_id},
+            "as_of": received_at,
+        })
+    out["alerts_flagged"] = len(alerts)
+    if alerts:
+        created = repo.call("aml_upsert_alerts", {"p_tenant_id": tenant_id, "p_alerts": alerts}) or {}
+        out["alert_ids"] = list(created.get("created") or [])
+        out["alerts_created"] = len(out["alert_ids"])
+    return out
+
+
+def ingest(repo: Repo, tenant_id: str, idempotency_key: str, source: str, raw_rows: list[dict[str, Any]],
+           now: datetime) -> tuple[int, dict[str, Any]]:
+    try:
+        key = str(uuid.UUID(idempotency_key))
+    except (TypeError, ValueError, AttributeError) as exc:
+        raise IngestError(400, "Idempotency-Key header must be a UUID.") from exc
+    tz = local_tz()  # a misconfigured zone fails before anything is stored
+    rows = validate_rows(raw_rows, now)
+    stored = repo.call("aml_ingest_batch", {
+        "p_tenant_id": tenant_id, "p_idempotency_key": key, "p_payload_sha256": payload_sha256(rows),
+        "p_source": source, "p_rows": rows,
+    })
+    scoring = score_and_alert(repo, tenant_id, str(stored["batch_id"]), rows, set(stored.get("inserted") or []), tz)
+    body = {
+        "batch_id": stored["batch_id"], "replayed": bool(stored.get("replayed")),
+        "row_count": stored["row_count"], "inserted": len(stored.get("inserted") or []),
+        "duplicates": stored.get("duplicates") or [], "conflicts": stored.get("conflicts") or [],
+        "sanctions_screening": "pending: added when the sanctions library (PR #2) is merged",
+        **scoring,
+    }
+    return (200 if body["replayed"] else 201), body
