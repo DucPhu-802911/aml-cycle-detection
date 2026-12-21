@@ -116,7 +116,8 @@ create table if not exists public.alerts (
   severity         text not null check (severity in ('low', 'medium', 'high')),
   reasons          jsonb not null default '[]'::jsonb,
   evidence         jsonb not null default '{}'::jsonb,
-  -- The point in time the alert describes (latest transaction ts it used): never after created_at.
+  -- The point in time of the alert's knowledge: every transaction it used happened and was received by
+  -- then (enforced in aml_upsert_alerts); never after created_at.
   as_of            timestamptz not null,
   status           text not null default 'open' check (status in ('open', 'in_case', 'closed')),
   created_at       timestamptz not null default now(),
@@ -510,10 +511,11 @@ begin
     if v_as_of is null or not isfinite(v_as_of) or v_as_of > now() then
       raise exception '[AML_VALIDATION] alert as_of is missing, infinite or in the future' using errcode = '22023';
     end if;
-    -- Point in time: every referenced transaction is this tenant's and happened by as_of.
+    -- Point in time: as_of is when the alert's knowledge existed, so every referenced transaction is this
+    -- tenant's, happened by as_of and had been received by as_of (late arrivals cannot back-date an alert).
     if cardinality(v_ids) > 0 and (
          select count(distinct t.external_id) from public.transactions t
-         where t.tenant_id = p_tenant_id and t.external_id = any (v_ids) and t.ts <= v_as_of
+         where t.tenant_id = p_tenant_id and t.external_id = any (v_ids) and t.ts <= v_as_of and t.received_at <= v_as_of
        ) <> cardinality(array(select distinct unnest(v_ids))) then
       raise exception '[AML_VALIDATION] alert % references transactions that are not this tenant''s or are after as_of',
         v_a->>'dedupe_key' using errcode = '22023';
@@ -912,9 +914,8 @@ to service_role;
 -- aml-cycle-detection: service reads and onboarding (AML T3)
 -- Migration: 20261222_aml_service_reads.sql
 --
--- - aml_read_account_history: the stored transactions touching a set of accounts in a time window.
---   The ingest API feeds them to the transaction model as history, so features at each new
---   transaction use only that tenant's earlier activity.
+-- - aml_read_account_history: the stored transactions touching a set of accounts in a time window, as
+--   known when a given batch was stored. The ingest API feeds them to the transaction model as history.
 -- - aml_create_tenant, aml_create_api_key, aml_add_member: onboarding operations run by the operator
 --   with the service-role key. Keys arrive already hashed; the plain key never reaches the database.
 -- Same security model as 20261221_aml_core.sql. Idempotent DDL.
@@ -922,8 +923,15 @@ to service_role;
 
 create index if not exists transactions_tenant_ts_from_idx on public.transactions (tenant_id, ts, from_account);
 
+-- History for one ingest batch, newest first, one keyset page at a time. Only transactions the tenant had
+-- sent by the time that batch was stored count (received_at <= batch.created_at), so a replay re-scores
+-- with exactly the same history even if older-dated transactions arrived later. Pages hold at most 1000
+-- rows, within PostgREST's default row cap.
+drop function if exists public.aml_read_account_history(uuid, text[], timestamptz, timestamptz, integer);
+
 create or replace function public.aml_read_account_history(
-  p_tenant_id uuid, p_accounts text[], p_since timestamptz, p_until timestamptz, p_limit integer
+  p_tenant_id uuid, p_batch_id uuid, p_accounts text[], p_since timestamptz, p_until timestamptz,
+  p_before_ts timestamptz, p_before_id text, p_limit integer
 )
 returns table (
   external_id text, ts timestamptz, from_account text, to_account text, amount numeric, currency text,
@@ -934,26 +942,39 @@ stable
 security definer
 set search_path = pg_catalog, pg_temp
 as $$
+declare
+  v_received_by timestamptz;
 begin
-  if p_tenant_id is null or p_since is null or p_until is null or p_until < p_since then
-    raise exception '[AML_VALIDATION] tenant and an ordered time window are required' using errcode = '22023';
+  if p_tenant_id is null or p_since is null or p_until is null or not isfinite(p_since) or not isfinite(p_until)
+     or p_until < p_since then
+    raise exception '[AML_VALIDATION] tenant and a finite, ordered time window are required' using errcode = '22023';
+  end if;
+  if p_until - p_since > interval '31 days' then
+    raise exception '[AML_VALIDATION] the history window is at most 31 days' using errcode = '22023';
   end if;
   if p_accounts is null or cardinality(p_accounts) = 0 or cardinality(p_accounts) > 20000 then
     raise exception '[AML_VALIDATION] 1 to 20000 accounts are required' using errcode = '22023';
   end if;
-  if p_until - p_since > interval '31 days' then
-    raise exception '[AML_VALIDATION] the history window is at most 31 days' using errcode = '22023';
+  if (p_before_ts is null) <> (p_before_id is null) then
+    raise exception '[AML_VALIDATION] a cursor needs both ts and external_id' using errcode = '22023';
+  end if;
+  select b.created_at into v_received_by
+  from public.ingest_batches b join public.tenants tn on tn.id = b.tenant_id and tn.disabled_at is null
+  where b.id = p_batch_id and b.tenant_id = p_tenant_id;
+  if v_received_by is null then
+    raise exception '[AML_NOT_FOUND] batch not found for this tenant' using errcode = 'P0404';
   end if;
   return query
   select t.external_id, t.ts, t.from_account, t.to_account, t.amount, t.currency,
          t.amount_received, t.currency_received, t.payment_format
   from public.transactions t
-  join public.tenants tn on tn.id = t.tenant_id and tn.disabled_at is null
   where t.tenant_id = p_tenant_id
+    and t.received_at <= v_received_by
     and t.ts >= p_since and t.ts <= p_until
     and (t.from_account = any (p_accounts) or t.to_account = any (p_accounts))
-  order by t.ts, t.external_id
-  limit least(greatest(coalesce(p_limit, 50000), 1), 50000);
+    and (p_before_ts is null or (t.ts, t.external_id) < (p_before_ts, p_before_id))
+  order by t.ts desc, t.external_id desc
+  limit least(greatest(coalesce(p_limit, 1000), 1), 1000);
 end;
 $$;
 
@@ -1025,20 +1046,20 @@ begin
 end;
 $$;
 
-alter function public.aml_read_account_history(uuid, text[], timestamptz, timestamptz, integer) owner to aml_owner;
+alter function public.aml_read_account_history(uuid, uuid, text[], timestamptz, timestamptz, timestamptz, text, integer) owner to aml_owner;
 alter function public.aml_create_tenant(text, text) owner to aml_owner;
 alter function public.aml_create_api_key(uuid, text, text, text) owner to aml_owner;
 alter function public.aml_add_member(uuid, uuid, text) owner to aml_owner;
 
 revoke all on function
-  public.aml_read_account_history(uuid, text[], timestamptz, timestamptz, integer),
+  public.aml_read_account_history(uuid, uuid, text[], timestamptz, timestamptz, timestamptz, text, integer),
   public.aml_create_tenant(text, text),
   public.aml_create_api_key(uuid, text, text, text),
   public.aml_add_member(uuid, uuid, text)
 from public, anon, authenticated, service_role;
 
 grant execute on function
-  public.aml_read_account_history(uuid, text[], timestamptz, timestamptz, integer),
+  public.aml_read_account_history(uuid, uuid, text[], timestamptz, timestamptz, timestamptz, text, integer),
   public.aml_create_tenant(text, text),
   public.aml_create_api_key(uuid, text, text, text),
   public.aml_add_member(uuid, uuid, text)
