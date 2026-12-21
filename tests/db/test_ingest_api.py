@@ -308,14 +308,11 @@ def test_malformed_csv_is_rejected_without_storing(svc, csv_body):
     assert _count(admin) == 0
 
 
-def test_fractions_of_a_second_are_kept(svc):
+def test_fractions_of_a_second_are_rejected(svc):
     client, _, admin, _, key = svc
     base = (datetime.now(timezone.utc) - timedelta(minutes=5)).replace(microsecond=0)
-    rows = [_tx("F1", ts=(base + timedelta(microseconds=100)).isoformat()),
-            _tx("F2", ts=(base + timedelta(microseconds=900000)).isoformat())]
-    assert _post(client, key, rows).status_code == 201
-    stored = [r[0] for r in admin.execute("select ts from transactions order by external_id").fetchall()]
-    assert stored[0].microsecond == 100 and stored[1].microsecond == 900000
+    r = _post(client, key, [_tx("F1", ts=(base + timedelta(microseconds=100)).isoformat())])
+    assert r.status_code == 422 and "whole seconds" in r.text and _count(admin) == 0
 
 
 def test_a_daylight_saving_zone_is_refused_before_anything_is_stored(svc, monkeypatch):
@@ -373,3 +370,70 @@ def test_postgrest_repo_maps_database_errors_to_http_statuses():
         with pytest.raises(RepoError) as exc:
             repo.call(fn, {})
         assert exc.value.status == status
+
+
+# -- review round 2 --------------------------------------------------------------------------------
+def test_history_follows_the_order_batches_were_stored_not_their_transaction_start(svc, pg_db):
+    client, repo, admin, tenant, key = svc
+    late_starter = psycopg.connect(pg_db)
+    late_starter.execute("set role service_role")
+    late_starter.execute("select now()")  # its transaction starts (and fixes now()) before batch B
+    b = _post(client, key, [_tx("B1", minutes_ago=30)]).json()
+    rows = [_tx("A1", minutes_ago=40)]
+    late_starter.execute("select aml_ingest_batch(%s, %s, %s, 'api', %s::jsonb)",
+                         (tenant, str(uuid.uuid4()), ingest_mod.payload_sha256(rows), json.dumps(rows)))
+    late_starter.commit()
+    late_starter.close()
+    hist = repo.call("aml_read_account_history", {
+        "p_tenant_id": tenant, "p_batch_id": b["batch_id"], "p_accounts": ["ACC-1", "ACC-2"],
+        "p_since": datetime.now(timezone.utc) - timedelta(days=2), "p_until": datetime.now(timezone.utc),
+        "p_before_ts": None, "p_before_id": None, "p_limit": 1000})
+    assert [h["external_id"] for h in hist] == ["B1"]  # A1 was stored after B, though its SQL transaction began first
+    seqs = admin.execute("select seq from ingest_batches order by seq").fetchall()
+    assert [s[0] for s in seqs] == [1, 2]
+
+
+def test_the_history_cap_keeps_the_newest_rows_across_windows(svc, monkeypatch):
+    client, _, _, _, key = svc
+    old = [_tx(f"W{i:03d}", minutes_ago=(60 - i) * 24 * 60 + 30) for i in range(0, 60, 2)]  # 30 rows over 60 days
+    assert _post(client, key, old).status_code == 201
+    monkeypatch.setattr(ingest_mod, "HISTORY_PAGE", 4)
+    monkeypatch.setattr(ingest_mod, "HISTORY_FETCH_CAP", 6)
+    seen = {}
+
+    def fake_score(tx_rows, hist_rows, model):
+        seen["hist"] = sorted(r["tx_id"] for r in hist_rows)
+        return {"model": {"version": "t", "threshold": 0.5}, "results": [
+            {"tx_id": r["tx_id"], "flagged": False, "risk_probability": 0.1, "risk_band": "Low",
+             "risk_score": 10.0, "reasons": []} for r in tx_rows]}
+
+    monkeypatch.setattr(scorer, "score_transactions", fake_score)
+    targets = [_tx("T_OLD", minutes_ago=45 * 24 * 60), _tx("T_NEW", minutes_ago=1)]
+    body = _post(client, key, targets).json()
+    newest_in_reach = sorted(r["external_id"] for r in old if (60 - int(r["external_id"][1:])) <= 7)
+    assert body["history_truncated"] and set(newest_in_reach) <= set(seen["hist"]), (newest_in_reach, seen)
+
+
+def test_unrelated_accounts_in_the_batch_do_not_change_a_rows_features(svc):
+    client, _, _, _, key = svc
+    x = _tx("X1", minutes_ago=20, from_account="XA", to_account="XB", payment_format="ACH")
+    alone = _post(client, key, [x]).json()
+    key2_tenant = svc[1].call("aml_create_tenant", {"p_name": "twin", "p_base_currency": "VND"})
+    key2 = _new_key(svc[1], str(key2_tenant), "twin0001")
+    noise = [_tx(f"N{i}", minutes_ago=30 + i, from_account=f"U{i}", to_account=f"V{i}", payment_format="ACH") for i in range(40)]
+    _post(client, key2, noise)
+    with_noise = _post(client, key2, [dict(x)]).json()
+    assert alone["scored"] == with_noise["scored"] == 1
+    from api.aml_service.ingest import _scorer_row, local_tz
+    assert _scorer_row(x, local_tz(), history=False)["from_bank"] != _scorer_row(noise[0], local_tz(), history=False)["from_bank"]
+
+
+def test_postgrest_amounts_are_exact_decimals():
+    import httpx
+    from decimal import Decimal
+    from api.aml_service.repo import PostgrestRepo
+
+    repo = PostgrestRepo("https://example.invalid", "svc")
+    repo._client = httpx.Client(transport=httpx.MockTransport(
+        lambda req: httpx.Response(200, content=b'[{"amount": 1000000000000000.0001}]')))
+    assert repo.call("aml_x", {})[0]["amount"] == Decimal("1000000000000000.0001")

@@ -7,7 +7,7 @@ Contract:
 - **Types.** Text fields must be JSON strings. Amounts are strings or numbers; JSON numbers are read as
   exact decimals, never floats.
 - **Timestamps** need an explicit UTC offset; a naive timestamp is ambiguous and is rejected.
-  Fractions of a second are kept, both in storage and for the model.
+  Timestamps must have whole seconds, because the model's features use one-second resolution.
 - **Currencies** must be ISO codes with a fixed reference rate in pipeline.config.FX_TO_USD. Any
   other code is rejected, never converted at 1.0 (no silent FX).
 - **Scoring.** The frozen transaction model scores only newly stored rows whose payment_format and
@@ -44,6 +44,7 @@ from .repo import Repo
 MAX_BATCH_ROWS = 5_000
 MAX_HISTORY_ROWS = 15_000  # the scorer accepts at most 20,000 rows per call (batch + history)
 HISTORY_PAGE = 1_000  # <= PostgREST's default row cap
+HISTORY_FETCH_CAP: int | None = None  # rows fetched before stopping; default MAX_HISTORY_ROWS + MAX_BATCH_ROWS
 MAX_ERRORS = 100
 HISTORY_WINDOW = timedelta(days=7)
 MAX_RPC_WINDOW = timedelta(days=31)
@@ -196,6 +197,8 @@ def validate_rows(rows: list[dict[str, Any]], now: datetime) -> list[dict[str, A
             err(i, "ts", "needs an explicit UTC offset, e.g. 2026-12-21T09:30:00+07:00")
         elif ts > now:
             err(i, "ts", "is in the future")
+        elif ts.microsecond:
+            err(i, "ts", "must have whole seconds: the model's features use one-second resolution")
         for f in ("from_account", "to_account"):
             if not text[f] or len(text[f]) > 128:
                 err(i, f, "required, 1 to 128 characters")
@@ -243,16 +246,22 @@ def _ts(value: Any) -> datetime:
     return value if isinstance(value, datetime) else datetime.fromisoformat(str(value).replace("Z", "+00:00"))
 
 
+def _pseudo_bank(account: str) -> str:
+    return "b" + hashlib.sha256(account.encode()).hexdigest()[:15]
+
+
 def _scorer_row(r: dict[str, Any], tz: ZoneInfo, *, history: bool) -> dict[str, Any]:
     local = _ts(r["ts"]).astimezone(tz).replace(tzinfo=None)  # fixed offset: same order as UTC
     received = r.get("amount_received") or r["amount"]
     received_cur = r.get("currency_received") or r["currency"]
     return {
         "tx_id": r["external_id"],
-        "timestamp": local.strftime("%Y-%m-%d %H:%M:%S.%f"),
-        # The service does not receive bank codes: every account is keyed under one placeholder bank.
-        "from_bank": "0", "from_account": r["from_account"],
-        "to_bank": "0", "to_account": r["to_account"],
+        "timestamp": local.strftime("%Y-%m-%d %H:%M:%S"),
+        # The service receives no bank codes. Each account gets its own placeholder bank, so bank-pair
+        # features count only that account pair's activity and never unrelated accounts in the batch
+        # (is_same_bank is 0 for every row; real bank codes are a documented follow-up).
+        "from_bank": _pseudo_bank(r["from_account"]), "from_account": r["from_account"],
+        "to_bank": _pseudo_bank(r["to_account"]), "to_account": r["to_account"],
         "amount_paid": float(Decimal(str(r["amount"]))),
         "payment_currency": ISO_TO_MODEL_CURRENCY[r["currency"]],
         "amount_received": float(Decimal(str(received))),
@@ -292,7 +301,10 @@ def load_history(repo: Repo, tenant_id: str, batch_id: str, accounts: list[str],
     """Newest-first, paged history for the batch's accounts; truncated=True if the cap was reached."""
     rows: dict[str, dict[str, Any]] = {}
     truncated = False
-    for since, until in _windows(times):
+    cap = HISTORY_FETCH_CAP if HISTORY_FETCH_CAP is not None else MAX_HISTORY_ROWS + MAX_BATCH_ROWS
+    for since, until in sorted(_windows(times), key=lambda w: w[1], reverse=True):  # newest window first
+        if truncated:
+            break
         cursor: tuple[Any, Any] = (None, None)
         while True:
             page = repo.call("aml_read_account_history", {
@@ -301,11 +313,11 @@ def load_history(repo: Repo, tenant_id: str, batch_id: str, accounts: list[str],
                 "p_limit": HISTORY_PAGE,
             }) or []
             for h in page:
+                if len(rows) >= cap and h["external_id"] not in rows:
+                    truncated = True
+                    break
                 rows.setdefault(h["external_id"], h)
-            if len(page) < HISTORY_PAGE:
-                break
-            if len(rows) >= MAX_HISTORY_ROWS + MAX_BATCH_ROWS:
-                truncated = True
+            if truncated or len(page) < HISTORY_PAGE:
                 break
             cursor = (page[-1]["ts"], page[-1]["external_id"])
     return list(rows.values()), truncated

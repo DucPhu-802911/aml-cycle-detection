@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 import os
+from decimal import Decimal
 import re
 import threading
 from datetime import datetime
@@ -77,7 +78,8 @@ class PostgrestRepo:
             except ValueError:
                 message = resp.text
             raise _from_db_message(message)
-        return resp.json() if resp.content else None
+        # Exact decimals (amounts), as psycopg returns them: never floats.
+        return json.loads(resp.text, parse_float=Decimal) if resp.content else None
 
 
 class PsycopgRepo:

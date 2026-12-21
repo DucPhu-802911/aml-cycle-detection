@@ -35,7 +35,8 @@ The existing research pipeline (HI-Small Medallion, typology detectors, PIT scor
 |---|---|---|---|
 | T1 | Supabase schema, RLS, RPCs and PostgreSQL 16 tests (`supabase/migrations`, `supabase/schema.sql`, `tests/db/`) | Claude | — |
 | T2 | Sanctions library: fetch and parse OFAC SDN + UN, normalise Vietnamese and Latin names, fuzzy matching, a labelled evaluation set with measured precision and recall, daily refresh workflow | Gemini | — |
-| T3 | Ingest API `/api/v1/transactions` (JSON and CSV): API-key auth, Idempotency-Key, validation (VND included), persistence, synchronous transaction score, sanctions screening and alert creation | Claude | T1, T2 |
+| T3 | Ingest API `/api/v1/transactions` (JSON and CSV): API-key auth, Idempotency-Key, validation (VND included), persistence, synchronous transaction score and alert creation | Claude | T1 |
+| T3b | Sanctions screening in ingestion: screen counterparty names of new rows with the T2 library, raise deduplicated sanctions alerts, record the list versions per batch (`aml_record_screening`) even without hits, complete on replay | Claude | T2, T3 |
 | T4 | Continuous detection: the typology detectors over each tenant's persisted transactions on a trailing window (point in time), deduplicated alerts, scheduled job | Gemini | T1 |
 | T5 | Case management | Claude: API; Gemini: web | T3, T4 |
 | T6 | Demo tenant and NeoViet onboarding | Claude | T3 |
@@ -53,7 +54,7 @@ T6 covers:
 - A replay of a HI-Small slice as live traffic.
 - A documented contract that NeoViet uses in its own phase.
 
-Order: T1 and T2 in parallel, then T3 and T4 in parallel, then T5, then T6 and T7.
+Order: T1 and T2 in parallel, then T3 and T4 in parallel, T3b once T2 and T3 are merged, then T5, then T6 and T7. (T3b was split out of T3 on 2026-12-21 so that T3 could merge while T2 was still in review.)
 
 ## T1 schema (Claude)
 - **Tables:**

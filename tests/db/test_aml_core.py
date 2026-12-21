@@ -46,6 +46,7 @@ HELPERS = (
     "aml_require_role(uuid, uuid, text[])",
     "aml_append_case_event(uuid, uuid, uuid, text, text, jsonb)",
     "aml_lock_case(uuid, uuid, integer)",
+    "aml_assign_batch_seq()",
 )
 
 

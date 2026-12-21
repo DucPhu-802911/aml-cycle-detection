@@ -923,8 +923,40 @@ to service_role;
 
 create index if not exists transactions_tenant_ts_from_idx on public.transactions (tenant_id, ts, from_account);
 
--- History for one ingest batch, newest first, one keyset page at a time. Only transactions the tenant had
--- sent by the time that batch was stored count (received_at <= batch.created_at), so a replay re-scores
+-- Per-tenant batch order. aml_ingest_batch inserts the batch row after taking the tenant's ingest lock,
+-- so a BEFORE INSERT trigger that takes max(seq) + 1 numbers batches in the order they were stored.
+-- now() cannot do this: it is the start time of the SQL transaction, taken before the lock.
+alter table public.ingest_batches add column if not exists seq bigint;
+do $$
+begin
+  update public.ingest_batches b set seq = s.n
+  from (select id, row_number() over (partition by tenant_id order by created_at, id) as n
+        from public.ingest_batches) s
+  where s.id = b.id and b.seq is null;
+end
+$$;
+alter table public.ingest_batches alter column seq set not null;
+create unique index if not exists ingest_batches_tenant_seq_idx on public.ingest_batches (tenant_id, seq);
+
+create or replace function public.aml_assign_batch_seq()
+returns trigger
+language plpgsql
+security definer
+set search_path = pg_catalog, pg_temp
+as $$
+begin
+  select coalesce(max(seq), 0) + 1 into new.seq from public.ingest_batches where tenant_id = new.tenant_id;
+  return new;
+end;
+$$;
+drop trigger if exists trg_ingest_batches_seq on public.ingest_batches;
+create trigger trg_ingest_batches_seq before insert on public.ingest_batches
+  for each row execute function public.aml_assign_batch_seq();
+alter function public.aml_assign_batch_seq() owner to aml_owner;
+revoke all on function public.aml_assign_batch_seq() from public, anon, authenticated, service_role;
+
+-- History for one ingest batch, newest first, one keyset page at a time. Only transactions from batches
+-- stored up to and including that batch count (by the per-tenant batch seq), so a replay re-scores
 -- with exactly the same history even if older-dated transactions arrived later. Pages hold at most 1000
 -- rows, within PostgREST's default row cap.
 drop function if exists public.aml_read_account_history(uuid, text[], timestamptz, timestamptz, integer);
@@ -943,7 +975,7 @@ security definer
 set search_path = pg_catalog, pg_temp
 as $$
 declare
-  v_received_by timestamptz;
+  v_seq bigint;
 begin
   if p_tenant_id is null or p_since is null or p_until is null or not isfinite(p_since) or not isfinite(p_until)
      or p_until < p_since then
@@ -958,18 +990,19 @@ begin
   if (p_before_ts is null) <> (p_before_id is null) then
     raise exception '[AML_VALIDATION] a cursor needs both ts and external_id' using errcode = '22023';
   end if;
-  select b.created_at into v_received_by
+  select b.seq into v_seq
   from public.ingest_batches b join public.tenants tn on tn.id = b.tenant_id and tn.disabled_at is null
   where b.id = p_batch_id and b.tenant_id = p_tenant_id;
-  if v_received_by is null then
+  if v_seq is null then
     raise exception '[AML_NOT_FOUND] batch not found for this tenant' using errcode = 'P0404';
   end if;
   return query
   select t.external_id, t.ts, t.from_account, t.to_account, t.amount, t.currency,
          t.amount_received, t.currency_received, t.payment_format
   from public.transactions t
+  join public.ingest_batches tb on tb.id = t.batch_id and tb.tenant_id = t.tenant_id
   where t.tenant_id = p_tenant_id
-    and t.received_at <= v_received_by
+    and tb.seq <= v_seq
     and t.ts >= p_since and t.ts <= p_until
     and (t.from_account = any (p_accounts) or t.to_account = any (p_accounts))
     and (p_before_ts is null or (t.ts, t.external_id) < (p_before_ts, p_before_id))
