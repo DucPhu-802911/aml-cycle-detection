@@ -284,6 +284,26 @@ def _scorable(r: dict[str, Any]) -> str | None:
     return None
 
 
+def account_groups(rows: list[dict[str, Any]]) -> list[list[dict[str, Any]]]:
+    """Connected groups of rows: two rows are in one group when they share an account (directly or not)."""
+    parent: dict[str, str] = {}
+
+    def find(a: str) -> str:
+        while parent.setdefault(a, a) != a:
+            parent[a] = parent[parent[a]]
+            a = parent[a]
+        return a
+
+    for r in rows:
+        ra, rb = find(r["from_account"]), find(r["to_account"])
+        if ra != rb:
+            parent[rb] = ra
+    groups: dict[str, list[dict[str, Any]]] = {}
+    for r in rows:
+        groups.setdefault(find(r["from_account"]), []).append(r)
+    return list(groups.values())
+
+
 def _windows(times: list[datetime]) -> list[tuple[datetime, datetime]]:
     """Merge [t - 7 days, t] intervals, keeping every merged window within the 31-day RPC limit."""
     out: list[list[datetime]] = []
@@ -341,23 +361,32 @@ def score_and_alert(repo: Repo, tenant_id: str, batch_id: str, rows: list[dict[s
                            "alert_ids": [], "history_rows": 0, "history_truncated": False}
     if not targets:
         return out
-    accounts = sorted({r["from_account"] for r in targets} | {r["to_account"] for r in targets})
-    history, truncated = load_history(repo, tenant_id, batch_id, accounts, [_ts(r["ts"]) for r in targets])
-    target_ids = {r["external_id"] for r in targets}
-    hist = [h for h in history if h["external_id"] not in target_ids and _scorable(h) is None]
-    if len(hist) > MAX_HISTORY_ROWS:  # keep the most recent rows; reported, never hidden
-        hist = sorted(hist, key=lambda h: (_ts(h["ts"]), h["external_id"]))[-MAX_HISTORY_ROWS:]
-        truncated = True
-    out["history_rows"], out["history_truncated"] = len(hist), truncated
-
     model = scorer.get_model(DATA_DIR)
-    result = scorer.score_transactions(
-        [_scorer_row(r, tz, history=False) for r in targets],
-        [_scorer_row(h, tz, history=True) for h in hist],
-        model,
-    )
-    out["scored"] = len(result["results"])
-    out["model"] = {"version": result["model"]["version"], "threshold": result["model"]["threshold"]}
+    target_ids = {r["external_id"] for r in targets}
+    results: list[dict[str, Any]] = []
+    hist_counts: dict[str, int] = {}
+    # Score each group of targets that share accounts separately, with its own history and cap: a row's
+    # features then never depend on unrelated accounts in the same batch.
+    for group in account_groups(targets):
+        accounts = sorted({r["from_account"] for r in group} | {r["to_account"] for r in group})
+        history, truncated = load_history(repo, tenant_id, batch_id, accounts, [_ts(r["ts"]) for r in group])
+        hist = [h for h in history if h["external_id"] not in target_ids and _scorable(h) is None]
+        if len(hist) > MAX_HISTORY_ROWS:  # keep the most recent rows; reported, never hidden
+            hist = sorted(hist, key=lambda h: (_ts(h["ts"]), h["external_id"]))[-MAX_HISTORY_ROWS:]
+            truncated = True
+        out["history_truncated"] = out["history_truncated"] or truncated
+        out["history_rows"] += len(hist)
+        result = scorer.score_transactions(
+            [_scorer_row(r, tz, history=False) for r in group],
+            [_scorer_row(h, tz, history=True) for h in hist],
+            model,
+        )
+        out["model"] = {"version": result["model"]["version"], "threshold": result["model"]["threshold"]}
+        for res in result["results"]:
+            hist_counts[res["tx_id"]] = len(hist)
+        results.extend(result["results"])
+    out["scored"] = len(results)
+    result = {"model": out["model"], "results": results}
     by_id = {r["external_id"]: r for r in targets}
     # as_of is when the database stored the batch: the database clock, stable across replays.
     received_at = repo.call("aml_batch_received_at", {"p_tenant_id": tenant_id, "p_batch_id": batch_id})
@@ -376,7 +405,7 @@ def score_and_alert(repo: Repo, tenant_id: str, batch_id: str, rows: list[dict[s
             "severity": "high" if res["risk_band"] == "High" else "medium",
             "reasons": res["reasons"],
             "evidence": {"model_version": result["model"]["version"], "threshold": result["model"]["threshold"],
-                         "risk_score": res["risk_score"], "history_rows": len(hist), "transaction_ts": r["ts"],
+                         "risk_score": res["risk_score"], "history_rows": hist_counts.get(res["tx_id"], 0), "transaction_ts": r["ts"],
                          "batch_id": batch_id},
             "as_of": received_at,
         })

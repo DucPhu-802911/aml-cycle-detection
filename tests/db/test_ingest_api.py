@@ -463,3 +463,53 @@ def test_alert_time_does_not_depend_on_the_api_hosts_clock(svc, monkeypatch):
     r = _post(client, key, [_tx("SKEW")])
     assert r.status_code == 201, r.text
     assert r.json()["alerts_created"] == 1
+
+
+# -- review round 3 --------------------------------------------------------------------------------
+def test_each_account_group_has_its_own_history_cap(svc, monkeypatch):
+    client, _, _, _, key = svc
+    a_hist = [_tx(f"A{i}", minutes_ago=600 + i, from_account="AA", to_account="AB") for i in range(3)]
+    z_hist = [_tx(f"Z{i}", minutes_ago=100 + i, from_account="ZA", to_account="ZB") for i in range(10)]
+    assert _post(client, key, a_hist + z_hist).status_code == 201
+    monkeypatch.setattr(ingest_mod, "MAX_HISTORY_ROWS", 3)
+    calls = []
+
+    def fake_score(tx_rows, hist_rows, model):
+        calls.append(({r["tx_id"] for r in tx_rows}, sorted(r["tx_id"] for r in hist_rows)))
+        return {"model": {"version": "t", "threshold": 0.5}, "results": [
+            {"tx_id": r["tx_id"], "flagged": False, "risk_probability": 0.1, "risk_band": "Low",
+             "risk_score": 10.0, "reasons": []} for r in tx_rows]}
+
+    monkeypatch.setattr(scorer, "score_transactions", fake_score)
+    _post(client, key, [_tx("A_NEW", minutes_ago=5, from_account="AA", to_account="AB"),
+                        _tx("Z_NEW", minutes_ago=1, from_account="ZA", to_account="ZB")])
+    by_target = {next(iter(t)): h for t, h in calls}
+    assert by_target["A_NEW"] == ["A0", "A1", "A2"]  # Z's newer rows never push A's history out
+    assert len(by_target["Z_NEW"]) == 3
+
+
+def test_batch_times_are_stamped_after_the_lock_in_seq_order(svc, pg_db):
+    client, repo, admin, tenant, key = svc
+    late_starter = psycopg.connect(pg_db)
+    late_starter.execute("set role service_role")
+    late_starter.execute("select now()")
+    _post(client, key, [_tx("B1", minutes_ago=30)])
+    rows = [_tx("A1", minutes_ago=40)]
+    late_starter.execute("select aml_ingest_batch(%s, %s, %s, 'api', %s::jsonb)",
+                         (tenant, str(uuid.uuid4()), ingest_mod.payload_sha256(rows), json.dumps(rows)))
+    late_starter.commit()
+    late_starter.close()
+    batches = admin.execute("select seq, created_at from ingest_batches order by seq").fetchall()
+    assert batches[0][1] <= batches[1][1]  # later seq, later stamp, even though its SQL transaction began first
+    assert admin.execute("select bool_and(t.received_at = b.created_at) from transactions t "
+                         "join ingest_batches b on b.id = t.batch_id").fetchone()[0]
+
+
+def test_direct_rpc_callers_cannot_store_fractional_seconds(svc):
+    _, repo, admin, tenant, _ = svc
+    rows = [{**_tx("FR"), "ts": "2026-12-01T09:00:00.500+07:00"}]
+    from api.aml_service.repo import RepoError
+    with pytest.raises(RepoError) as exc:
+        repo.call("aml_ingest_batch", {"p_tenant_id": tenant, "p_idempotency_key": str(uuid.uuid4()),
+                                       "p_payload_sha256": ingest_mod.payload_sha256(rows), "p_source": "api", "p_rows": rows})
+    assert exc.value.status == 422 and _count(admin) == 0
