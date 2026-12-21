@@ -1,5 +1,6 @@
 # Batch pipeline + tests (needs Java 8/11/17 for Spark). The API alone needs only api/requirements.txt.
 -r api/requirements.txt
+rapidfuzz==3.*
 pyspark==3.5.*
 pyarrow==26.*
 pandas==3.*
@@ -9,4 +10,5 @@ scikit-learn==1.*
 httpx==0.29.*
 setuptools>=70   # provides distutils, removed from Python 3.12 but still imported by PySpark 3.5
 pytest==9.*
+pyyaml==6.*
 psycopg[binary]>=3.2  # tests/db (PostgreSQL schema tests)

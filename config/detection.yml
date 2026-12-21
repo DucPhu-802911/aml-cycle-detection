@@ -1,0 +1,25 @@
+# Continuous AML typology detection configuration.
+# Defaults match the research pipeline (pipeline/config.py, calibrated on dev_day 2022-09-05).
+
+# Trailing lookback window for scheduled runs (hours; max 744 = 31 days).
+since_hours: 72
+
+# Fixed-offset local timezone used for calendar-day grouping in Fan-Out and Pass-Through.
+# Overridable with the AML_LOCAL_TZ environment variable.
+local_tz: Asia/Ho_Chi_Minh
+
+# Round-trip cycle detector (2-hop and 3-hop cycles).
+# Maximum gap between two consecutive steps in hours.
+window_hours: 24
+
+# Hub filter: accounts with more than this many transactions (in + out) in the window
+# are excluded to bound multi-hop join fan-out (matches pipeline/config.py).
+hub_threshold: 1000
+
+# Fan-out detector: ACH outgoing to at least this many distinct recipients in a local day.
+fan_out_min_peers: 5
+
+# Pass-through (gather-scatter) detector: ACH incoming from at least pass_through_min_in
+# distinct senders AND outgoing to at least pass_through_min_out distinct recipients in a local day.
+pass_through_min_in: 3
+pass_through_min_out: 2
