@@ -280,3 +280,43 @@ def test_the_cli_without_as_of_leaves_time_to_the_database():
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
     assert mod._parse_as_of(None) is None and mod._parse_as_of("") is None
+
+
+def test_ids_and_accounts_differing_only_by_tab_or_unicode_space_stay_distinct(pg_db):
+    """The schema only btrims plain spaces, so "TX" and "TX\\t" are two stored rows and
+    "WA" vs "WA\\u3000" are two accounts. Detection must not merge them (ingest -> detect -> upsert)."""
+    admin = psycopg.connect(pg_db, autocommit=True)
+    repo = PsycopgRepo(pg_db)
+    try:
+        tenant = _create_tenant(admin, "whitespace_ids")
+        base = (datetime.now(timezone.utc) - timedelta(hours=6)).replace(microsecond=0)
+        rows = [
+            # Real 2-hop cycle whose two legs have ids differing only by a trailing tab.
+            _tx("TX", "WA", "WB", base),
+            _tx("TX\t", "WB", "WA", base + timedelta(hours=1)),
+            # Not a cycle: the return leg lands on "WC\u3000", a different account from "WC".
+            _tx("NB\u00a0", "WC", "WD", base),
+            _tx("NB", "WD", "WC\u3000", base + timedelta(hours=1)),
+        ]
+        _ingest(repo, tenant, rows)
+        stored = {
+            r[0]
+            for r in admin.execute("select external_id from transactions where tenant_id = %s", (tenant,)).fetchall()
+        }
+        assert stored == {"TX", "TX\t", "NB\u00a0", "NB"}
+
+        as_of = admin.execute("select now()").fetchone()[0]
+        summary = run_for_tenant(repo, tenant, as_of=as_of, since_hours=24, config=DetectionConfig(local_tz="UTC"))
+        assert summary["status"] == "ok"
+        assert summary["rows_read"] == 4
+        assert summary["rows_skipped"] == 0
+        assert summary["detections_by_typology"].get("cycles_2hop", 0) == 1
+        assert summary["alerts_created"] == 1
+
+        tx_ids = admin.execute(
+            "select tx_external_ids from alerts where tenant_id = %s", (tenant,)
+        ).fetchone()[0]
+        assert sorted(tx_ids) == ["TX", "TX\t"]
+    finally:
+        repo.close()
+        admin.close()

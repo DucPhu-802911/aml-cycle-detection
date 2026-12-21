@@ -220,10 +220,12 @@ def _prepare_edges(
         if raw_id is None or raw_src is None or raw_dst is None:
             counts["skipped_invalid"] += 1
             continue
-        tx_id = str(raw_id).strip()
-        src = str(raw_src).strip()
-        dst = str(raw_dst).strip()
-        if not tx_id or not src or not dst or tx_id in seen_ids:
+        # Keep ids and accounts exactly as stored: the schema only trims plain
+        # spaces, so "tx" and "tx\t" are distinct rows and must stay distinct.
+        tx_id = str(raw_id)
+        src = str(raw_src)
+        dst = str(raw_dst)
+        if not tx_id.strip() or not src.strip() or not dst.strip() or tx_id in seen_ids:
             counts["skipped_invalid"] += 1
             continue
 
