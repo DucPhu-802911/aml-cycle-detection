@@ -1,0 +1,62 @@
+name: Sanctions List Refresh
+
+on:
+  schedule:
+    # Daily at 03:00 UTC
+    - cron: "0 3 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: sanctions-refresh
+  cancel-in-progress: false
+
+jobs:
+  refresh-sanctions:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install sanctions library dependencies
+        run: pip install --no-cache-dir -r api/requirements.txt httpx pyarrow
+
+      - name: Fetch official OFAC SDN and UN consolidated lists
+        run: python -m aml_sanctions.fetch
+
+      - name: Parse and validate counts within +-20% of previous snapshot
+        run: |
+          python -m aml_sanctions.parse \
+            --validate-against-existing \
+            --max-count-drift 0.20 \
+            --skip-if-unchanged
+
+      - name: Verify committed snapshot size under 5 MB
+        run: |
+          python -c "
+          from pathlib import Path
+          p = Path('data/sanctions/entries.parquet')
+          size = p.stat().st_size
+          assert size < 5 * 1024 * 1024, f'Snapshot too large: {size} bytes'
+          print(f'Snapshot size OK: {size:,} bytes')
+          "
+
+      - name: Commit updated snapshot only when content changed
+        run: |
+          if git diff --quiet -- data/sanctions/entries.parquet data/sanctions/manifest.json; then
+            echo "Sanctions snapshot content unchanged; skipping commit."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add data/sanctions/entries.parquet data/sanctions/manifest.json
+          git commit -m "chore(sanctions): refresh OFAC SDN and UN snapshot"
+          git push

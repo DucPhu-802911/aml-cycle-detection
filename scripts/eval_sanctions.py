@@ -1,0 +1,385 @@
+"""Evaluate the aml_sanctions screener on the labelled dev/test query set.
+
+Produces ``data/sanctions/eval_report.json`` with:
+- Metrics at the configured threshold (``config/sanctions.yml``) separately for
+  ``dev``, ``test``, and ``overall``: precision, recall, F1, false-positive rate
+  (FPR), target-entry recall, top-1 accuracy, and per-category breakdown.
+- Threshold sweep across ``[0.70, 0.98]`` for both ``dev`` and ``test`` splits.
+- Warm single-call latency distribution (p50, p95, p99, mean, max in ms) and
+  cold index load time.
+
+Discipline: thresholds are chosen strictly on ``dev`` and frozen in
+``config/sanctions.yml`` before reporting ``test`` metrics.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import math
+import statistics
+import sys
+import time
+from collections import defaultdict
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
+
+from aml_sanctions.config import DEFAULT_CONFIG_PATH, DEFAULT_PARQUET_PATH, load_config
+from aml_sanctions.match import Hit, SanctionsScreener
+
+DEFAULT_PAIRS_PATH = REPO_ROOT / "data" / "sanctions" / "eval_pairs.jsonl"
+DEFAULT_REPORT_PATH = REPO_ROOT / "data" / "sanctions" / "eval_report.json"
+
+SWEEP_THRESHOLDS: tuple[float, ...] = (
+    0.70,
+    0.74,
+    0.78,
+    0.80,
+    0.82,
+    0.84,
+    0.86,
+    0.88,
+    0.90,
+    0.92,
+    0.94,
+    0.96,
+    0.98,
+)
+
+
+def _utc_now_iso() -> str:
+    return datetime.now(timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
+
+
+def _percentile(sorted_vals: list[float], pct: float) -> float:
+    if not sorted_vals:
+        return 0.0
+    if len(sorted_vals) == 1:
+        return sorted_vals[0]
+    k = (len(sorted_vals) - 1) * (pct / 100.0)
+    lo = math.floor(k)
+    hi = math.ceil(k)
+    if lo == hi:
+        return sorted_vals[lo]
+    return sorted_vals[lo] + (sorted_vals[hi] - sorted_vals[lo]) * (k - lo)
+
+
+def load_eval_pairs(path: Path) -> list[dict[str, Any]]:
+    pairs: list[dict[str, Any]] = []
+    with path.open("r", encoding="utf-8") as f:
+        for line in f:
+            line = line.strip()
+            if not line:
+                continue
+            pairs.append(json.loads(line))
+    return pairs
+
+
+def evaluate_at_threshold(
+    cached_hits: list[tuple[dict[str, Any], list[Hit]]],
+    threshold: float,
+    *,
+    include_errors: bool = False,
+) -> dict[str, Any]:
+    """Compute binary & target-entry metrics at ``threshold`` from pre-fetched hits."""
+    tp = 0
+    fp = 0
+    fn = 0
+    tn = 0
+    top1_exact = 0
+    positives_total = 0
+    negatives_total = 0
+
+    by_category: dict[str, dict[str, int]] = defaultdict(
+        lambda: {"total": 0, "tp": 0, "fp": 0, "fn": 0, "tn": 0}
+    )
+    false_positives: list[dict[str, Any]] = []
+    false_negatives: list[dict[str, Any]] = []
+
+    for pair, raw_hits in cached_hits:
+        hits = [h for h in raw_hits if h.score >= threshold]
+        cat = pair["category"]
+        by_category[cat]["total"] += 1
+
+        if pair["is_match"]:
+            positives_total += 1
+            exp_list = pair["expected_list"]
+            exp_id = str(pair["expected_entry_id"])
+            matched_target = any(
+                h.list == exp_list and h.entry_id == exp_id for h in hits
+            )
+            if matched_target:
+                tp += 1
+                by_category[cat]["tp"] += 1
+                if hits and hits[0].list == exp_list and hits[0].entry_id == exp_id:
+                    top1_exact += 1
+            else:
+                fn += 1
+                by_category[cat]["fn"] += 1
+                if include_errors:
+                    best_target = next(
+                        (
+                            h
+                            for h in raw_hits
+                            if h.list == exp_list and h.entry_id == exp_id
+                        ),
+                        None,
+                    )
+                    false_negatives.append(
+                        {
+                            "id": pair["id"],
+                            "query": pair["query"],
+                            "category": cat,
+                            "expected": f"{exp_list}:{exp_id}",
+                            "target_score_below_cutoff": best_target.score if best_target else None,
+                            "top_hit": hits[0].to_dict() if hits else None,
+                        }
+                    )
+        else:
+            negatives_total += 1
+            if hits:
+                fp += 1
+                by_category[cat]["fp"] += 1
+                if include_errors:
+                    false_positives.append(
+                        {
+                            "id": pair["id"],
+                            "query": pair["query"],
+                            "category": cat,
+                            "top_hit": hits[0].to_dict(),
+                        }
+                    )
+            else:
+                tn += 1
+                by_category[cat]["tn"] += 1
+
+    precision = tp / (tp + fp) if (tp + fp) > 0 else 1.0
+    recall = tp / (tp + fn) if (tp + fn) > 0 else 0.0
+    f1 = (2 * precision * recall / (precision + recall)) if (precision + recall) > 0 else 0.0
+    fpr = fp / (fp + tn) if (fp + tn) > 0 else 0.0
+    top1_acc = top1_exact / positives_total if positives_total > 0 else 0.0
+
+    result: dict[str, Any] = {
+        "threshold": round(threshold, 4),
+        "total": positives_total + negatives_total,
+        "positives": positives_total,
+        "negatives": negatives_total,
+        "tp": tp,
+        "fp": fp,
+        "fn": fn,
+        "tn": tn,
+        "precision": round(precision, 4),
+        "recall": round(recall, 4),
+        "f1": round(f1, 4),
+        "fpr": round(fpr, 4),
+        "top1_target_recall": round(top1_acc, 4),
+    }
+    if include_errors:
+        result["by_category"] = dict(sorted(by_category.items()))
+        result["false_positives"] = false_positives
+        result["false_negatives"] = false_negatives
+    return result
+
+
+def run_evaluation(
+    pairs_path: Path = DEFAULT_PAIRS_PATH,
+    parquet_path: Path = DEFAULT_PARQUET_PATH,
+    config_path: Path = DEFAULT_CONFIG_PATH,
+    report_path: Path | None = DEFAULT_REPORT_PATH,
+    latency_rounds: int = 3,
+) -> dict[str, Any]:
+    cfg = load_config(config_path)
+    pairs = load_eval_pairs(pairs_path)
+
+    t_load0 = time.perf_counter()
+    screener = SanctionsScreener.from_parquet(parquet_path, config=cfg)
+    load_ms = (time.perf_counter() - t_load0) * 1000.0
+
+    # Warm-up pass (not included in latency stats)
+    for pair in pairs[:10]:
+        screener.screen(
+            pair["query"],
+            entity_type=pair.get("entity_type"),
+            dob=pair.get("dob"),
+        )
+
+    # Measure single-call latency at the configured threshold across all queries
+    latencies_ms: list[float] = []
+    for _ in range(max(1, latency_rounds)):
+        for pair in pairs:
+            t0 = time.perf_counter()
+            screener.screen(
+                pair["query"],
+                entity_type=pair.get("entity_type"),
+                dob=pair.get("dob"),
+            )
+            latencies_ms.append((time.perf_counter() - t0) * 1000.0)
+    latencies_ms.sort()
+
+    # Collect hits down to the lowest sweep threshold so sweep & configured eval are exact
+    min_sweep = min(min(SWEEP_THRESHOLDS), cfg.matching.threshold)
+    cached_by_split: dict[str, list[tuple[dict[str, Any], list[Hit]]]] = defaultdict(list)
+    all_cached: list[tuple[dict[str, Any], list[Hit]]] = []
+
+    for pair in pairs:
+        hits = screener.screen(
+            pair["query"],
+            entity_type=pair.get("entity_type"),
+            dob=pair.get("dob"),
+            threshold=min_sweep,
+        )
+        item = (pair, hits)
+        cached_by_split[pair["split"]].append(item)
+        all_cached.append(item)
+
+    configured_threshold = cfg.matching.threshold
+    splits_report: dict[str, Any] = {}
+    for split_name in ("dev", "test"):
+        split_items = cached_by_split.get(split_name, [])
+        splits_report[split_name] = {
+            "at_configured_threshold": evaluate_at_threshold(
+                split_items, configured_threshold, include_errors=True
+            ),
+            "threshold_sweep": [
+                evaluate_at_threshold(split_items, th, include_errors=False)
+                for th in SWEEP_THRESHOLDS
+            ],
+        }
+
+    overall_at_cfg = evaluate_at_threshold(
+        all_cached, configured_threshold, include_errors=False
+    )
+
+    report = {
+        "generated_at": _utc_now_iso(),
+        "snapshot": {
+            "parquet_path": str(parquet_path.relative_to(REPO_ROOT)).replace("\\", "/")
+            if parquet_path.is_relative_to(REPO_ROOT)
+            else str(parquet_path),
+            "entry_count": screener.entry_count,
+            "indexed_name_count": screener.indexed_name_count,
+        },
+        "config": {
+            "config_path": str(config_path.relative_to(REPO_ROOT)).replace("\\", "/")
+            if config_path.is_relative_to(REPO_ROOT)
+            else str(config_path),
+            "threshold": configured_threshold,
+            "weights": {
+                "token_sort": cfg.matching.weights.token_sort,
+                "token_set": cfg.matching.weights.token_set,
+                "jaro_winkler": cfg.matching.weights.jaro_winkler,
+            },
+            "blocking": {
+                "max_candidates": cfg.matching.blocking.max_candidates,
+                "max_token_df": cfg.matching.blocking.max_token_df,
+                "max_trigram_df": cfg.matching.blocking.max_trigram_df,
+            },
+        },
+        "eval_set": {
+            "pairs_path": str(pairs_path.relative_to(REPO_ROOT)).replace("\\", "/")
+            if pairs_path.is_relative_to(REPO_ROOT)
+            else str(pairs_path),
+            "total_queries": len(pairs),
+            "dev_queries": len(cached_by_split.get("dev", [])),
+            "test_queries": len(cached_by_split.get("test", [])),
+            "split_policy": "Disjoint entities between dev and test; threshold tuned strictly on dev and frozen before reporting test.",
+        },
+        "latency_ms": {
+            "cold_index_load_ms": round(load_ms, 2),
+            "measured_calls": len(latencies_ms),
+            "mean_ms": round(statistics.mean(latencies_ms), 3),
+            "p50_ms": round(_percentile(latencies_ms, 50), 3),
+            "p95_ms": round(_percentile(latencies_ms, 95), 3),
+            "p99_ms": round(_percentile(latencies_ms, 99), 3),
+            "max_ms": round(latencies_ms[-1], 3) if latencies_ms else 0.0,
+        },
+        "splits": splits_report,
+        "overall_at_configured_threshold": overall_at_cfg,
+    }
+
+    if report_path is not None:
+        report_path.parent.mkdir(parents=True, exist_ok=True)
+        report_path.write_text(
+            json.dumps(report, indent=2, ensure_ascii=False) + "\n",
+            encoding="utf-8",
+        )
+
+    return report
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="Evaluate sanctions screening on dev/test pairs.")
+    parser.add_argument("--pairs", type=Path, default=DEFAULT_PAIRS_PATH)
+    parser.add_argument("--parquet", type=Path, default=DEFAULT_PARQUET_PATH)
+    parser.add_argument("--config", type=Path, default=DEFAULT_CONFIG_PATH)
+    parser.add_argument("--report", type=Path, default=DEFAULT_REPORT_PATH)
+    parser.add_argument("--latency-rounds", type=int, default=3)
+    parser.add_argument(
+        "--dev-only",
+        action="store_true",
+        help="Print dev split metrics and sweep only (for threshold selection without peeking at test).",
+    )
+    args = parser.parse_args(argv)
+
+    report = run_evaluation(
+        pairs_path=args.pairs,
+        parquet_path=args.parquet,
+        config_path=args.config,
+        report_path=None if args.dev_only else args.report,
+        latency_rounds=args.latency_rounds,
+    )
+
+    lat = report["latency_ms"]
+    print(
+        f"Snapshot: {report['snapshot']['entry_count']} entries "
+        f"({report['snapshot']['indexed_name_count']} indexed names) | "
+        f"load={lat['cold_index_load_ms']:.1f}ms"
+    )
+    print(
+        f"Latency ({lat['measured_calls']} calls): "
+        f"p50={lat['p50_ms']:.2f}ms  p95={lat['p95_ms']:.2f}ms  "
+        f"p99={lat['p99_ms']:.2f}ms  max={lat['max_ms']:.2f}ms"
+    )
+
+    splits_to_show = ("dev",) if args.dev_only else ("dev", "test")
+    for split in splits_to_show:
+        m = report["splits"][split]["at_configured_threshold"]
+        print(
+            f"\n[{split.upper()} @ threshold={m['threshold']:.2f}] "
+            f"P={m['precision']:.4f}  R={m['recall']:.4f}  F1={m['f1']:.4f}  "
+            f"FPR={m['fpr']:.4f}  (TP={m['tp']} FP={m['fp']} FN={m['fn']} TN={m['tn']})"
+        )
+        if m["false_positives"]:
+            print("  False Positives:")
+            for fp in m["false_positives"]:
+                th = fp["top_hit"]
+                print(
+                    f"    - {fp['id']} {fp['query']!r} ({fp['category']}) -> "
+                    f"{th['list']}:{th['entry_id']} {th['matched_name']!r} score={th['score']} {th['reasons']}"
+                )
+        if m["false_negatives"]:
+            print("  False Negatives:")
+            for fn in m["false_negatives"]:
+                print(
+                    f"    - {fn['id']} {fn['query']!r} ({fn['category']}) expected={fn['expected']} "
+                    f"target_score={fn['target_score_below_cutoff']}"
+                )
+        print(f"  Sweep ({split}):")
+        for row in report["splits"][split]["threshold_sweep"]:
+            print(
+                f"    th={row['threshold']:.2f}  P={row['precision']:.4f}  "
+                f"R={row['recall']:.4f}  F1={row['f1']:.4f}  FPR={row['fpr']:.4f}"
+            )
+
+    if not args.dev_only:
+        print(f"\nWrote evaluation report to {args.report}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

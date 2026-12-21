@@ -1,0 +1,668 @@
+{
+  "generated_at": "2026-12-21T15:19:25Z",
+  "snapshot": {
+    "parquet_path": "data/sanctions/entries.parquet",
+    "entry_count": 20643,
+    "indexed_name_count": 43630
+  },
+  "config": {
+    "config_path": "config/sanctions.yml",
+    "threshold": 0.93,
+    "weights": {
+      "token_sort": 0.45,
+      "token_set": 0.2,
+      "jaro_winkler": 0.35
+    },
+    "blocking": {
+      "max_candidates": 350,
+      "max_token_df": 4000,
+      "max_trigram_df": 6000
+    }
+  },
+  "eval_set": {
+    "pairs_path": "data/sanctions/eval_pairs.jsonl",
+    "total_queries": 200,
+    "dev_queries": 100,
+    "test_queries": 100,
+    "split_policy": "Disjoint entities between dev and test; threshold tuned strictly on dev and frozen before reporting test."
+  },
+  "latency_ms": {
+    "cold_index_load_ms": 1624.93,
+    "measured_calls": 600,
+    "mean_ms": 3.506,
+    "p50_ms": 3.155,
+    "p95_ms": 6.795,
+    "p99_ms": 8.914,
+    "max_ms": 13.388
+  },
+  "splits": {
+    "dev": {
+      "at_configured_threshold": {
+        "threshold": 0.93,
+        "total": 100,
+        "positives": 50,
+        "negatives": 50,
+        "tp": 50,
+        "fp": 0,
+        "fn": 0,
+        "tn": 50,
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1": 1.0,
+        "fpr": 0.0,
+        "top1_target_recall": 0.8,
+        "by_category": {
+          "alias": {
+            "total": 13,
+            "tp": 13,
+            "fp": 0,
+            "fn": 0,
+            "tn": 0
+          },
+          "common_en_company": {
+            "total": 6,
+            "tp": 0,
+            "fp": 0,
+            "fn": 0,
+            "tn": 6
+          },
+          "common_en_person": {
+            "total": 8,
+            "tp": 0,
+            "fp": 0,
+            "fn": 0,
+            "tn": 8
+          },
+          "common_vn_company": {
+            "total": 8,
+            "tp": 0,
+            "fp": 0,
+            "fn": 0,
+            "tn": 8
+          },
+          "common_vn_person": {
+            "total": 10,
+            "tp": 0,
+            "fp": 0,
+            "fn": 0,
+            "tn": 10
+          },
+          "diacritics_vn": {
+            "total": 6,
+            "tp": 6,
+            "fp": 0,
+            "fn": 0,
+            "tn": 0
+          },
+          "exact": {
+            "total": 9,
+            "tp": 9,
+            "fp": 0,
+            "fn": 0,
+            "tn": 0
+          },
+          "hard_negative_intl": {
+            "total": 9,
+            "tp": 0,
+            "fp": 0,
+            "fn": 0,
+            "tn": 9
+          },
+          "hard_negative_vn": {
+            "total": 9,
+            "tp": 0,
+            "fp": 0,
+            "fn": 0,
+            "tn": 9
+          },
+          "token_order_swap": {
+            "total": 12,
+            "tp": 12,
+            "fp": 0,
+            "fn": 0,
+            "tn": 0
+          },
+          "transliteration": {
+            "total": 3,
+            "tp": 3,
+            "fp": 0,
+            "fn": 0,
+            "tn": 0
+          },
+          "typo": {
+            "total": 7,
+            "tp": 7,
+            "fp": 0,
+            "fn": 0,
+            "tn": 0
+          }
+        },
+        "false_positives": [],
+        "false_negatives": []
+      },
+      "threshold_sweep": [
+        {
+          "threshold": 0.7,
+          "total": 100,
+          "positives": 50,
+          "negatives": 50,
+          "tp": 50,
+          "fp": 22,
+          "fn": 0,
+          "tn": 28,
+          "precision": 0.6944,
+          "recall": 1.0,
+          "f1": 0.8197,
+          "fpr": 0.44,
+          "top1_target_recall": 0.8
+        },
+        {
+          "threshold": 0.74,
+          "total": 100,
+          "positives": 50,
+          "negatives": 50,
+          "tp": 50,
+          "fp": 17,
+          "fn": 0,
+          "tn": 33,
+          "precision": 0.7463,
+          "recall": 1.0,
+          "f1": 0.8547,
+          "fpr": 0.34,
+          "top1_target_recall": 0.8
+        },
+        {
+          "threshold": 0.78,
+          "total": 100,
+          "positives": 50,
+          "negatives": 50,
+          "tp": 50,
+          "fp": 11,
+          "fn": 0,
+          "tn": 39,
+          "precision": 0.8197,
+          "recall": 1.0,
+          "f1": 0.9009,
+          "fpr": 0.22,
+          "top1_target_recall": 0.8
+        },
+        {
+          "threshold": 0.8,
+          "total": 100,
+          "positives": 50,
+          "negatives": 50,
+          "tp": 50,
+          "fp": 10,
+          "fn": 0,
+          "tn": 40,
+          "precision": 0.8333,
+          "recall": 1.0,
+          "f1": 0.9091,
+          "fpr": 0.2,
+          "top1_target_recall": 0.8
+        },
+        {
+          "threshold": 0.82,
+          "total": 100,
+          "positives": 50,
+          "negatives": 50,
+          "tp": 50,
+          "fp": 7,
+          "fn": 0,
+          "tn": 43,
+          "precision": 0.8772,
+          "recall": 1.0,
+          "f1": 0.9346,
+          "fpr": 0.14,
+          "top1_target_recall": 0.8
+        },
+        {
+          "threshold": 0.84,
+          "total": 100,
+          "positives": 50,
+          "negatives": 50,
+          "tp": 50,
+          "fp": 6,
+          "fn": 0,
+          "tn": 44,
+          "precision": 0.8929,
+          "recall": 1.0,
+          "f1": 0.9434,
+          "fpr": 0.12,
+          "top1_target_recall": 0.8
+        },
+        {
+          "threshold": 0.86,
+          "total": 100,
+          "positives": 50,
+          "negatives": 50,
+          "tp": 50,
+          "fp": 6,
+          "fn": 0,
+          "tn": 44,
+          "precision": 0.8929,
+          "recall": 1.0,
+          "f1": 0.9434,
+          "fpr": 0.12,
+          "top1_target_recall": 0.8
+        },
+        {
+          "threshold": 0.88,
+          "total": 100,
+          "positives": 50,
+          "negatives": 50,
+          "tp": 50,
+          "fp": 6,
+          "fn": 0,
+          "tn": 44,
+          "precision": 0.8929,
+          "recall": 1.0,
+          "f1": 0.9434,
+          "fpr": 0.12,
+          "top1_target_recall": 0.8
+        },
+        {
+          "threshold": 0.9,
+          "total": 100,
+          "positives": 50,
+          "negatives": 50,
+          "tp": 50,
+          "fp": 3,
+          "fn": 0,
+          "tn": 47,
+          "precision": 0.9434,
+          "recall": 1.0,
+          "f1": 0.9709,
+          "fpr": 0.06,
+          "top1_target_recall": 0.8
+        },
+        {
+          "threshold": 0.92,
+          "total": 100,
+          "positives": 50,
+          "negatives": 50,
+          "tp": 50,
+          "fp": 1,
+          "fn": 0,
+          "tn": 49,
+          "precision": 0.9804,
+          "recall": 1.0,
+          "f1": 0.9901,
+          "fpr": 0.02,
+          "top1_target_recall": 0.8
+        },
+        {
+          "threshold": 0.94,
+          "total": 100,
+          "positives": 50,
+          "negatives": 50,
+          "tp": 50,
+          "fp": 0,
+          "fn": 0,
+          "tn": 50,
+          "precision": 1.0,
+          "recall": 1.0,
+          "f1": 1.0,
+          "fpr": 0.0,
+          "top1_target_recall": 0.8
+        },
+        {
+          "threshold": 0.96,
+          "total": 100,
+          "positives": 50,
+          "negatives": 50,
+          "tp": 49,
+          "fp": 0,
+          "fn": 1,
+          "tn": 50,
+          "precision": 1.0,
+          "recall": 0.98,
+          "f1": 0.9899,
+          "fpr": 0.0,
+          "top1_target_recall": 0.8
+        },
+        {
+          "threshold": 0.98,
+          "total": 100,
+          "positives": 50,
+          "negatives": 50,
+          "tp": 46,
+          "fp": 0,
+          "fn": 4,
+          "tn": 50,
+          "precision": 1.0,
+          "recall": 0.92,
+          "f1": 0.9583,
+          "fpr": 0.0,
+          "top1_target_recall": 0.76
+        }
+      ]
+    },
+    "test": {
+      "at_configured_threshold": {
+        "threshold": 0.93,
+        "total": 100,
+        "positives": 50,
+        "negatives": 50,
+        "tp": 49,
+        "fp": 0,
+        "fn": 1,
+        "tn": 50,
+        "precision": 1.0,
+        "recall": 0.98,
+        "f1": 0.9899,
+        "fpr": 0.0,
+        "top1_target_recall": 0.7,
+        "by_category": {
+          "alias": {
+            "total": 13,
+            "tp": 13,
+            "fp": 0,
+            "fn": 0,
+            "tn": 0
+          },
+          "common_en_company": {
+            "total": 6,
+            "tp": 0,
+            "fp": 0,
+            "fn": 0,
+            "tn": 6
+          },
+          "common_en_person": {
+            "total": 8,
+            "tp": 0,
+            "fp": 0,
+            "fn": 0,
+            "tn": 8
+          },
+          "common_vn_company": {
+            "total": 8,
+            "tp": 0,
+            "fp": 0,
+            "fn": 0,
+            "tn": 8
+          },
+          "common_vn_person": {
+            "total": 10,
+            "tp": 0,
+            "fp": 0,
+            "fn": 0,
+            "tn": 10
+          },
+          "diacritics_vn": {
+            "total": 6,
+            "tp": 6,
+            "fp": 0,
+            "fn": 0,
+            "tn": 0
+          },
+          "exact": {
+            "total": 9,
+            "tp": 9,
+            "fp": 0,
+            "fn": 0,
+            "tn": 0
+          },
+          "hard_negative_intl": {
+            "total": 9,
+            "tp": 0,
+            "fp": 0,
+            "fn": 0,
+            "tn": 9
+          },
+          "hard_negative_vn": {
+            "total": 9,
+            "tp": 0,
+            "fp": 0,
+            "fn": 0,
+            "tn": 9
+          },
+          "token_order_swap": {
+            "total": 12,
+            "tp": 12,
+            "fp": 0,
+            "fn": 0,
+            "tn": 0
+          },
+          "transliteration": {
+            "total": 3,
+            "tp": 3,
+            "fp": 0,
+            "fn": 0,
+            "tn": 0
+          },
+          "typo": {
+            "total": 7,
+            "tp": 6,
+            "fp": 0,
+            "fn": 1,
+            "tn": 0
+          }
+        },
+        "false_positives": [],
+        "false_negatives": [
+          {
+            "id": "test-044",
+            "query": "Prolimph Quimicos en Generl",
+            "category": "typo",
+            "expected": "OFAC_SDN:54664",
+            "target_score_below_cutoff": 0.8506,
+            "top_hit": null
+          }
+        ]
+      },
+      "threshold_sweep": [
+        {
+          "threshold": 0.7,
+          "total": 100,
+          "positives": 50,
+          "negatives": 50,
+          "tp": 50,
+          "fp": 20,
+          "fn": 0,
+          "tn": 30,
+          "precision": 0.7143,
+          "recall": 1.0,
+          "f1": 0.8333,
+          "fpr": 0.4,
+          "top1_target_recall": 0.72
+        },
+        {
+          "threshold": 0.74,
+          "total": 100,
+          "positives": 50,
+          "negatives": 50,
+          "tp": 50,
+          "fp": 17,
+          "fn": 0,
+          "tn": 33,
+          "precision": 0.7463,
+          "recall": 1.0,
+          "f1": 0.8547,
+          "fpr": 0.34,
+          "top1_target_recall": 0.72
+        },
+        {
+          "threshold": 0.78,
+          "total": 100,
+          "positives": 50,
+          "negatives": 50,
+          "tp": 50,
+          "fp": 8,
+          "fn": 0,
+          "tn": 42,
+          "precision": 0.8621,
+          "recall": 1.0,
+          "f1": 0.9259,
+          "fpr": 0.16,
+          "top1_target_recall": 0.72
+        },
+        {
+          "threshold": 0.8,
+          "total": 100,
+          "positives": 50,
+          "negatives": 50,
+          "tp": 50,
+          "fp": 6,
+          "fn": 0,
+          "tn": 44,
+          "precision": 0.8929,
+          "recall": 1.0,
+          "f1": 0.9434,
+          "fpr": 0.12,
+          "top1_target_recall": 0.72
+        },
+        {
+          "threshold": 0.82,
+          "total": 100,
+          "positives": 50,
+          "negatives": 50,
+          "tp": 50,
+          "fp": 3,
+          "fn": 0,
+          "tn": 47,
+          "precision": 0.9434,
+          "recall": 1.0,
+          "f1": 0.9709,
+          "fpr": 0.06,
+          "top1_target_recall": 0.72
+        },
+        {
+          "threshold": 0.84,
+          "total": 100,
+          "positives": 50,
+          "negatives": 50,
+          "tp": 50,
+          "fp": 3,
+          "fn": 0,
+          "tn": 47,
+          "precision": 0.9434,
+          "recall": 1.0,
+          "f1": 0.9709,
+          "fpr": 0.06,
+          "top1_target_recall": 0.72
+        },
+        {
+          "threshold": 0.86,
+          "total": 100,
+          "positives": 50,
+          "negatives": 50,
+          "tp": 49,
+          "fp": 1,
+          "fn": 1,
+          "tn": 49,
+          "precision": 0.98,
+          "recall": 0.98,
+          "f1": 0.98,
+          "fpr": 0.02,
+          "top1_target_recall": 0.7
+        },
+        {
+          "threshold": 0.88,
+          "total": 100,
+          "positives": 50,
+          "negatives": 50,
+          "tp": 49,
+          "fp": 1,
+          "fn": 1,
+          "tn": 49,
+          "precision": 0.98,
+          "recall": 0.98,
+          "f1": 0.98,
+          "fpr": 0.02,
+          "top1_target_recall": 0.7
+        },
+        {
+          "threshold": 0.9,
+          "total": 100,
+          "positives": 50,
+          "negatives": 50,
+          "tp": 49,
+          "fp": 0,
+          "fn": 1,
+          "tn": 50,
+          "precision": 1.0,
+          "recall": 0.98,
+          "f1": 0.9899,
+          "fpr": 0.0,
+          "top1_target_recall": 0.7
+        },
+        {
+          "threshold": 0.92,
+          "total": 100,
+          "positives": 50,
+          "negatives": 50,
+          "tp": 49,
+          "fp": 0,
+          "fn": 1,
+          "tn": 50,
+          "precision": 1.0,
+          "recall": 0.98,
+          "f1": 0.9899,
+          "fpr": 0.0,
+          "top1_target_recall": 0.7
+        },
+        {
+          "threshold": 0.94,
+          "total": 100,
+          "positives": 50,
+          "negatives": 50,
+          "tp": 49,
+          "fp": 0,
+          "fn": 1,
+          "tn": 50,
+          "precision": 1.0,
+          "recall": 0.98,
+          "f1": 0.9899,
+          "fpr": 0.0,
+          "top1_target_recall": 0.7
+        },
+        {
+          "threshold": 0.96,
+          "total": 100,
+          "positives": 50,
+          "negatives": 50,
+          "tp": 48,
+          "fp": 0,
+          "fn": 2,
+          "tn": 50,
+          "precision": 1.0,
+          "recall": 0.96,
+          "f1": 0.9796,
+          "fpr": 0.0,
+          "top1_target_recall": 0.7
+        },
+        {
+          "threshold": 0.98,
+          "total": 100,
+          "positives": 50,
+          "negatives": 50,
+          "tp": 43,
+          "fp": 0,
+          "fn": 7,
+          "tn": 50,
+          "precision": 1.0,
+          "recall": 0.86,
+          "f1": 0.9247,
+          "fpr": 0.0,
+          "top1_target_recall": 0.66
+        }
+      ]
+    }
+  },
+  "overall_at_configured_threshold": {
+    "threshold": 0.93,
+    "total": 200,
+    "positives": 100,
+    "negatives": 100,
+    "tp": 99,
+    "fp": 0,
+    "fn": 1,
+    "tn": 100,
+    "precision": 1.0,
+    "recall": 0.99,
+    "f1": 0.995,
+    "fpr": 0.0,
+    "top1_target_recall": 0.75
+  }
+}
