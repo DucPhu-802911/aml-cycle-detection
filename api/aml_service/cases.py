@@ -9,6 +9,7 @@ Routes are plain `def`, so FastAPI runs the blocking database calls in its threa
 """
 from __future__ import annotations
 
+import unicodedata
 import uuid
 from datetime import datetime
 from decimal import Decimal
@@ -16,7 +17,7 @@ from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Header, HTTPException, Query
 from fastapi.responses import PlainTextResponse
-from pydantic import BaseModel, Field
+from pydantic import AfterValidator, BaseModel, Field
 
 from . import auth
 from .repo import RepoError, get_repo
@@ -43,15 +44,24 @@ class Note(BaseModel):
     expected_revision: Revision
 
 
+def _not_blank(value: str) -> str:
+    if len(value.strip()) < 10:
+        raise ValueError("needs at least 10 characters besides spaces, tabs and line breaks")
+    return value
+
+
+Reason = Annotated[str, Field(min_length=10, max_length=4000), AfterValidator(_not_blank)]
+
+
 class Propose(BaseModel):
     decision: Literal["str_filed", "no_action"]
-    reason: str = Field(min_length=10, max_length=4000)
+    reason: Reason
     expected_revision: Revision
 
 
 class Review(BaseModel):
     action: Literal["approve", "return"]
-    reason: str = Field(min_length=10, max_length=4000)
+    reason: Reason
     expected_revision: Revision
 
 
@@ -62,12 +72,17 @@ def _call(fn: str, args: dict[str, Any]) -> Any:
         raise HTTPException(status_code=exc.status, detail=exc.message) from exc
 
 
-def _member(authorization: str | None, tenant_id: uuid.UUID) -> tuple[str, str]:
+def _membership(authorization: str | None, tenant_id: uuid.UUID) -> tuple[str, dict[str, Any]]:
     user = auth.user_from_authorization(authorization)
     for m in _call("aml_my_memberships", {"p_user_id": user}) or []:
         if str(m["tenant_id"]) == str(tenant_id):
-            return user, m["role"]
+            return user, m
     raise HTTPException(status_code=403, detail="You are not a member of this tenant.")
+
+
+def _member(authorization: str | None, tenant_id: uuid.UUID) -> tuple[str, str]:
+    user, m = _membership(authorization, tenant_id)
+    return user, m["role"]
 
 
 def _jsonable(value: Any) -> Any:
@@ -145,17 +160,25 @@ def _case_detail(tenant_id: uuid.UUID, case_id: uuid.UUID) -> dict[str, Any]:
     return detail
 
 
-@router.get("/tenants/{tenant_id}/cases/{case_id}")
-def get_case(tenant_id: uuid.UUID, case_id: uuid.UUID, authorization: str | None = Header(default=None)):
-    _member(authorization, tenant_id)
+def _load_case(tenant_id: uuid.UUID, case_id: uuid.UUID) -> dict[str, Any]:
     detail = _case_detail(tenant_id, case_id)
     ids = sorted({x for a in detail["alerts"] for x in (a.get("tx_external_ids") or [])})
     # A case may reference any number of transactions; the read takes at most 1,000 ids per call.
     txs: list[dict[str, Any]] = []
     for i in range(0, len(ids), 1000):
         txs.extend(_call("aml_read_transactions", {"p_tenant_id": tenant_id, "p_external_ids": ids[i:i + 1000]}) or [])
+    found = {t["external_id"] for t in txs}
+    if not found.issuperset(ids):
+        # A later chunk came back short (tenant disabled mid-read, or evidence missing): never show partial evidence.
+        raise HTTPException(status_code=503, detail="The case evidence could not be read completely; try again.")
     detail["transactions"] = sorted(txs, key=lambda t: (str(t["ts"]), t["external_id"]))
-    return _jsonable(detail)
+    return detail
+
+
+@router.get("/tenants/{tenant_id}/cases/{case_id}")
+def get_case(tenant_id: uuid.UUID, case_id: uuid.UUID, authorization: str | None = Header(default=None)):
+    _member(authorization, tenant_id)
+    return _jsonable(_load_case(tenant_id, case_id))
 
 
 @router.post("/tenants/{tenant_id}/cases/{case_id}/assign")
@@ -220,13 +243,30 @@ def str_draft(detail: dict[str, Any], tenant_name: str) -> dict[str, Any]:
 
 
 def _one_line(value: Any) -> str:
-    """Untrusted text on a single Markdown line: no line breaks."""
-    return " ".join(str(value if value is not None else "").split())
+    """Untrusted text on a single Markdown line. Line breaks, tabs and other control or separator
+    characters are shown as escapes (\\n, \\u2028), never dropped, so distinct ids stay distinct."""
+    out = []
+    for ch in str(value if value is not None else ""):
+        if ch == "\\":
+            out.append("\\\\")
+        elif ch in "\n\r\t":
+            out.append({"\n": "\\n", "\r": "\\r", "\t": "\\t"}[ch])
+        elif unicodedata.category(ch) in ("Cc", "Cf", "Zl", "Zp") or (unicodedata.category(ch) == "Zs" and ch != " "):
+            out.append(f"\\u{ord(ch):04x}")
+        else:
+            out.append(ch)
+    return "".join(out)
+
+
+def _quoted(value: Any) -> list[str]:
+    """Free text (narratives, reasons) as a block quote: its own headings or lists cannot become sections."""
+    return ["> " + line.replace("\\", "\\\\").replace("#", "\\#") if line else ">"
+            for line in str(value).splitlines()] or [">"]
 
 
 def _cell(value: Any) -> str:
     """Untrusted text inside a Markdown table cell: one line, pipes escaped."""
-    return _one_line(value).replace("\\", "\\\\").replace("|", "\\|")
+    return _one_line(value).replace("|", "\\|")
 
 
 def _md(draft: dict[str, Any]) -> str:
@@ -243,13 +283,17 @@ def _md(draft: dict[str, Any]) -> str:
         lines.append(f"| {_cell(t['external_id'])} | {_cell(t['ts'])} | {_cell(t['from_account'])} | {_cell(t['to_account'])} | "
                      f"{_cell(t['amount'])} {_cell(t['currency'])} | {_cell(party)} |")
     returned = any(h["event"] == "proposal_returned" for h in draft["proposal_history"])
-    lines += ["", "## Analyst narrative", "",
-              c.get("proposal_reason") or ("(returned for rework; no current proposal)" if returned else "(not yet proposed)"), "",
-              "## Reviewer decision", "", c.get("decision_reason") or "(not yet reviewed)", ""]
+    lines += ["", "## Analyst narrative", ""]
+    lines += _quoted(c["proposal_reason"]) if c.get("proposal_reason") else [
+        "(returned for rework; no current proposal)" if returned else "(not yet proposed)"]
+    lines += ["", "## Reviewer decision", ""]
+    lines += _quoted(c["decision_reason"]) if c.get("decision_reason") else ["(not yet reviewed)"]
+    lines.append("")
     if draft["proposal_history"]:
         lines += ["## Proposal history", ""]
-        lines += [f"- {h['at']}: {h['event']} ({h['role']})" + (f", decision {h['decision']}" if h["decision"] else "")
-                  + f": {_one_line(h['reason'])}" for h in draft["proposal_history"]]
+        for h in draft["proposal_history"]:
+            lines.append(f"- {h['at']}: {h['event']} ({h['role']})" + (f", decision {h['decision']}" if h["decision"] else ""))
+            lines += ["  " + q for q in _quoted(h["reason"] or "")]
         lines.append("")
     lines += ["## Timeline", ""]
     lines += [f"- {e['at']}: {e['event']} ({e['role']})" for e in draft["timeline"]]
@@ -259,11 +303,10 @@ def _md(draft: dict[str, Any]) -> str:
 @router.get("/tenants/{tenant_id}/cases/{case_id}/str-draft")
 def get_str_draft(tenant_id: uuid.UUID, case_id: uuid.UUID, format: Literal["json", "md"] = "json",
                   authorization: str | None = Header(default=None)):
-    user, _ = _member(authorization, tenant_id)
-    detail = get_case(tenant_id, case_id, authorization)
-    name = next((m["tenant_name"] for m in _call("aml_my_memberships", {"p_user_id": user}) or []
-                 if str(m["tenant_id"]) == str(tenant_id)), "")
-    draft = _jsonable(str_draft(detail, name))
+    # One membership check: the tenant name comes from the same lookup that authorized the export.
+    _, membership = _membership(authorization, tenant_id)
+    detail = _load_case(tenant_id, case_id)
+    draft = _jsonable(str_draft(detail, str(membership.get("tenant_name") or "")))
     if format == "md":
         return PlainTextResponse(_md(draft), media_type="text/markdown; charset=utf-8")
     return draft

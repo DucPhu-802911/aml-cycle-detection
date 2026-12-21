@@ -233,8 +233,53 @@ def test_str_draft_keeps_returned_proposals_and_escapes_markdown_cells(env):
     assert [(h["event"], h["reason"]) for h in draft["proposal_history"]] == [
         ("decision_proposed", "Looks like payroll"), ("proposal_returned", "Payroll claim needs evidence")]
     md = client.get(f"/api/v1/tenants/{tenant}/cases/{case}/str-draft?format=md", headers=_h("analyst")).text
-    assert "# STR draft: Pipes and lines\n" in md
+    assert "# STR draft: Pipes\\nand lines\n" in md
     assert "(returned for rework; no current proposal)" in md and "Payroll claim needs evidence" in md
     row = next(line for line in md.splitlines() if line.startswith("| X"))
     assert row.replace("\\|", "").count("|") == 7  # six columns, data pipes escaped
-    assert "Pipe \\| Co Line two" in row
+    assert "Pipe \\| Co\\nLine two" in row
+
+
+# -- review round 3 --------------------------------------------------------------------------------
+def test_str_export_is_403_once_membership_is_revoked(env):
+    client, admin, tenant, _, users, alerts, _ = env
+    case = client.post(f"/api/v1/tenants/{tenant}/cases", headers=_h("analyst"), json={"alert_ids": alerts[:1], "title": "x"}).json()["case_id"]
+    admin.execute("delete from tenant_members where user_id = %s", (users["analyst"],))
+    for fmt in ("json", "md"):
+        assert client.get(f"/api/v1/tenants/{tenant}/cases/{case}/str-draft?format={fmt}", headers=_h("analyst")).status_code == 403
+
+
+def test_a_short_transaction_chunk_is_503_never_partial_evidence(env, monkeypatch):
+    from api.aml_service import cases
+    client, _, tenant, _, _, alerts, _ = env
+    case = client.post(f"/api/v1/tenants/{tenant}/cases", headers=_h("analyst"), json={"alert_ids": alerts[:2], "title": "x"}).json()["case_id"]
+    real = cases._call
+
+    def drop_one(fn, args):
+        out = real(fn, args)
+        return out[:-1] if fn == "aml_read_transactions" else out
+
+    monkeypatch.setattr(cases, "_call", drop_one)
+    for path in ("", "/str-draft", "/str-draft?format=md"):
+        assert client.get(f"/api/v1/tenants/{tenant}/cases/{case}{path}", headers=_h("analyst")).status_code == 503
+
+
+def test_whitespace_only_reasons_are_422_and_change_nothing(env):
+    client, admin, tenant, *_rest = env
+    alerts = _rest[2]
+    case = client.post(f"/api/v1/tenants/{tenant}/cases", headers=_h("analyst"), json={"alert_ids": alerts[:1], "title": "x"}).json()["case_id"]
+    rev = _rev(admin, case)
+    r = client.post(f"/api/v1/tenants/{tenant}/cases/{case}/propose", headers=_h("analyst"),
+                    json={"decision": "no_action", "reason": "\t\n\t\n\t\n\t\n\t\n\t\n", "expected_revision": rev})
+    assert r.status_code == 422 and _rev(admin, case) == rev
+
+
+def test_markdown_keeps_ids_that_differ_only_in_whitespace_distinct_and_quotes_narratives(env):
+    from api.aml_service.cases import _md, _one_line
+    assert _one_line("tx\t") != _one_line("tx") and _one_line("a\u00a0b") == "a\\u00a0b"
+    draft = {"case": {"title": "t", "id": "c", "status": "open", "revision": 1, "proposed_decision": None,
+                      "proposal_reason": "## Fake section\nmore", "decision_reason": None},
+             "notice": "n", "reporting_tenant": "r", "subject_accounts": [], "grounds": [],
+             "transactions": [], "proposal_history": [], "timeline": []}
+    md = _md(draft)
+    assert "\n## Fake section" not in md and "> \\#\\# Fake section" in md

@@ -84,12 +84,15 @@ class PostgrestRepo:
         if resp.status_code >= 400:
             try:
                 body = resp.json()
-                message = str(body.get("message") or body)
             except ValueError:
-                message = resp.text
+                body = resp.text
+            message = str(body.get("message") or body) if isinstance(body, dict) else str(body)
             raise _from_db_message(message)
         # Exact decimals (amounts), as psycopg returns them: never floats.
-        return json.loads(resp.text, parse_float=Decimal) if resp.content else None
+        try:
+            return json.loads(resp.text, parse_float=Decimal) if resp.content else None
+        except ValueError as exc:
+            raise RepoError(503, "Monitoring database returned an unreadable response.") from exc
 
 
 class PsycopgRepo:
