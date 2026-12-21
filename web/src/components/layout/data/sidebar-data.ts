@@ -1,11 +1,13 @@
 import {
   BellRing,
+  Briefcase,
   FileUp,
   Info,
   LayoutDashboard,
   Layers,
   Network,
   Repeat,
+  ShieldAlert,
   SlidersHorizontal,
   UserSearch,
   Workflow,
@@ -24,6 +26,13 @@ export const sidebarData: SidebarData = {
         { title: 'Cycle explorer', url: '/cycles', icon: Repeat },
         { title: 'Account lookup', url: '/accounts', icon: UserSearch },
         { title: 'Window sensitivity', url: '/sensitivity', icon: SlidersHorizontal },
+      ],
+    },
+    {
+      title: 'Monitoring',
+      items: [
+        { title: 'Alert queue', url: '/monitoring/alerts', icon: ShieldAlert },
+        { title: 'Cases', url: '/monitoring/cases', icon: Briefcase },
       ],
     },
     {

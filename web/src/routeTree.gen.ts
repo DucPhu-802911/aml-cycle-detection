@@ -13,6 +13,7 @@ import { Route as AppRouteRouteImport } from './routes/_app/route'
 import { Route as AppIndexRouteImport } from './routes/_app/index'
 import { Route as AppAboutRouteImport } from './routes/_app/about'
 import { Route as AppAlertsRouteImport } from './routes/_app/alerts'
+import { Route as AppMonitoringRouteRouteImport } from './routes/_app/monitoring/route'
 import { Route as AppPipelineRouteImport } from './routes/_app/pipeline'
 import { Route as AppScoreRouteImport } from './routes/_app/score'
 import { Route as AppSensitivityRouteImport } from './routes/_app/sensitivity'
@@ -21,6 +22,10 @@ import { Route as AppAccountsIndexRouteImport } from './routes/_app/accounts/ind
 import { Route as AppAccountsAccountIdRouteImport } from './routes/_app/accounts/$accountId'
 import { Route as AppCyclesIndexRouteImport } from './routes/_app/cycles/index'
 import { Route as AppCyclesCycleIdRouteImport } from './routes/_app/cycles/$cycleId'
+import { Route as AppMonitoringIndexRouteImport } from './routes/_app/monitoring/index'
+import { Route as AppMonitoringAlertsRouteImport } from './routes/_app/monitoring/alerts'
+import { Route as AppMonitoringCasesIndexRouteImport } from './routes/_app/monitoring/cases/index'
+import { Route as AppMonitoringCasesCaseIdRouteImport } from './routes/_app/monitoring/cases/$caseId'
 
 const AppRouteRoute = AppRouteRouteImport.update({
   id: '/_app',
@@ -39,6 +44,11 @@ const AppAboutRoute = AppAboutRouteImport.update({
 const AppAlertsRoute = AppAlertsRouteImport.update({
   id: '/alerts',
   path: '/alerts',
+  getParentRoute: () => AppRouteRoute,
+} as any)
+const AppMonitoringRouteRoute = AppMonitoringRouteRouteImport.update({
+  id: '/monitoring',
+  path: '/monitoring',
   getParentRoute: () => AppRouteRoute,
 } as any)
 const AppPipelineRoute = AppPipelineRouteImport.update({
@@ -81,9 +91,31 @@ const AppCyclesCycleIdRoute = AppCyclesCycleIdRouteImport.update({
   path: '/cycles/$cycleId',
   getParentRoute: () => AppRouteRoute,
 } as any)
+const AppMonitoringIndexRoute = AppMonitoringIndexRouteImport.update({
+  id: '/',
+  path: '/',
+  getParentRoute: () => AppMonitoringRouteRoute,
+} as any)
+const AppMonitoringAlertsRoute = AppMonitoringAlertsRouteImport.update({
+  id: '/alerts',
+  path: '/alerts',
+  getParentRoute: () => AppMonitoringRouteRoute,
+} as any)
+const AppMonitoringCasesIndexRoute = AppMonitoringCasesIndexRouteImport.update({
+  id: '/cases/',
+  path: '/cases/',
+  getParentRoute: () => AppMonitoringRouteRoute,
+} as any)
+const AppMonitoringCasesCaseIdRoute =
+  AppMonitoringCasesCaseIdRouteImport.update({
+    id: '/cases/$caseId',
+    path: '/cases/$caseId',
+    getParentRoute: () => AppMonitoringRouteRoute,
+  } as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof AppIndexRoute
+  '/monitoring': typeof AppMonitoringRouteRouteWithChildren
   '/about': typeof AppAboutRoute
   '/alerts': typeof AppAlertsRoute
   '/pipeline': typeof AppPipelineRoute
@@ -92,8 +124,12 @@ export interface FileRoutesByFullPath {
   '/typologies': typeof AppTypologiesRoute
   '/accounts/$accountId': typeof AppAccountsAccountIdRoute
   '/cycles/$cycleId': typeof AppCyclesCycleIdRoute
+  '/monitoring/alerts': typeof AppMonitoringAlertsRoute
   '/accounts/': typeof AppAccountsIndexRoute
   '/cycles/': typeof AppCyclesIndexRoute
+  '/monitoring/': typeof AppMonitoringIndexRoute
+  '/monitoring/cases/$caseId': typeof AppMonitoringCasesCaseIdRoute
+  '/monitoring/cases/': typeof AppMonitoringCasesIndexRoute
 }
 export interface FileRoutesByTo {
   '/about': typeof AppAboutRoute
@@ -105,12 +141,17 @@ export interface FileRoutesByTo {
   '/': typeof AppIndexRoute
   '/accounts/$accountId': typeof AppAccountsAccountIdRoute
   '/cycles/$cycleId': typeof AppCyclesCycleIdRoute
+  '/monitoring/alerts': typeof AppMonitoringAlertsRoute
   '/accounts': typeof AppAccountsIndexRoute
   '/cycles': typeof AppCyclesIndexRoute
+  '/monitoring': typeof AppMonitoringIndexRoute
+  '/monitoring/cases/$caseId': typeof AppMonitoringCasesCaseIdRoute
+  '/monitoring/cases': typeof AppMonitoringCasesIndexRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/_app': typeof AppRouteRouteWithChildren
+  '/_app/monitoring': typeof AppMonitoringRouteRouteWithChildren
   '/_app/about': typeof AppAboutRoute
   '/_app/alerts': typeof AppAlertsRoute
   '/_app/pipeline': typeof AppPipelineRoute
@@ -120,13 +161,18 @@ export interface FileRoutesById {
   '/_app/': typeof AppIndexRoute
   '/_app/accounts/$accountId': typeof AppAccountsAccountIdRoute
   '/_app/cycles/$cycleId': typeof AppCyclesCycleIdRoute
+  '/_app/monitoring/alerts': typeof AppMonitoringAlertsRoute
   '/_app/accounts/': typeof AppAccountsIndexRoute
   '/_app/cycles/': typeof AppCyclesIndexRoute
+  '/_app/monitoring/': typeof AppMonitoringIndexRoute
+  '/_app/monitoring/cases/$caseId': typeof AppMonitoringCasesCaseIdRoute
+  '/_app/monitoring/cases/': typeof AppMonitoringCasesIndexRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
   fullPaths:
     | '/'
+    | '/monitoring'
     | '/about'
     | '/alerts'
     | '/pipeline'
@@ -135,8 +181,12 @@ export interface FileRouteTypes {
     | '/typologies'
     | '/accounts/$accountId'
     | '/cycles/$cycleId'
+    | '/monitoring/alerts'
     | '/accounts/'
     | '/cycles/'
+    | '/monitoring/'
+    | '/monitoring/cases/$caseId'
+    | '/monitoring/cases/'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/about'
@@ -148,11 +198,16 @@ export interface FileRouteTypes {
     | '/'
     | '/accounts/$accountId'
     | '/cycles/$cycleId'
+    | '/monitoring/alerts'
     | '/accounts'
     | '/cycles'
+    | '/monitoring'
+    | '/monitoring/cases/$caseId'
+    | '/monitoring/cases'
   id:
     | '__root__'
     | '/_app'
+    | '/_app/monitoring'
     | '/_app/about'
     | '/_app/alerts'
     | '/_app/pipeline'
@@ -162,8 +217,12 @@ export interface FileRouteTypes {
     | '/_app/'
     | '/_app/accounts/$accountId'
     | '/_app/cycles/$cycleId'
+    | '/_app/monitoring/alerts'
     | '/_app/accounts/'
     | '/_app/cycles/'
+    | '/_app/monitoring/'
+    | '/_app/monitoring/cases/$caseId'
+    | '/_app/monitoring/cases/'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
@@ -198,6 +257,13 @@ declare module '@tanstack/react-router' {
       path: '/alerts'
       fullPath: '/alerts'
       preLoaderRoute: typeof AppAlertsRouteImport
+      parentRoute: typeof AppRouteRoute
+    }
+    '/_app/monitoring': {
+      id: '/_app/monitoring'
+      path: '/monitoring'
+      fullPath: '/monitoring'
+      preLoaderRoute: typeof AppMonitoringRouteRouteImport
       parentRoute: typeof AppRouteRoute
     }
     '/_app/pipeline': {
@@ -256,10 +322,56 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppCyclesCycleIdRouteImport
       parentRoute: typeof AppRouteRoute
     }
+    '/_app/monitoring/': {
+      id: '/_app/monitoring/'
+      path: '/'
+      fullPath: '/monitoring/'
+      preLoaderRoute: typeof AppMonitoringIndexRouteImport
+      parentRoute: typeof AppMonitoringRouteRoute
+    }
+    '/_app/monitoring/alerts': {
+      id: '/_app/monitoring/alerts'
+      path: '/alerts'
+      fullPath: '/monitoring/alerts'
+      preLoaderRoute: typeof AppMonitoringAlertsRouteImport
+      parentRoute: typeof AppMonitoringRouteRoute
+    }
+    '/_app/monitoring/cases/': {
+      id: '/_app/monitoring/cases/'
+      path: '/cases'
+      fullPath: '/monitoring/cases/'
+      preLoaderRoute: typeof AppMonitoringCasesIndexRouteImport
+      parentRoute: typeof AppMonitoringRouteRoute
+    }
+    '/_app/monitoring/cases/$caseId': {
+      id: '/_app/monitoring/cases/$caseId'
+      path: '/cases/$caseId'
+      fullPath: '/monitoring/cases/$caseId'
+      preLoaderRoute: typeof AppMonitoringCasesCaseIdRouteImport
+      parentRoute: typeof AppMonitoringRouteRoute
+    }
   }
 }
 
+interface AppMonitoringRouteRouteChildren {
+  AppMonitoringAlertsRoute: typeof AppMonitoringAlertsRoute
+  AppMonitoringIndexRoute: typeof AppMonitoringIndexRoute
+  AppMonitoringCasesCaseIdRoute: typeof AppMonitoringCasesCaseIdRoute
+  AppMonitoringCasesIndexRoute: typeof AppMonitoringCasesIndexRoute
+}
+
+const AppMonitoringRouteRouteChildren: AppMonitoringRouteRouteChildren = {
+  AppMonitoringAlertsRoute: AppMonitoringAlertsRoute,
+  AppMonitoringIndexRoute: AppMonitoringIndexRoute,
+  AppMonitoringCasesCaseIdRoute: AppMonitoringCasesCaseIdRoute,
+  AppMonitoringCasesIndexRoute: AppMonitoringCasesIndexRoute,
+}
+
+const AppMonitoringRouteRouteWithChildren =
+  AppMonitoringRouteRoute._addFileChildren(AppMonitoringRouteRouteChildren)
+
 interface AppRouteRouteChildren {
+  AppMonitoringRouteRoute: typeof AppMonitoringRouteRouteWithChildren
   AppAboutRoute: typeof AppAboutRoute
   AppAlertsRoute: typeof AppAlertsRoute
   AppPipelineRoute: typeof AppPipelineRoute
@@ -274,6 +386,7 @@ interface AppRouteRouteChildren {
 }
 
 const AppRouteRouteChildren: AppRouteRouteChildren = {
+  AppMonitoringRouteRoute: AppMonitoringRouteRouteWithChildren,
   AppAboutRoute: AppAboutRoute,
   AppAlertsRoute: AppAlertsRoute,
   AppPipelineRoute: AppPipelineRoute,
