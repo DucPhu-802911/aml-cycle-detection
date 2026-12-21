@@ -98,7 +98,8 @@ create table if not exists public.transactions (
   received_at           timestamptz not null default now(),
   unique (tenant_id, external_id),
   check ((amount_received is null) = (currency_received is null)),
-  check (ts <= received_at)
+  check (ts <= received_at),
+  check (isfinite(ts))
 );
 create index if not exists transactions_tenant_ts_idx on public.transactions (tenant_id, ts);
 create index if not exists transactions_tenant_from_idx on public.transactions (tenant_id, from_account, ts);
@@ -120,7 +121,8 @@ create table if not exists public.alerts (
   status           text not null default 'open' check (status in ('open', 'in_case', 'closed')),
   created_at       timestamptz not null default now(),
   unique (tenant_id, dedupe_key),
-  check (as_of <= created_at)
+  check (as_of <= created_at),
+  check (isfinite(as_of))
 );
 create index if not exists alerts_tenant_status_idx on public.alerts (tenant_id, status, created_at desc, id desc);
 
@@ -173,6 +175,17 @@ create table if not exists public.sanctions_list_versions (
   fetched_at   timestamptz not null,
   created_at   timestamptz not null default now(),
   unique (list, sha256)
+);
+
+-- Which list versions screened each batch: traceable even when a batch produced no sanctions alert.
+create table if not exists public.batch_screenings (
+  batch_id         uuid not null references public.ingest_batches(id),
+  tenant_id        uuid not null references public.tenants(id),
+  list_version_id  uuid not null references public.sanctions_list_versions(id),
+  names_screened   integer not null check (names_screened >= 0),
+  hits             integer not null check (hits >= 0),
+  screened_at      timestamptz not null default now(),
+  primary key (batch_id, list_version_id)
 );
 
 -- -----------------------------------------------------------------------------
@@ -346,7 +359,23 @@ begin
   insert into public.ingest_batches (id, tenant_id, idempotency_key, payload_sha256, source, row_count, result)
   values (v_batch_id, p_tenant_id, p_idempotency_key, p_payload_sha256, p_source, v_n, '{}'::jsonb);
 
+  -- The tenant may have been disabled while this call waited for the lock: check again and hold it.
+  perform 1 from public.tenants where id = p_tenant_id and disabled_at is null for share;
+  if not found then
+    raise exception '[AML_FORBIDDEN] Unknown or disabled tenant' using errcode = '42501';
+  end if;
+
   for v_row in select value from jsonb_array_elements(p_rows) loop
+    -- Text fields must be JSON strings (or null when optional), amounts strings or numbers: an object or
+    -- array would otherwise be stored as its JSON text.
+    if exists (select 1 from jsonb_each(v_row) e
+               where (e.key in ('external_id', 'ts', 'from_account', 'to_account', 'currency', 'currency_received',
+                                'payment_format', 'counterparty_name', 'counterparty_country')
+                      and jsonb_typeof(e.value) not in ('string', 'null'))
+                  or (e.key in ('amount', 'amount_received') and jsonb_typeof(e.value) not in ('string', 'number', 'null'))) then
+      raise exception '[AML_VALIDATION] row %: a field has the wrong JSON type', coalesce(v_row->>'external_id', '?')
+        using errcode = '22023';
+    end if;
     v_ext := btrim(coalesce(v_row->>'external_id', ''));
     if v_ext = '' or length(v_ext) > 128 then
       raise exception '[AML_VALIDATION] external_id is required (1 to 128 characters)' using errcode = '22023';
@@ -367,21 +396,21 @@ begin
     exception when others then
       raise exception '[AML_VALIDATION] row %: %', v_ext, sqlerrm using errcode = '22023';
     end;
-    if v_ts is null or v_ts > now() then
+    if v_ts is null or not isfinite(v_ts) or v_ts > now() then
       raise exception '[AML_VALIDATION] row %: ts is missing or in the future', v_ext using errcode = '22023';
     end if;
     if coalesce(length(v_from), 0) not between 1 and 128 or coalesce(length(v_to), 0) not between 1 and 128 then
       raise exception '[AML_VALIDATION] row %: from_account and to_account are required', v_ext using errcode = '22023';
     end if;
-    if v_amount is null or v_amount = 'NaN' or v_amount <= 0 or v_amount <> round(v_amount, 4) then
-      raise exception '[AML_VALIDATION] row %: amount must be a positive number with at most 4 decimals', v_ext
+    if v_amount is null or v_amount = 'NaN' or v_amount <= 0 or v_amount >= 1e20 or v_amount <> round(v_amount, 4) then
+      raise exception '[AML_VALIDATION] row %: amount must be a positive number below 1e20 with at most 4 decimals', v_ext
         using errcode = '22023';
     end if;
     if v_currency is null or v_currency !~ '^[A-Z]{3}$' then
       raise exception '[AML_VALIDATION] row %: currency must be an ISO 4217 code', v_ext using errcode = '22023';
     end if;
     if (v_amount_r is null) <> (v_currency_r is null)
-       or (v_amount_r is not null and (v_amount_r = 'NaN' or v_amount_r <= 0 or v_amount_r <> round(v_amount_r, 4)
+       or (v_amount_r is not null and (v_amount_r = 'NaN' or v_amount_r <= 0 or v_amount_r >= 1e20 or v_amount_r <> round(v_amount_r, 4)
                                        or v_currency_r !~ '^[A-Z]{3}$')) then
       raise exception '[AML_VALIDATION] row %: amount_received and currency_received go together and must be valid', v_ext
         using errcode = '22023';
@@ -460,7 +489,8 @@ begin
   if jsonb_array_length(p_alerts) > 5000 then
     raise exception '[AML_VALIDATION] at most 5000 alerts per call' using errcode = '22023';
   end if;
-  for v_a in select value from jsonb_array_elements(p_alerts) loop
+  -- Insert in dedupe-key order so concurrent overlapping calls cannot deadlock on the unique index.
+  for v_a in select value from jsonb_array_elements(p_alerts) order by value->>'dedupe_key', value::text loop
     if jsonb_typeof(v_a) <> 'object'
        or coalesce(v_a->>'source', '') not in ('tx_model', 'typology', 'sanctions')
        or coalesce(v_a->>'severity', '') not in ('low', 'medium', 'high')
@@ -477,8 +507,16 @@ begin
     exception when others then
       raise exception '[AML_VALIDATION] alert %: %', v_a->>'dedupe_key', sqlerrm using errcode = '22023';
     end;
-    if v_as_of is null or v_as_of > now() then
-      raise exception '[AML_VALIDATION] alert as_of is missing or in the future' using errcode = '22023';
+    if v_as_of is null or not isfinite(v_as_of) or v_as_of > now() then
+      raise exception '[AML_VALIDATION] alert as_of is missing, infinite or in the future' using errcode = '22023';
+    end if;
+    -- Point in time: every referenced transaction is this tenant's and happened by as_of.
+    if cardinality(v_ids) > 0 and (
+         select count(distinct t.external_id) from public.transactions t
+         where t.tenant_id = p_tenant_id and t.external_id = any (v_ids) and t.ts <= v_as_of
+       ) <> cardinality(array(select distinct unnest(v_ids))) then
+      raise exception '[AML_VALIDATION] alert % references transactions that are not this tenant''s or are after as_of',
+        v_a->>'dedupe_key' using errcode = '22023';
     end if;
     if v_score is not null and (v_score = 'NaN' or v_score < 0 or v_score > 1000) then
       raise exception '[AML_VALIDATION] alert score must be a finite number' using errcode = '22023';
@@ -499,6 +537,46 @@ begin
     v_id := null;
   end loop;
   return jsonb_build_object('created', to_jsonb(v_created), 'existing', v_existing);
+end;
+$$;
+
+-- Record the sanctions list versions that screened a batch (also when nothing matched).
+create or replace function public.aml_record_screening(p_tenant_id uuid, p_batch_id uuid, p_versions jsonb)
+returns integer
+language plpgsql
+security definer
+set search_path = pg_catalog, pg_temp
+as $$
+declare
+  v_v jsonb;
+  v_version_id uuid;
+  v_n integer := 0;
+begin
+  if not exists (select 1 from public.ingest_batches b join public.tenants t on t.id = b.tenant_id and t.disabled_at is null
+                 where b.id = p_batch_id and b.tenant_id = p_tenant_id) then
+    raise exception '[AML_NOT_FOUND] batch not found for this tenant' using errcode = 'P0404';
+  end if;
+  if p_versions is null or jsonb_typeof(p_versions) <> 'array' or jsonb_array_length(p_versions) = 0 then
+    raise exception '[AML_VALIDATION] versions must be a non-empty array' using errcode = '22023';
+  end if;
+  for v_v in select value from jsonb_array_elements(p_versions) order by value->>'list' loop
+    begin
+      insert into public.sanctions_list_versions (list, version, sha256, entry_count, fetched_at)
+      values (v_v->>'list', v_v->>'version', v_v->>'sha256', (v_v->>'entry_count')::integer, (v_v->>'fetched_at')::timestamptz)
+      on conflict (list, sha256) do nothing;
+      select id into v_version_id from public.sanctions_list_versions
+      where list = v_v->>'list' and sha256 = v_v->>'sha256';
+      insert into public.batch_screenings (batch_id, tenant_id, list_version_id, names_screened, hits)
+      values (p_batch_id, p_tenant_id, v_version_id, (v_v->>'names_screened')::integer, (v_v->>'hits')::integer)
+      on conflict (batch_id, list_version_id) do nothing;
+    exception
+      when not_null_violation or check_violation or invalid_text_representation or numeric_value_out_of_range
+           or invalid_datetime_format or datetime_field_overflow then
+        raise exception '[AML_VALIDATION] screening version %: %', v_v->>'list', sqlerrm using errcode = '22023';
+    end;
+    v_n := v_n + 1;
+  end loop;
+  return v_n;
 end;
 $$;
 
@@ -756,6 +834,7 @@ alter table public.cases                    owner to aml_owner;
 alter table public.case_alerts              owner to aml_owner;
 alter table public.case_events              owner to aml_owner;
 alter table public.sanctions_list_versions  owner to aml_owner;
+alter table public.batch_screenings         owner to aml_owner;
 
 alter table public.tenants                  enable row level security;
 alter table public.tenant_members           enable row level security;
@@ -767,10 +846,12 @@ alter table public.cases                    enable row level security;
 alter table public.case_alerts              enable row level security;
 alter table public.case_events              enable row level security;
 alter table public.sanctions_list_versions  enable row level security;
+alter table public.batch_screenings         enable row level security;
 
 revoke all on table
   public.tenants, public.tenant_members, public.api_keys, public.ingest_batches, public.transactions,
-  public.alerts, public.cases, public.case_alerts, public.case_events, public.sanctions_list_versions
+  public.alerts, public.cases, public.case_alerts, public.case_events, public.sanctions_list_versions,
+  public.batch_screenings
 from public, anon, authenticated, service_role;
 
 -- The identity sequence of case_events gets Supabase's default sequence grants: remove them all.
@@ -783,6 +864,7 @@ alter function public.aml_append_case_event(uuid, uuid, uuid, text, text, jsonb)
 alter function public.aml_resolve_api_key(text) owner to aml_owner;
 alter function public.aml_ingest_batch(uuid, uuid, text, text, jsonb) owner to aml_owner;
 alter function public.aml_upsert_alerts(uuid, jsonb) owner to aml_owner;
+alter function public.aml_record_screening(uuid, uuid, jsonb) owner to aml_owner;
 alter function public.aml_case_open(uuid, uuid, uuid[], text) owner to aml_owner;
 alter function public.aml_lock_case(uuid, uuid, integer) owner to aml_owner;
 alter function public.aml_case_assign(uuid, uuid, uuid, uuid, integer) owner to aml_owner;
@@ -802,6 +884,7 @@ revoke all on function
   public.aml_resolve_api_key(text),
   public.aml_ingest_batch(uuid, uuid, text, text, jsonb),
   public.aml_upsert_alerts(uuid, jsonb),
+  public.aml_record_screening(uuid, uuid, jsonb),
   public.aml_case_open(uuid, uuid, uuid[], text),
   public.aml_case_assign(uuid, uuid, uuid, uuid, integer),
   public.aml_case_note(uuid, uuid, uuid, text, integer),
@@ -815,6 +898,7 @@ grant execute on function
   public.aml_resolve_api_key(text),
   public.aml_ingest_batch(uuid, uuid, text, text, jsonb),
   public.aml_upsert_alerts(uuid, jsonb),
+  public.aml_record_screening(uuid, uuid, jsonb),
   public.aml_case_open(uuid, uuid, uuid[], text),
   public.aml_case_assign(uuid, uuid, uuid, uuid, integer),
   public.aml_case_note(uuid, uuid, uuid, text, integer),
