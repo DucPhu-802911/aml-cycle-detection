@@ -71,7 +71,10 @@ export function MonitoringProvider({ children }: { children: ReactNode }) {
       setSession(next)
       setAuthLoading(false)
     }
-    void supabase.auth.getSession().then(({ data }) => apply(data.session ?? null))
+    void supabase.auth
+      .getSession()
+      .then(({ data }) => apply(data.session ?? null))
+      .catch(() => apply(null)) // never leave the page loading forever
     const {
       data: { subscription },
     } = supabase.auth.onAuthStateChange((_event, nextSession) => apply(nextSession ?? null))

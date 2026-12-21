@@ -494,7 +494,11 @@ function AlertsBody() {
               <Button
                 type='button'
                 variant='outline'
-                onClick={() => setDialogOpen(false)}
+                onClick={() => {
+                  setDialogOpen(false)
+                  setCaseTitle('')
+                  setOpenError(null)
+                }}
                 disabled={openCaseMutation.isPending}
               >
                 Cancel
