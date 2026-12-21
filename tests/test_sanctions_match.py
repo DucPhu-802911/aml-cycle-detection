@@ -110,6 +110,7 @@ def test_threshold_comes_from_config_yaml(tmp_path: Path):
     assert len(strict_screener.screen("Hoàng Minh Quang", entity_type="individual")) == 1
 
 
+@pytest.mark.snapshot_ids
 def test_full_snapshot_blocking_and_latency_under_50ms():
     """Verify full OFAC SDN + UN committed snapshot screens well under 50 ms/call."""
     assert DEFAULT_PARQUET_PATH.exists(), "Committed snapshot data/sanctions/entries.parquet missing"
@@ -413,6 +414,7 @@ def test_hit_score_is_full_precision_not_prematurely_rounded():
     assert hits[0].score != round(hits[0].score, 4)
 
 
+@pytest.mark.snapshot_ids
 def test_blocking_recall_on_short_token_early_edits_and_vs_brute_force():
     """Verify blocking recalls short-token 1-char edits and matches brute-force scoring on snapshot."""
     assert DEFAULT_PARQUET_PATH.exists()

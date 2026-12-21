@@ -160,7 +160,7 @@ def _validate_csv_payload(
             f"CSV file {filename} contains zero valid rows (expected >= {min_cols} columns)"
         )
     total_non_empty = valid_rows + malformed_rows
-    if malformed_rows > 0 and (valid_rows < 100 or malformed_rows / total_non_empty > 0.01):
+    if malformed_rows > 0:  # official files have none; any malformed row means a damaged download
         raise FetchError(
             f"CSV file {filename} has {malformed_rows}/{total_non_empty} malformed rows "
             f"(expected >= {min_cols} columns with numeric ent_num)"
@@ -225,7 +225,7 @@ def _validate_payload(
 def _validate_ofac_link_keys(
     ent_nums_by_file: dict[str, set[str]],
     *,
-    min_link_ratio: float = 0.90,
+    min_link_ratio: float = 1.0,
 ) -> None:
     """Verify alt.csv and add.csv reference valid ent_num keys present in sdn.csv."""
     sdn_ids = ent_nums_by_file.get("sdn.csv", set())
@@ -526,6 +526,10 @@ def fetch_all(
 
         # Cross-file OFAC link-key integrity check before publishing.
         _validate_ofac_link_keys(ent_nums_by_file)
+        # The three OFAC files must come from one publication: differing publish dates mean a mixed set.
+        ofac_dates = {f: manifest_files[f].get("publish_date") for f in ("sdn.csv", "alt.csv", "add.csv") if f in manifest_files}
+        if len({d for d in ofac_dates.values() if d}) > 1:
+            raise FetchError(f"OFAC files come from different publications: {ofac_dates}")
 
         # Separate drift checks (primary, aliases, addresses, UN) against previous raw snapshot.
         prev_manifest_path = out_dir / "manifest.json"

@@ -196,6 +196,46 @@ def _extract_ofac_nationalities(remarks: str) -> list[str]:
     return _dedupe_preserve_order(nats)
 
 
+_AKA_RE = re.compile(r"\ba\.k\.a\.,?\s+'((?:[^']|'(?=[A-Za-z]))+)'")
+_NOTE_DOB_RE = re.compile(
+    r"\b(?:DOB|D\.O\.B\.|DPOB|born(?:\s+on|\s+in)?)\s*[:\-]?\s*"
+    r"(\d{1,2}\s+[A-Za-z]{3,9}\.?\s+\d{4}|\d{4})(?!\d)"
+)
+_NOTE_SCRIPT_RE = re.compile(
+    r"\b[Ii]n\s+(?:Arabic|Cyrillic|Russian|Ukrainian|Belarusian|Chinese|Persian|Farsi|Pashto|Urdu|Korean|Hebrew|"
+    r"[Oo]riginal\s+script)(?:\s+script)?\s*:\s*([^\n;,()]+)"
+)
+
+
+def extract_remark_akas(remarks: str) -> list[str]:
+    """Quoted a.k.a. names inside OFAC Remarks (e.g. "a.k.a. 'EL SENOR'")."""
+    out = []
+    for m in _AKA_RE.finditer(remarks or ""):
+        name = " ".join(m.group(1).split()).strip(" .")
+        if 2 <= len(name) <= 200:
+            out.append(name)
+    return _dedupe_preserve_order(out)
+
+
+def extract_alias_note(note: str) -> tuple[str | None, list[str]]:
+    """Bounded patterns from a UN alias NOTE: a date of birth and original-script spellings.
+
+    Only explicit forms are read ("DOB: 11 Apr. 1963", "born in 1976", "(DPOB - 1977)", "In Arabic: ...");
+    a script spelling must contain non-Latin letters. Anything else in the note is ignored.
+    """
+    from .normalize import has_non_latin
+
+    text = note or ""
+    dob_m = _NOTE_DOB_RE.search(text)
+    dob = dob_m.group(1).strip() if dob_m else None
+    scripts = []
+    for m in _NOTE_SCRIPT_RE.finditer(text):
+        cand = " ".join(m.group(1).split()).strip(" .")
+        if cand and has_non_latin(cand):
+            scripts.append(cand)
+    return dob, _dedupe_preserve_order(scripts)
+
+
 def parse_ofac_sdn(
     sdn_csv_path: str | Path,
     alt_csv_path: str | Path | None = None,
@@ -216,9 +256,11 @@ def parse_ofac_sdn(
         alt_p = Path(alt_csv_path)
         if not alt_p.exists():
             raise ParseError(f"OFAC alt.csv file not found: {alt_p}")
-        for row in _read_strict_csv_rows(alt_p):
-            if len(row) < 4:
+        for n, row in enumerate(_read_strict_csv_rows(alt_p), start=1):
+            if not row or not any(c.strip() for c in row):
                 continue
+            if len(row) < 4:
+                raise ParseError(f"OFAC alt.csv row {n} has {len(row)} columns (expected >= 4)")
             ent_num = _clean_ofac_field(row[0])
             alt_name = _clean_ofac_field(row[3])
             if ent_num and alt_name:
@@ -229,18 +271,22 @@ def parse_ofac_sdn(
         add_p = Path(add_csv_path)
         if not add_p.exists():
             raise ParseError(f"OFAC add.csv file not found: {add_p}")
-        for row in _read_strict_csv_rows(add_p):
-            if len(row) < 5:
+        for n, row in enumerate(_read_strict_csv_rows(add_p), start=1):
+            if not row or not any(c.strip() for c in row):
                 continue
+            if len(row) < 5:
+                raise ParseError(f"OFAC add.csv row {n} has {len(row)} columns (expected >= 5)")
             ent_num = _clean_ofac_field(row[0])
             country = _clean_ofac_field(row[4])
             if ent_num and country:
                 countries_by_id[ent_num].append(country)
 
     records: list[dict[str, Any]] = []
-    for row in _read_strict_csv_rows(sdn_path):
-        if len(row) < 12:
+    for n, row in enumerate(_read_strict_csv_rows(sdn_path), start=1):
+        if not row or not any(c.strip() for c in row):
             continue
+        if len(row) < 12:
+            raise ParseError(f"OFAC sdn.csv row {n} has {len(row)} columns (expected >= 12)")
         ent_num = _clean_ofac_field(row[0])
         primary_name = _clean_ofac_field(row[1])
         if not ent_num or not primary_name:
@@ -269,6 +315,15 @@ def parse_ofac_sdn(
             for a in _dedupe_preserve_order(raw_aliases)
             if a.casefold() != primary_name.casefold()
         ]
+        qualities = [""] * len(aliases)
+        # a.k.a. names that OFAC gives only inside Remarks: kept as weak ("low") aliases, never as
+        # strong ones, so a match on them alone is scored with the low-quality penalty.
+        known = {a.casefold() for a in aliases} | {primary_name.casefold()}
+        for weak in extract_remark_akas(remarks):
+            if weak.casefold() not in known:
+                known.add(weak.casefold())
+                aliases.append(weak)
+                qualities.append("low")
 
         records.append(
             {
@@ -278,7 +333,7 @@ def parse_ofac_sdn(
                 "primary_name": primary_name,
                 "aliases": aliases,
                 "alias_dobs": [""] * len(aliases),
-                "alias_qualities": [""] * len(aliases),
+                "alias_qualities": qualities,
                 "dob": dob,
                 "nationality": nationality,
                 "address_countries": addr_countries,
@@ -445,10 +500,14 @@ def parse_un_consolidated(
             raw_alias_items: list[tuple[str, str | None, str]] = []
             for alias_el in ind.findall("INDIVIDUAL_ALIAS"):
                 alias_name = _xml_text(alias_el, "ALIAS_NAME")
-                alias_dob = _xml_text(alias_el, "DATE_OF_BIRTH") or None
+                note_dob, note_scripts = extract_alias_note(_xml_text(alias_el, "NOTE"))
+                alias_dob = _xml_text(alias_el, "DATE_OF_BIRTH") or note_dob
                 alias_quality = _xml_text(alias_el, "QUALITY")
                 if alias_name:
                     raw_alias_items.append((alias_name, alias_dob, alias_quality))
+                # Original-script spellings given in the alias NOTE ("In Arabic: ..."): same quality and DOB.
+                for script_name in note_scripts:
+                    raw_alias_items.append((script_name, alias_dob, alias_quality))
             orig_script = _xml_text(ind, "NAME_ORIGINAL_SCRIPT")
             if orig_script:
                 raw_alias_items.append((orig_script, None, "good"))

@@ -266,6 +266,18 @@ def _strip_trailing_dotted_suffixes(tokens: list[str]) -> list[str]:
     return result
 
 
+def _strip_leading_honorifics(tokens: list[str]) -> list[str]:
+    """Drop honorifics only where they are titles: at the start of the name ("Sheikh Ali ...").
+
+    Inside a name the same word can be a name part ("Al Sheikh"), so it is kept there; removing it
+    anywhere made unrelated people collapse to one key.
+    """
+    i = 0
+    while i < len(tokens) - 1 and tokens[i] in HONORIFICS:
+        i += 1
+    return list(tokens[i:])
+
+
 def strip_affixes_from_tokens(
     tokens: list[str],
     *,
@@ -284,7 +296,7 @@ def strip_affixes_from_tokens(
         return list(tokens)
 
     if etype == "individual":
-        filtered = [tok for tok in tokens if tok not in HONORIFICS]
+        filtered = _strip_leading_honorifics(tokens)
         return filtered if filtered else list(tokens)
 
     if etype == "entity":
@@ -311,11 +323,7 @@ def strip_affixes_from_tokens(
     # Unknown entity_type (None): strip unambiguous honorifics & unambiguous corporate suffixes,
     # never ambiguous 2-letter trailing suffixes ("sa", "co", "ag", ...) or bare "s a"/"b v"/"n v".
     filtered = _strip_multi_word_phrases(tokens, MULTI_WORD_LEGAL_SUFFIXES)
-    filtered = [
-        tok
-        for tok in filtered
-        if tok not in HONORIFICS and tok not in LEGAL_SUFFIXES
-    ]
+    filtered = _strip_leading_honorifics([tok for tok in filtered if tok not in LEGAL_SUFFIXES])
     return filtered if filtered else list(tokens)
 
 

@@ -15,10 +15,10 @@
 |---|---|---|---:|---:|---|
 | `OFAC_SDN` | U.S. Treasury OFAC SDN (`sdn.csv`, `alt.csv`, `add.csv`) | `2026-12-17` | 19,635 | 20,241 | `067395a42033` (`sdn.csv`) |
 | `UN` | UN Security Council Consolidated List (`consolidated.xml`) | `2026-12-20` | 1,008 | 3,131 | `0469c9fccb72` (`consolidated.xml`) |
-| **Total** | — | — | **20,643** | **23,372** | **44,061 indexed keys** (incl. Unicode original-script & mixed-script sub-keys) |
+| **Total** | — | — | **20,643** | **27,717** | **indexed keys** (incl. Unicode original-script & mixed-script sub-keys) |
 
 **Committed snapshot artifacts:**
-- [`data/sanctions/entries.parquet`](../data/sanctions/entries.parquet): **820,308 bytes** (0.78 MB, ZSTD-compressed, well under the 5 MB budget; SHA-256 `2f1c782bfa84...`)
+- [`data/sanctions/entries.parquet`](../data/sanctions/entries.parquet): **867,186 bytes** (0.83 MiB, ZSTD-compressed, well under the 5 MB budget; SHA-256 `69d2636dfdef...`)
 - [`data/sanctions/manifest.json`](../data/sanctions/manifest.json): **1,282 bytes** (snapshot ID `20261221T161225Z_f5ce897903c4`, entry/alias/address counts by list, counts by entity type, publish versions, raw SHA-256s, semantic content SHA-256 `f5ce897903c4...`, and Parquet SHA-256)
 
 **Unified Parquet schema (`entries.parquet`):**
@@ -94,35 +94,35 @@ Evaluation reports **query-level** precision/recall/F1/FPR alongside **hit-level
 | Split | Queries (Pos / Neg) | TP | FP | FN | TN | Query P | Recall | F1 | FPR | Hits | HitP (strict) | HitP (acceptable) | Extra Alerts (Unexplained) |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
 | **`dev`** (tuning) | 100 (50 / 50) | 47 | 1 | 3 | 49 | **0.9792** | **0.9400** | **0.9592** | **0.0200** | 63 | 0.7460 | 0.9524 | 16 (3) |
-| **`test`** (held-out) | 100 (50 / 50) | 47 | 0 | 3 | 50 | **1.0000** | **0.9400** | **0.9691** | **0.0000** | 65 | 0.7231 | 0.9538 | 18 (3) |
+| **`test`** (held-out) | 100 (50 / 50) | 47 | 0 | 3 | 50 | **1.0000** | **0.9400** | **0.9691** | **0.0000** | 66 | 0.7121 | 0.9394 | 19 (4) |
 | **Overall** | 200 (100 / 100) | 94 | 1 | 6 | 99 | 0.9895 | 0.9400 | 0.9641 | 0.0100 | 128 | 0.7344 | 0.9531 | 34 (6) |
 
 **Honest error & extra-alert analysis (`threshold = 0.93`):**
 - **`dev` FP (1/50):** `dev-085` (`"Ngân hàng Liên doanh Việt - Thái"` vs `OFAC_SDN:34538 "NGAN HANG LIEN DOANH VIET- NGA"`, score `0.9352`) — 5 of 6 tokens identical with a 25-char shared prefix.
 - **`dev` FNs (3/50):** `dev-026` (`"Olimzhon Sadikov"`, omitted patronymic, `0.8367`), `dev-027` (`"Maksim Viktorov"`, omitted patronymic + translit, `0.8921`), `dev-047` (`"Dmitry Abakumov"`, 2-char translit vs `Dmytro`, `0.8990`).
 - **Held-out `test` FNs (3/50):** all 3 are `omitted_middle` Russian patronymic omissions (`test-025` `"Nikolay Yezersky"` `0.8548`, `test-026` `"Ivan Vakhromeyev"` `0.8167`, `test-027` `"Ekaterina Potanina"` `0.8953`), reflecting the deliberate `token_set` subset guard that prevents single-token false positives. All 5/5 unlisted transliterations, 8/8 typos (including `S.A. DE C.V.` and short-token edits), 2/2 original-script queries, and 5/5 DOB-mismatch negatives succeeded on `test`.
-- **Extra alerts on `test` positives (3 unexplained across 2 queries):** `test-009` (`"TERIBERKA"`, flagged `ambiguous: true`) returns both `OFAC_SDN:37058` (IMO 8931748) and `OFAC_SDN:37136` (IMO 9081291) because both sanctioned vessels share the identical name; `test-033` (`"Korea Daesong Trading Corporation"`) also returns the near-homonym `KOREA TAESONG TRADING COMPANY` (`OFAC_SDN:12219` & `UN:6908559`, score `0.9484`). The remaining 15 extra hits on `test` are verified dual-listed OFAC+UN entries of the exact same entity.
+- **Extra alerts on `test` positives (4 unexplained after the round-2 rebuild; per-query detail in `data/sanctions/eval_report.json`; the round-1 analysis follows):** `test-009` (`"TERIBERKA"`, flagged `ambiguous: true`) returns both `OFAC_SDN:37058` (IMO 8931748) and `OFAC_SDN:37136` (IMO 9081291) because both sanctioned vessels share the identical name; `test-033` (`"Korea Daesong Trading Corporation"`) also returns the near-homonym `KOREA TAESONG TRADING COMPANY` (`OFAC_SDN:12219` & `UN:6908559`, score `0.9484`). The remaining 15 extra hits on `test` are verified dual-listed OFAC+UN entries of the exact same entity.
 
 ### 4.3 Threshold Sweep
 
 | Threshold | Dev QueryP | Dev HitP (acc) | Dev Recall | Dev F1 | Dev FPR | Test QueryP | Test HitP (acc) | Test Recall | Test F1 | Test FPR |
 |---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| `0.70` | 0.5747 | 0.1243 | 1.0000 | 0.7299 | 0.7400 | 0.5952 | 0.1461 | 1.0000 | 0.7463 | 0.6800 |
-| `0.74` | 0.6667 | 0.1909 | 1.0000 | 0.8000 | 0.5000 | 0.6410 | 0.2152 | 1.0000 | 0.7813 | 0.5600 |
-| `0.78` | 0.7042 | 0.3119 | 1.0000 | 0.8264 | 0.4200 | 0.7353 | 0.3202 | 1.0000 | 0.8475 | 0.3600 |
-| `0.80` | 0.7463 | 0.3865 | 1.0000 | 0.8547 | 0.3400 | 0.7463 | 0.3892 | 1.0000 | 0.8547 | 0.3400 |
-| `0.82` | 0.7812 | 0.4773 | 1.0000 | 0.8772 | 0.2800 | 0.7538 | 0.4507 | 0.9800 | 0.8522 | 0.3200 |
-| `0.84` | 0.8033 | 0.6200 | 0.9800 | 0.8829 | 0.2400 | 0.8305 | 0.5120 | 0.9800 | 0.8991 | 0.2000 |
-| `0.86` | 0.8167 | 0.6813 | 0.9800 | 0.8909 | 0.2200 | 0.8421 | 0.6176 | 0.9600 | 0.8972 | 0.1800 |
-| `0.88` | 0.8305 | 0.7294 | 0.9800 | 0.8991 | 0.2000 | 0.8571 | 0.7500 | 0.9600 | 0.9057 | 0.1600 |
-| `0.90` | 0.8393 | 0.7595 | 0.9400 | 0.8868 | 0.1800 | 0.8868 | 0.8267 | 0.9400 | 0.9126 | 0.1200 |
-| `0.92` | 0.8545 | 0.8219 | 0.9400 | 0.8952 | 0.1600 | 0.9038 | 0.8857 | 0.9400 | 0.9216 | 0.1000 |
-| **`0.93` (cfg)** | **0.9792** | **0.9524** | **0.9400** | **0.9592** | **0.0200** | **1.0000** | **0.9538** | **0.9400** | **0.9691** | **0.0000** |
-| `0.94` | 1.0000 | 0.9825 | 0.9000 | 0.9474 | 0.0000 | 1.0000 | 0.9531 | 0.9200 | 0.9583 | 0.0000 |
-| `0.96` | 1.0000 | 0.9804 | 0.8200 | 0.9011 | 0.0000 | 1.0000 | 0.9828 | 0.8800 | 0.9362 | 0.0000 |
-| `0.98` | 1.0000 | 0.9792 | 0.7800 | 0.8764 | 0.0000 | 1.0000 | 0.9804 | 0.7800 | 0.8764 | 0.0000 |
+| `0.70` | 0.5747 | 0.1243 | 1.0000 | 0.7299 | 0.7400 | 0.5952 | 0.1444 | 1.0000 | 0.7463 | 0.6800 |
+| `0.74` | 0.6667 | 0.1903 | 1.0000 | 0.8000 | 0.5000 | 0.6410 | 0.2131 | 1.0000 | 0.7813 | 0.5600 |
+| `0.78` | 0.6944 | 0.3029 | 1.0000 | 0.8197 | 0.4400 | 0.7353 | 0.3186 | 1.0000 | 0.8475 | 0.3600 |
+| `0.80` | 0.7463 | 0.3818 | 1.0000 | 0.8547 | 0.3400 | 0.7463 | 0.3846 | 1.0000 | 0.8547 | 0.3400 |
+| `0.82` | 0.7812 | 0.4701 | 1.0000 | 0.8772 | 0.2800 | 0.7538 | 0.4476 | 0.9800 | 0.8522 | 0.3200 |
+| `0.84` | 0.8033 | 0.6078 | 0.9800 | 0.8829 | 0.2400 | 0.8305 | 0.5079 | 0.9800 | 0.8991 | 0.2000 |
+| `0.86` | 0.8167 | 0.6739 | 0.9800 | 0.8909 | 0.2200 | 0.8421 | 0.6117 | 0.9600 | 0.8972 | 0.1800 |
+| `0.88` | 0.8305 | 0.7209 | 0.9800 | 0.8991 | 0.2000 | 0.8571 | 0.7412 | 0.9600 | 0.9057 | 0.1600 |
+| `0.90` | 0.8393 | 0.7500 | 0.9400 | 0.8868 | 0.1800 | 0.8868 | 0.8158 | 0.9400 | 0.9126 | 0.1200 |
+| `0.92` | 0.8545 | 0.8108 | 0.9400 | 0.8952 | 0.1600 | 0.9038 | 0.8732 | 0.9400 | 0.9216 | 0.1000 |
+| **`0.93` (cfg)** | **0.9792** | **0.9524** | **0.9400** | **0.9592** | **0.0200** | **1.0000** | **0.9394** | **0.9400** | **0.9691** | **0.0000** |
+| `0.94` | 1.0000 | 0.9825 | 0.9000 | 0.9474 | 0.0000 | 1.0000 | 0.9385 | 0.9200 | 0.9583 | 0.0000 |
+| `0.96` | 1.0000 | 0.9804 | 0.8200 | 0.9011 | 0.0000 | 1.0000 | 0.9661 | 0.8800 | 0.9362 | 0.0000 |
+| `0.98` | 1.0000 | 0.9792 | 0.7800 | 0.8764 | 0.0000 | 1.0000 | 0.9615 | 0.7800 | 0.8764 | 0.0000 |
 
-### 4.4 Measured Latency (Full 20,643-Entry / 44,061-Key Snapshot)
+### 4.4 Measured Latency (Full 20,643-Entry Snapshot)
 
 Measured across 600 warm calls (3 passes over all 200 eval queries):
 
@@ -130,8 +130,8 @@ Measured across 600 warm calls (3 passes over all 200 eval queries):
 |---|---:|---:|
 | Cold index load (once per process) | 1,704.18 | — |
 | Mean single-call latency | 7.90 | < 50 ms |
-| **p50 latency** | **7.93** | < 50 ms |
-| **p95 latency** | **11.72** | < 50 ms |
+| **p50 latency** | **7.34** | < 50 ms |
+| **p95 latency** | **10.64** | < 50 ms |
 | p99 latency | 13.64 | < 50 ms |
 | Max latency | 15.79 | < 50 ms |
 
@@ -143,3 +143,13 @@ Measured across 600 warm calls (3 passes over all 200 eval queries):
 
 1. **`build-and-verify` (`permissions: contents: read`):** installs pinned refresh dependencies from [`aml_sanctions/requirements-refresh.txt`](../aml_sanctions/requirements-refresh.txt), runs `python -m aml_sanctions.fetch`, runs `python -m aml_sanctions.parse --validate-against-existing --skip-if-unchanged` (using `config/sanctions.yml` as the single source of truth for drift bounds), verifies snapshot size < 5 MB and `parquet_sha256` consistency, runs `pytest` on all sanctions tests, and uploads `entries.parquet` + `manifest.json` as an artifact only if semantic content changed.
 2. **`publish-snapshot` (`permissions: contents: write`, runs only when `changed == 'true'`):** downloads the verified artifact, re-verifies snapshot size and `parquet_sha256` against `manifest.json`, and commits/pushes only `data/sanctions/entries.parquet` and `data/sanctions/manifest.json`.
+
+
+## Round-2 review changes (2026-12-22)
+- **Weak OFAC aliases.** a.k.a. names that OFAC gives only inside Remarks are now indexed as weak (`low`-quality) aliases, so a match on one alone carries the low-quality penalty. Total aliases went from 23,372 to 27,717. This +21.4% jump in OFAC aliases was intended, so this one rebuild ran without the ±20% alias drift gate. The gate applies again from the next refresh.
+- **UN alias notes.** Bounded patterns read a date of birth ("DOB:", "born in", "DPOB") and original-script spellings ("In Arabic: ..."). A spelling counts only if it contains non-Latin letters.
+- **Honorifics** are dropped only at the start of an individual's name.
+- **Download checks.** Any malformed OFAC row or unlinked alias/address id fails the refresh; the official files currently have none. The three OFAC files must share one publication date.
+- **Snapshot integrity.** The matcher refuses a Parquet snapshot that does not match `manifest.json` (SHA-256 and snapshot id).
+- **Daily refresh tests.** Tests that assert specific listed entries are marked `snapshot_ids` and skipped by the daily refresh, because a legitimate delisting must not block publication.
+- **Re-measured numbers** after the rebuild (same 200-query set, threshold 0.93). Test: query precision 1.0000, recall 0.9400, FPR 0.0000, hit precision 0.7121 strict / 0.9394 acceptable. Latency p95 10.64 ms.

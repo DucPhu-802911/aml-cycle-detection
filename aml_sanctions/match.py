@@ -256,11 +256,47 @@ def _align_token_strings(
     return " ".join(q_aligned), " ".join(c_aligned), order_swapped
 
 
+class SnapshotIntegrityError(RuntimeError):
+    """The Parquet snapshot and its manifest are not the same published version."""
+
+
+def verify_snapshot(path: Path) -> None:
+    """Fail closed when manifest.json (next to the Parquet file) does not describe this exact file.
+
+    The Parquet file and the manifest are replaced one after the other; a reader that catches them
+    between the two writes, or after an interrupted refresh, must not screen against a mixed pair.
+    """
+    import hashlib
+    import json
+
+    manifest_path = path.with_name("manifest.json")
+    if not manifest_path.exists():
+        return
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    expected = manifest.get("parquet_sha256")
+    actual = hashlib.sha256(path.read_bytes()).hexdigest()
+    if expected and expected != actual:
+        raise SnapshotIntegrityError(
+            f"{path.name} (sha256 {actual[:12]}) does not match manifest.json ({str(expected)[:12]}); "
+            "the snapshot is mid-update or damaged"
+        )
+    try:
+        import pyarrow.parquet as pq
+
+        meta = pq.ParquetFile(path).schema_arrow.metadata or {}
+        snap = (meta.get(b"aml_sanctions_snapshot_id") or b"").decode()
+        if snap and manifest.get("snapshot_id") and snap != manifest["snapshot_id"]:
+            raise SnapshotIntegrityError(f"snapshot id {snap} differs from manifest {manifest['snapshot_id']}")
+    except ImportError:
+        pass
+
+
 def load_entries_parquet(parquet_path: str | Path = DEFAULT_PARQUET_PATH) -> list[dict[str, Any]]:
     """Load normalised sanctions entries from Parquet without pandas/Spark."""
     path = Path(parquet_path)
     if not path.exists():
         raise FileNotFoundError(f"Sanctions snapshot not found: {path}")
+    verify_snapshot(path)
 
     desired_cols = [
         "list",
