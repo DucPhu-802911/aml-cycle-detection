@@ -124,16 +124,23 @@ Evaluation reports **query-level** precision/recall/F1/FPR alongside **hit-level
 
 ### 4.4 Measured Latency (Full 20,643-Entry Snapshot)
 
-Measured across 600 warm calls (3 passes over all 200 eval queries):
+Measured across 600 warm calls (3 passes over all 200 eval queries), re-measured on 2026-12-22 after the
+sound upper-bound pruning in `_score_candidates`. The pruning only skips candidates that cannot reach the
+threshold, and the re-run gives the same dev and test metrics as above. Single machine, local run; source: `data/sanctions/eval_report.json`.
 
-| Metric | Measured (ms) | Target |
-|---|---:|---:|
-| Cold index load (once per process) | 1,704.18 | — |
-| Mean single-call latency | 7.90 | < 50 ms |
-| **p50 latency** | **7.48** | < 50 ms |
-| **p95 latency** | **11.01** | < 50 ms |
-| p99 latency | 13.64 | < 50 ms |
-| Max latency | 15.79 | < 50 ms |
+| Metric | Measured (ms) | Before pruning (ms) | Target |
+|---|---:|---:|---:|
+| Cold index load (once per process) | 1,900.52 | 1,700.91 | — |
+| Mean single-call latency | 2.96 | 7.39 | < 50 ms |
+| **p50 latency** | **2.87** | 7.48 | < 50 ms |
+| **p95 latency** | **5.16** | 11.01 | < 50 ms |
+| p99 latency | 6.36 | 12.27 | < 50 ms |
+| Max latency | 9.09 | 13.64 | < 50 ms |
+
+Screening inside ingest (`api/aml_service/screening.py`) screens each distinct counterparty once per batch
+and caches results per snapshot. Worst case measured: a 5,000-row batch with 5,000 distinct names (no
+entity type) takes about **23 s** of CPU (`tests/db/test_screening_api.py`), so very large batches should be
+split by the sender; moving large-batch screening to a background job is tracked as a follow-up.
 
 ---
 

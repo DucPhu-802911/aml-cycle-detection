@@ -24,6 +24,25 @@ A production-style Medallion data pipeline (**PySpark → Parquet → dbt-duckdb
 | **Point-in-time risk score** (trailing 7-day closed cycles, `end_ts <= t`) | Hold-out top 200 cases: **91.0%** laundering (outperforming whole-period batch **87.5%** vs **19.1%** random) |
 | **dbt-duckdb Medallion tests** | **5** Silver/Gold models · **34** automated schema + singular PIT-integrity tests (**39/39 pass** in CI) |
 
+## Transaction Monitoring Service (multi-tenant)
+
+The same model and detectors also run as a live service that banks send transactions to
+([docs/MONITORING.md](docs/MONITORING.md), sender contract [docs/INTEGRATION.md](docs/INTEGRATION.md)):
+
+- **Ingest API** (`POST /api/v1/transactions`, JSON or CSV, API key per tenant): idempotent on the
+  `Idempotency-Key` and on each transaction id; whole-second UTC timestamps and exact decimal amounts.
+- **Scoring:** the LightGBM model scores each new transaction against the account's point-in-time history.
+- **Sanctions screening:** counterparties are checked against **OFAC SDN + UN** (20,643 entries, threshold
+  0.93; test split query precision **1.00**, recall **0.92**, FPR **0.00**; p95 **5.16 ms** per name). The
+  list versions that screened every batch are recorded ([docs/SANCTIONS.md](docs/SANCTIONS.md)).
+- **Hourly typology detection** (2–3 hop cycles, fan-out, pass-through) over a trailing window read
+  point-in-time from PostgreSQL; alerts are deduplicated, and every run is logged append-only.
+- **Case management:** analysts sign in with Supabase Auth, open cases from alerts, add notes and propose a
+  decision; a different reviewer approves or returns it (four-eyes, enforced in the database). An STR draft
+  (JSON / Markdown) is exported for the compliance officer.
+- **Security:** row-level security on every table, `SECURITY DEFINER` functions as the only entry points,
+  tenant taken from the key or membership (never the request), append-only audit.
+
 ## Architecture (Medallion: Bronze → Silver → Gold)
 
 ```mermaid
@@ -115,6 +134,7 @@ pytest -q tests
 
 1. Push this repository to GitHub.
 2. On Render: **New → Blueprint** and select the repository. [render.yaml](render.yaml) creates `aml-cycle-api` (Python) and `aml-cycle-web` (Static CDN) automatically.
+3. Monitoring service (optional): set `AML_SUPABASE_URL`, `AML_SUPABASE_SERVICE_ROLE_KEY` and `AML_SUPABASE_ANON_KEY` on the API, `VITE_AML_SUPABASE_URL` and `VITE_AML_SUPABASE_ANON_KEY` on the web build, and the repository secrets `AML_SUPABASE_URL` / `AML_SUPABASE_SERVICE_ROLE_KEY` for hourly detection. Without them the research dashboard works as before and the monitoring routes answer 503.
 
 ## Data & Limitations
 
