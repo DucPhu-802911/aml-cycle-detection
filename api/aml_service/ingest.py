@@ -44,7 +44,9 @@ from .repo import Repo
 MAX_BATCH_ROWS = 5_000
 MAX_HISTORY_ROWS = 15_000  # the scorer accepts at most 20,000 rows per call (batch + history)
 HISTORY_PAGE = 1_000  # <= PostgREST's default row cap
-HISTORY_FETCH_CAP: int | None = None  # rows fetched before stopping; default MAX_HISTORY_ROWS + MAX_BATCH_ROWS
+HISTORY_FETCH_CAP: int | None = None  # rows fetched before stopping; default MAX_HISTORY_FETCH
+MAX_HISTORY_FETCH = 200_000  # one fetch for the whole batch; each account group is then capped on its own
+SCORER_MAX_ROWS = 20_000  # api.scorer.MAX_ROWS: batch + history rows per scoring call
 MAX_ERRORS = 100
 HISTORY_WINDOW = timedelta(days=7)
 MAX_RPC_WINDOW = timedelta(days=31)
@@ -284,6 +286,26 @@ def _scorable(r: dict[str, Any]) -> str | None:
     return None
 
 
+def account_groups(rows: list[dict[str, Any]]) -> list[list[dict[str, Any]]]:
+    """Connected groups of rows: two rows are in one group when they share an account (directly or not)."""
+    parent: dict[str, str] = {}
+
+    def find(a: str) -> str:
+        while parent.setdefault(a, a) != a:
+            parent[a] = parent[parent[a]]
+            a = parent[a]
+        return a
+
+    for r in rows:
+        ra, rb = find(r["from_account"]), find(r["to_account"])
+        if ra != rb:
+            parent[rb] = ra
+    groups: dict[str, list[dict[str, Any]]] = {}
+    for r in rows:
+        groups.setdefault(find(r["from_account"]), []).append(r)
+    return list(groups.values())
+
+
 def _windows(times: list[datetime]) -> list[tuple[datetime, datetime]]:
     """Merge [t - 7 days, t] intervals, keeping every merged window within the 31-day RPC limit."""
     out: list[list[datetime]] = []
@@ -301,7 +323,7 @@ def load_history(repo: Repo, tenant_id: str, batch_id: str, accounts: list[str],
     """Newest-first, paged history for the batch's accounts; truncated=True if the cap was reached."""
     rows: dict[str, dict[str, Any]] = {}
     truncated = False
-    cap = HISTORY_FETCH_CAP if HISTORY_FETCH_CAP is not None else MAX_HISTORY_ROWS + MAX_BATCH_ROWS
+    cap = HISTORY_FETCH_CAP if HISTORY_FETCH_CAP is not None else MAX_HISTORY_FETCH
     for since, until in sorted(_windows(times), key=lambda w: w[1], reverse=True):  # newest window first
         if truncated:
             break
@@ -341,23 +363,61 @@ def score_and_alert(repo: Repo, tenant_id: str, batch_id: str, rows: list[dict[s
                            "alert_ids": [], "history_rows": 0, "history_truncated": False}
     if not targets:
         return out
-    accounts = sorted({r["from_account"] for r in targets} | {r["to_account"] for r in targets})
-    history, truncated = load_history(repo, tenant_id, batch_id, accounts, [_ts(r["ts"]) for r in targets])
-    target_ids = {r["external_id"] for r in targets}
-    hist = [h for h in history if h["external_id"] not in target_ids and _scorable(h) is None]
-    if len(hist) > MAX_HISTORY_ROWS:  # keep the most recent rows; reported, never hidden
-        hist = sorted(hist, key=lambda h: (_ts(h["ts"]), h["external_id"]))[-MAX_HISTORY_ROWS:]
-        truncated = True
-    out["history_rows"], out["history_truncated"] = len(hist), truncated
-
     model = scorer.get_model(DATA_DIR)
-    result = scorer.score_transactions(
-        [_scorer_row(r, tz, history=False) for r in targets],
-        [_scorer_row(h, tz, history=True) for h in hist],
-        model,
-    )
-    out["scored"] = len(result["results"])
-    out["model"] = {"version": result["model"]["version"], "threshold": result["model"]["threshold"]}
+    target_ids = {r["external_id"] for r in targets}
+    # One paged history fetch for the whole batch, then per-group history and caps computed locally:
+    # a row's features never depend on unrelated accounts, and the number of RPCs does not grow with
+    # the number of groups.
+    groups = account_groups(targets)
+    group_of: dict[str, int] = {}
+    for gi, g in enumerate(groups):
+        for r in g:
+            group_of[r["from_account"]] = gi
+            group_of[r["to_account"]] = gi
+    all_accounts = sorted(group_of)
+    history, truncated = load_history(repo, tenant_id, batch_id, all_accounts, [_ts(r["ts"]) for r in targets])
+    out["history_truncated"] = truncated
+    group_hist: list[list[dict[str, Any]]] = [[] for _ in groups]
+    for h in history:
+        if h["external_id"] in target_ids or _scorable(h) is not None:
+            continue
+        for gi in {group_of.get(h["from_account"]), group_of.get(h["to_account"])} - {None}:
+            group_hist[gi].append(h)
+    for gi, hist in enumerate(group_hist):
+        if len(hist) > MAX_HISTORY_ROWS:  # keep the most recent rows; reported, never hidden
+            group_hist[gi] = sorted(hist, key=lambda h: (_ts(h["ts"]), h["external_id"]))[-MAX_HISTORY_ROWS:]
+            out["history_truncated"] = True
+    # Pack groups into as few scoring calls as fit the scorer's row limit (features are per account/pair,
+    # so groups scored together stay independent).
+    calls: list[tuple[list[dict[str, Any]], dict[str, dict[str, Any]]]] = []
+    cur_t: list[dict[str, Any]] = []
+    cur_h: dict[str, dict[str, Any]] = {}
+    for g, hist in zip(groups, group_hist):
+        extra = {h["external_id"]: h for h in hist if h["external_id"] not in cur_h}
+        if cur_t and len(cur_t) + len(g) + len(cur_h) + len(extra) > SCORER_MAX_ROWS:
+            calls.append((cur_t, cur_h))
+            cur_t, cur_h = [], {}
+            extra = {h["external_id"]: h for h in hist}
+        cur_t = cur_t + g
+        cur_h.update(extra)
+    if cur_t:
+        calls.append((cur_t, cur_h))
+    results: list[dict[str, Any]] = []
+    hist_counts: dict[str, int] = {}
+    for gi, g in enumerate(groups):
+        for r in g:
+            hist_counts[r["external_id"]] = len(group_hist[gi])
+    out["history_rows"] = sum(len(h) for h in group_hist)
+    for call_targets, call_hist in calls:
+        result = scorer.score_transactions(
+            [_scorer_row(r, tz, history=False) for r in call_targets],
+            [_scorer_row(h, tz, history=True) for h in call_hist.values()],
+            model,
+        )
+        out["model"] = {"version": result["model"]["version"], "threshold": result["model"]["threshold"]}
+        results.extend(result["results"])
+    out["scored"] = len(results)
+    result = {"model": out["model"], "results": results}
     by_id = {r["external_id"]: r for r in targets}
     # as_of is when the database stored the batch: the database clock, stable across replays.
     received_at = repo.call("aml_batch_received_at", {"p_tenant_id": tenant_id, "p_batch_id": batch_id})
@@ -376,7 +436,7 @@ def score_and_alert(repo: Repo, tenant_id: str, batch_id: str, rows: list[dict[s
             "severity": "high" if res["risk_band"] == "High" else "medium",
             "reasons": res["reasons"],
             "evidence": {"model_version": result["model"]["version"], "threshold": result["model"]["threshold"],
-                         "risk_score": res["risk_score"], "history_rows": len(hist), "transaction_ts": r["ts"],
+                         "risk_score": res["risk_score"], "history_rows": hist_counts.get(res["tx_id"], 0), "transaction_ts": r["ts"],
                          "batch_id": batch_id},
             "as_of": received_at,
         })

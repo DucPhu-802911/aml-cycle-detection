@@ -946,8 +946,41 @@ set search_path = pg_catalog, pg_temp
 as $$
 begin
   select coalesce(max(seq), 0) + 1 into new.seq from public.ingest_batches where tenant_id = new.tenant_id;
+  -- The batch row is inserted after the tenant's ingest lock is taken: stamp the wall-clock time now, so
+  -- created_at follows the same order as seq (now() would be the SQL transaction's start, before the lock).
+  new.created_at := clock_timestamp();
   return new;
 end;
+$$;
+
+-- A transaction is received when its batch is stored: the same post-lock time as the batch row.
+create or replace function public.aml_stamp_received_at()
+returns trigger
+language plpgsql
+security definer
+set search_path = pg_catalog, pg_temp
+as $$
+begin
+  if new.ts <> date_trunc('second', new.ts) then
+    raise exception '[AML_VALIDATION] row %: ts must have whole seconds', new.external_id using errcode = '22023';
+  end if;
+  select b.created_at into new.received_at from public.ingest_batches b where b.id = new.batch_id;
+  return new;
+end;
+$$;
+drop trigger if exists trg_transactions_received_at on public.transactions;
+create trigger trg_transactions_received_at before insert on public.transactions
+  for each row execute function public.aml_stamp_received_at();
+alter function public.aml_stamp_received_at() owner to aml_owner;
+revoke all on function public.aml_stamp_received_at() from public, anon, authenticated, service_role;
+
+-- The model's features use one-second resolution: stored timestamps are whole seconds, whoever calls.
+do $$
+begin
+  if not exists (select 1 from pg_constraint where conname = 'transactions_ts_whole_seconds') then
+    alter table public.transactions add constraint transactions_ts_whole_seconds check (ts = date_trunc('second', ts));
+  end if;
+end
 $$;
 drop trigger if exists trg_ingest_batches_seq on public.ingest_batches;
 create trigger trg_ingest_batches_seq before insert on public.ingest_batches
