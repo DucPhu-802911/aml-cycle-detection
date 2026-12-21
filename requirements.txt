@@ -9,3 +9,4 @@ scikit-learn==1.*
 httpx==0.29.*
 setuptools>=70   # provides distutils, removed from Python 3.12 but still imported by PySpark 3.5
 pytest==9.*
+psycopg[binary]>=3.2  # tests/db (PostgreSQL schema tests)

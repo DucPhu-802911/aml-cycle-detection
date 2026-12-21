@@ -28,6 +28,27 @@ jobs:
           curl -sf "localhost:8765/api/overview?window=24" | python -c "import json,sys; d=json.load(sys.stdin); assert d['metrics']['cycles2'] > 0 and len(d['typologies']) == 4; print(d['metrics'])"
           curl -sf "localhost:8765/api/typologies" | python -c "import json,sys; d=json.load(sys.stdin); assert len(d['summary']) == 4; print('typologies ok:', len(d['alerts']))"
 
+  test-db-postgres:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: aml_ci_pg_password
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 20
+    env:
+      AML_TEST_DATABASE_URL: postgresql://postgres:aml_ci_pg_password@127.0.0.1:5432/postgres
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install "psycopg[binary]>=3.2" pytest
+      - name: AML service schema on PostgreSQL 16 (isolation, idempotency, four-eyes, append-only)
+        run: pytest -q tests/db
+
   dbt-tests:
     runs-on: ubuntu-latest
     steps:
