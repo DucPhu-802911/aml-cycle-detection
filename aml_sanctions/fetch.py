@@ -135,7 +135,7 @@ def _validate_csv_payload(
     ent_nums: set[str] = set()
 
     try:
-        reader = csv.reader(io.StringIO(cleaned_text))
+        reader = csv.reader(io.StringIO(cleaned_text, newline=""), strict=True)
         for row in reader:
             if not row or not any(cell.strip("\x1a \t\r\n") for cell in row):
                 continue
@@ -220,6 +220,33 @@ def _validate_payload(
     """Validate payload and return extracted metadata dict."""
     meta, _ = _validate_payload_with_keys(filename, data, content_type=content_type)
     return meta
+
+
+def _publication_day(entry: dict[str, Any]) -> str | None:
+    """YYYY-MM-DD of a file's publication: its publish_date, else its Last-Modified header."""
+    from email.utils import parsedate_to_datetime
+
+    for raw in (entry.get("publish_date"), entry.get("last_modified")):
+        if not raw:
+            continue
+        s = str(raw).strip()
+        if re.fullmatch(r"\d{4}-\d{2}-\d{2}.*", s):
+            return s[:10]
+        try:
+            return parsedate_to_datetime(s).date().isoformat()
+        except (TypeError, ValueError):
+            continue
+    return None
+
+
+def check_ofac_publication(manifest_files: dict[str, dict[str, Any]]) -> str:
+    """Require sdn.csv, alt.csv and add.csv to carry the same, known publication day; return it."""
+    days = {f: _publication_day(manifest_files.get(f, {})) for f in ("sdn.csv", "alt.csv", "add.csv")}
+    if any(d is None for d in days.values()):
+        raise FetchError(f"OFAC publication day unknown for some files: {days}")
+    if len(set(days.values())) != 1:
+        raise FetchError(f"OFAC files come from different publications: {days}")
+    return next(iter(days.values()))
 
 
 def _validate_ofac_link_keys(
@@ -526,10 +553,8 @@ def fetch_all(
 
         # Cross-file OFAC link-key integrity check before publishing.
         _validate_ofac_link_keys(ent_nums_by_file)
-        # The three OFAC files must come from one publication: differing publish dates mean a mixed set.
-        ofac_dates = {f: manifest_files[f].get("publish_date") for f in ("sdn.csv", "alt.csv", "add.csv") if f in manifest_files}
-        if len({d for d in ofac_dates.values() if d}) > 1:
-            raise FetchError(f"OFAC files come from different publications: {ofac_dates}")
+        # The three OFAC files must come from one publication.
+        check_ofac_publication(manifest_files)
 
         # Separate drift checks (primary, aliases, addresses, UN) against previous raw snapshot.
         prev_manifest_path = out_dir / "manifest.json"

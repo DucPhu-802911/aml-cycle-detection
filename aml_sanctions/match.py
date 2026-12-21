@@ -260,16 +260,51 @@ class SnapshotIntegrityError(RuntimeError):
     """The Parquet snapshot and its manifest are not the same published version."""
 
 
-def verify_snapshot(path: Path) -> None:
-    """Fail closed when manifest.json (next to the Parquet file) does not describe this exact file.
+def snapshot_manifest(path: Path) -> dict[str, Any] | None:
+    """The manifest embedded in the Parquet file itself (None for snapshots built before it existed)."""
+    import json
 
-    The Parquet file and the manifest are replaced one after the other; a reader that catches them
-    between the two writes, or after an interrupted refresh, must not screen against a mixed pair.
+    try:
+        import pyarrow.parquet as pq
+    except ImportError:
+        import duckdb
+
+        con = duckdb.connect(":memory:")
+        try:
+            rows = con.execute("select key, value from parquet_kv_metadata(?)", [str(path)]).fetchall()
+        finally:
+            con.close()
+        meta = {bytes(k).decode() if isinstance(k, (bytes, bytearray)) else str(k):
+                bytes(v).decode() if isinstance(v, (bytes, bytearray)) else str(v) for k, v in rows}
+        raw = meta.get("aml_sanctions_manifest")
+        return json.loads(raw) if raw else None
+    meta = pq.ParquetFile(path).schema_arrow.metadata or {}
+    raw = meta.get(b"aml_sanctions_manifest")
+    return json.loads(raw.decode()) if raw else None
+
+
+def verify_snapshot(path: Path) -> None:
+    """Fail closed when a snapshot is inconsistent.
+
+    The Parquet file is replaced atomically and carries its own manifest (snapshot id, versions, counts),
+    so it is consistent by itself: readers use the embedded manifest and a lagging manifest.json (an
+    interrupted refresh) never breaks screening. A snapshot without an embedded manifest falls back to
+    the manifest.json SHA-256 check.
     """
     import hashlib
     import json
+    import logging
 
+    embedded = snapshot_manifest(path)
     manifest_path = path.with_name("manifest.json")
+    if embedded is not None:
+        if manifest_path.exists():
+            on_disk = json.loads(manifest_path.read_text(encoding="utf-8"))
+            if on_disk.get("snapshot_id") != embedded.get("snapshot_id"):
+                logging.getLogger(__name__).warning(
+                    "manifest.json (%s) lags the Parquet snapshot (%s); using the embedded manifest",
+                    on_disk.get("snapshot_id"), embedded.get("snapshot_id"))
+        return
     if not manifest_path.exists():
         return
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
@@ -280,15 +315,6 @@ def verify_snapshot(path: Path) -> None:
             f"{path.name} (sha256 {actual[:12]}) does not match manifest.json ({str(expected)[:12]}); "
             "the snapshot is mid-update or damaged"
         )
-    try:
-        import pyarrow.parquet as pq
-
-        meta = pq.ParquetFile(path).schema_arrow.metadata or {}
-        snap = (meta.get(b"aml_sanctions_snapshot_id") or b"").decode()
-        if snap and manifest.get("snapshot_id") and snap != manifest["snapshot_id"]:
-            raise SnapshotIntegrityError(f"snapshot id {snap} differs from manifest {manifest['snapshot_id']}")
-    except ImportError:
-        pass
 
 
 def load_entries_parquet(parquet_path: str | Path = DEFAULT_PARQUET_PATH) -> list[dict[str, Any]]:
@@ -297,6 +323,7 @@ def load_entries_parquet(parquet_path: str | Path = DEFAULT_PARQUET_PATH) -> lis
     if not path.exists():
         raise FileNotFoundError(f"Sanctions snapshot not found: {path}")
     verify_snapshot(path)
+    embedded = snapshot_manifest(path)
 
     desired_cols = [
         "list",
@@ -319,7 +346,10 @@ def load_entries_parquet(parquet_path: str | Path = DEFAULT_PARQUET_PATH) -> lis
         available = set(pf.schema_arrow.names)
         cols_to_read = [c for c in desired_cols if c in available]
         table = pq.read_table(path, columns=cols_to_read)
-        return table.to_pylist()
+        rows = table.to_pylist()
+        if embedded and embedded.get("total_entries") not in (None, len(rows)):
+            raise SnapshotIntegrityError(f"{path.name} has {len(rows)} rows, its manifest says {embedded['total_entries']}")
+        return rows
     except ImportError:
         import duckdb
 
@@ -720,7 +750,10 @@ class SanctionsScreener:
 
             quality_adj = 0.0
             if cand.is_alias and cand.alias_quality == "low":
-                if len(cand.tokens) <= 1 and dob_reason not in ("dob_exact_match", "dob_year_match"):
+                # A low-quality alias (UN "Low", OFAC Remarks a.k.a.) alone never reaches the threshold:
+                # without a matching date of birth it takes the full penalty, whatever its length, so
+                # common names such as "Ali Mohammed" do not fire on a weak alias.
+                if dob_reason not in ("dob_exact_match", "dob_year_match"):
                     quality_adj = -_LOW_QUALITY_SINGLE_TOKEN_PENALTY
                 else:
                     quality_adj = -_LOW_QUALITY_MULTI_TOKEN_PENALTY

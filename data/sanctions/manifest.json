@@ -5,9 +5,9 @@
   },
   "aliases_by_list": {
     "OFAC_SDN": 24578,
-    "UN": 3139
+    "UN": 3165
   },
-  "built_at": "2026-12-21T17:11:17Z",
+  "built_at": "2026-12-21T19:55:18Z",
   "counts_by_entity_type": {
     "aircraft": 343,
     "entity": 10408,
@@ -18,21 +18,21 @@
     "OFAC_SDN": 19635,
     "UN": 1008
   },
-  "entries_content_sha256": "7f32293c32b0a7d0170699719ab0c6b100ac22b28749478c15c655b5995fd698",
-  "parquet_sha256": "69d2636dfdefa9d44b0c75a5f6774eb3b6a7335eb9948e67a540959cb561392a",
-  "parquet_size_bytes": 867186,
+  "entries_content_sha256": "d3c30f684c747f48d1a93eb154fd463ac61a89e031b017782c901fed34aaa215",
+  "parquet_sha256": "200a54f43b360be869069a84c90f90822206a70aa618f6076ba6dccda9bc4560",
+  "parquet_size_bytes": 869289,
   "raw_file_sha256": {
     "add.csv": "e834a2499f5079d9dde18a407755848c7984dd4c730e0c7673f2c9357302bb93",
     "alt.csv": "311110463230496d876ea15dab1030d7aae84e05d73ae9a08938389cbfffc59d",
     "consolidated.xml": "0469c9fccb72ab53b9b5acb2197ca191f7e8d732295350ac7180391491c02538",
     "sdn.csv": "067395a42033cca889fc746155a93f79a566d625c94673ae0e34c12714ceb0f8"
   },
-  "snapshot_id": "20261221T171117Z_7f32293c32b0",
+  "snapshot_id": "20261221T195518Z_d3c30f684c74",
   "source_urls": {
     "OFAC_SDN": "https://www.treasury.gov/ofac/downloads/sdn.csv",
     "UN": "https://scsanctions.un.org/resources/xml/en/consolidated.xml"
   },
-  "total_aliases": 27717,
+  "total_aliases": 27743,
   "total_entries": 20643,
   "versions": {
     "OFAC_SDN": "2026-12-17",

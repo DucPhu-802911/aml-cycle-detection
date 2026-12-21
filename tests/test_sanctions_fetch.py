@@ -24,7 +24,16 @@ def _fixture_bytes() -> dict[str, bytes]:
 
 
 def _make_mock_client(handler) -> httpx.Client:
-    return httpx.Client(transport=httpx.MockTransport(handler), follow_redirects=True)
+    """Mock OFAC/UN servers. Like the real ones, every 200 carries a Last-Modified header (the publication
+    day check needs it); handlers that set their own keep it."""
+
+    def with_last_modified(request: httpx.Request) -> httpx.Response:
+        resp = handler(request)
+        if resp.status_code == 200 and "last-modified" not in resp.headers:
+            resp.headers["last-modified"] = "Fri, 18 Dec 2026 16:32:24 GMT"
+        return resp
+
+    return httpx.Client(transport=httpx.MockTransport(with_last_modified), follow_redirects=True)
 
 
 def test_fetch_all_success_writes_files_and_sha256_manifest(tmp_path: Path):

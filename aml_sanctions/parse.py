@@ -155,7 +155,10 @@ def _read_strict_csv_rows(path: Path) -> list[list[str]]:
     cleaned = text.rstrip("\x1a\r\n \t")
     if not cleaned:
         return []
-    return list(csv.reader(io.StringIO(cleaned)))
+    try:
+        return list(csv.reader(io.StringIO(cleaned, newline=""), strict=True))
+    except csv.Error as exc:  # e.g. a download truncated inside a quoted field
+        raise ParseError(f"Malformed CSV in {path}: {exc}") from exc
 
 
 def _map_ofac_entity_type(sdn_type: str) -> str:
@@ -202,8 +205,8 @@ _NOTE_DOB_RE = re.compile(
     r"(\d{1,2}\s+[A-Za-z]{3,9}\.?\s+\d{4}|\d{4})(?!\d)"
 )
 _NOTE_SCRIPT_RE = re.compile(
-    r"\b[Ii]n\s+(?:Arabic|Cyrillic|Russian|Ukrainian|Belarusian|Chinese|Persian|Farsi|Pashto|Urdu|Korean|Hebrew|"
-    r"[Oo]riginal\s+script)(?:\s+script)?\s*:\s*([^\n;,()]+)"
+    r"(?:\b[Ii]n\s+)?(?:\b[Nn]ame\s+)?(?:\b(?:Arabic|Cyrillic|Russian|Ukrainian|Belarusian|Chinese|Persian|Farsi|"
+    r"Pashto|Urdu|Korean|Hebrew)(?:\s+script)?|\b[Oo]riginal\s+script)\s*:\s*([^\n;,()]+)"
 )
 
 
@@ -290,7 +293,7 @@ def parse_ofac_sdn(
         ent_num = _clean_ofac_field(row[0])
         primary_name = _clean_ofac_field(row[1])
         if not ent_num or not primary_name:
-            continue
+            raise ParseError(f"OFAC sdn.csv row {n} has no ent_num or name")
 
         entity_type = _map_ofac_entity_type(row[2])
         programs = _parse_ofac_programs(row[3])
@@ -566,6 +569,8 @@ def parse_un_consolidated(
                 alias_quality = _xml_text(alias_el, "QUALITY")
                 if alias_name:
                     raw_alias_items.append((alias_name, None, alias_quality))
+                for script_name in extract_alias_note(_xml_text(alias_el, "NOTE"))[1]:
+                    raw_alias_items.append((script_name, None, alias_quality))
             orig_script = _xml_text(ent, "NAME_ORIGINAL_SCRIPT")
             if orig_script:
                 raw_alias_items.append((orig_script, None, "good"))
@@ -935,6 +940,13 @@ def build_snapshot(
             metadata={
                 "aml_sanctions_snapshot_id": snapshot_id,
                 "aml_sanctions_content_sha256": content_sha256,
+                # The Parquet file carries its own manifest, so one atomic file replace publishes data and
+                # versions together; manifest.json is a convenience copy that readers never rely on.
+                "aml_sanctions_manifest": json.dumps({
+                    "snapshot_id": snapshot_id, "built_at": built_at, "versions": versions,
+                    "counts_by_list": counts_by_list, "raw_file_sha256": raw_hashes,
+                    "entries_content_sha256": content_sha256, "total_entries": len(records),
+                }, sort_keys=True),
             },
         )
         parquet_sha256 = _sha256_file(tmp_parquet)

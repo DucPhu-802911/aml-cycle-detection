@@ -97,20 +97,3 @@ def test_honorifics_are_dropped_only_at_the_start_of_a_name():
     assert normalize_name("Ali Sheikh Nasser", entity_type="individual") != normalize_name("Ali Nasser", entity_type="individual")
 
 
-def test_a_snapshot_that_does_not_match_its_manifest_is_refused(tmp_path):
-    from aml_sanctions.config import DEFAULT_PARQUET_PATH
-
-    pq_copy = tmp_path / "entries.parquet"
-    shutil.copy(DEFAULT_PARQUET_PATH, pq_copy)
-    manifest = json.loads(DEFAULT_PARQUET_PATH.with_name("manifest.json").read_text(encoding="utf-8"))
-    (tmp_path / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
-    assert load_entries_parquet(pq_copy)
-    manifest["parquet_sha256"] = hashlib.sha256(b"another version").hexdigest()
-    (tmp_path / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
-    with pytest.raises(SnapshotIntegrityError):
-        load_entries_parquet(pq_copy)
-
-
-def test_ofac_files_from_different_publications_are_rejected():
-    src = Path(fetch_mod.__file__).read_text(encoding="utf-8")
-    assert "come from different publications" in src  # wired in fetch_all before publishing

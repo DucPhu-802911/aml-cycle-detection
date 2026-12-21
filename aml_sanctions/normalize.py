@@ -327,6 +327,18 @@ def strip_affixes_from_tokens(
     return filtered if filtered else list(tokens)
 
 
+def _surname_comma_tokens(text: str, basic_fn, entity_type: str | None) -> list[str]:
+    """OFAC writes individuals as "SURNAME, Title Given": a title right after the comma is a title too."""
+    surname, _, rest = text.partition(",")
+    head = [t for t in basic_fn(surname).split(" ") if t]
+    tail = [t for t in basic_fn(rest).split(" ") if t]
+    tail = _strip_leading_honorifics(tail) if tail else tail
+    tokens = head + tail
+    if not tokens:
+        return []
+    return strip_affixes_from_tokens(tokens, entity_type=entity_type)
+
+
 def tokenize(
     text: str,
     *,
@@ -334,6 +346,8 @@ def tokenize(
     entity_type: str | None = None,
 ) -> list[str]:
     """Normalise ``text`` (preserving Unicode letters/digits) and split into tokens."""
+    if strip_affixes and "," in text and (entity_type or "individual") == "individual":
+        return _surname_comma_tokens(text, normalize_basic, entity_type)
     basic = normalize_basic(text)
     if not basic:
         return []
@@ -350,6 +364,8 @@ def tokenize_latin(
     entity_type: str | None = None,
 ) -> list[str]:
     """Normalise ``text`` into ASCII Latin tokens only."""
+    if strip_affixes and "," in text and (entity_type or "individual") == "individual":
+        return _surname_comma_tokens(text, normalize_basic_latin, entity_type)
     basic = normalize_basic_latin(text)
     if not basic:
         return []
