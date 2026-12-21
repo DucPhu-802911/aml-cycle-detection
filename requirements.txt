@@ -1,5 +1,6 @@
 # Batch pipeline + tests (needs Java 8/11/17 for Spark). The API alone needs only api/requirements.txt.
 -r api/requirements.txt
+rapidfuzz==3.*
 pyspark==3.5.*
 pyarrow==26.*
 pandas==3.*
