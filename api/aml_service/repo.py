@@ -96,17 +96,39 @@ class PostgrestRepo:
 
 
 class PsycopgRepo:
-    """Same functions over a direct connection, executed as service_role (tests, local runs)."""
+    """Same functions over a direct connection, executed as service_role (tests, local runs).
+
+    A closed or broken connection is replaced under the lock before the next call, and the new
+    connection switches to service_role again: one lost connection is a single 503, never a
+    permanent one.
+    """
 
     def __init__(self, dsn: str):
+        self._dsn = dsn
+        self._lock = threading.Lock()
+        self._conn = self._connect()
+
+    def _connect(self) -> Any:
         import psycopg
 
+        conn = None
         try:
-            self._conn = psycopg.connect(dsn, autocommit=True, connect_timeout=10)
-            self._conn.execute("set role service_role")
+            conn = psycopg.connect(self._dsn, autocommit=True, connect_timeout=10)
+            conn.execute("set role service_role")
         except psycopg.Error as exc:
+            if conn is not None:
+                conn.close()
             raise RepoError(503, "Monitoring database unreachable.") from exc
-        self._lock = threading.Lock()
+        return conn
+
+    def _usable_conn(self) -> Any:
+        """The connection, replaced first if it is closed or broken (call with the lock held)."""
+        if self._conn is None or self._conn.closed or self._conn.broken:
+            if self._conn is not None:
+                self._conn.close()
+            self._conn = None
+            self._conn = self._connect()
+        return self._conn
 
     def call(self, fn: str, args: dict[str, Any]) -> Any:
         import psycopg
@@ -121,8 +143,9 @@ class PsycopgRepo:
         )
         query = sql.SQL("select * from {}({})").format(sql.Identifier(fn), named)
         with self._lock:
+            conn = self._usable_conn()
             try:
-                cur = self._conn.execute(query, params)
+                cur = conn.execute(query, params)
                 cols = [c.name for c in cur.description] if cur.description else []
                 rows = cur.fetchall() if cur.description else []
             except psycopg.Error as exc:
@@ -133,7 +156,9 @@ class PsycopgRepo:
         return [dict(zip(cols, r)) for r in rows]
 
     def close(self) -> None:
-        self._conn.close()
+        with self._lock:
+            if self._conn is not None:
+                self._conn.close()
 
 
 _TEXT_ARRAY_ARGS = {"p_accounts", "p_alert_ids", "p_external_ids"}  # SQL arrays, not jsonb

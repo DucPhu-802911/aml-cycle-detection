@@ -21,6 +21,7 @@ from pathlib import Path
 import threading
 import time
 from typing import Any
+from zoneinfo import ZoneInfo
 
 from fastapi import HTTPException
 
@@ -327,8 +328,12 @@ def parse_json_bytes(raw_bytes: bytes) -> tuple[list[dict[str, Any]], list[dict[
 def validate_and_prepare(
     tx_rows: list[dict[str, Any]],
     hist_rows: list[dict[str, Any]] | None = None,
+    local_tz: ZoneInfo | None = None,
 ) -> tuple[list[tuple], list[dict[str, Any]], int]:
     """Strictly validate all rows and return (duckdb_tuples, target_meta, history_count).
+
+    With `local_tz`, every timestamp is read as UTC: windows and gaps use UTC, and only hour_of_day
+    uses the local time in that zone (correct across UTC-offset changes such as daylight saving).
 
     Raises HTTP 422 with structured per-row errors if any row fails validation.
     """
@@ -424,7 +429,7 @@ def validate_and_prepare(
             assert amt_recv is not None and pcur is not None and rcur is not None and fmt is not None
 
             row_id += 1
-            tuples.append((
+            tup: tuple = (
                 row_id,
                 ts,
                 fb,
@@ -436,7 +441,10 @@ def validate_and_prepare(
                 amt_paid,
                 pcur,
                 fmt,
-            ))
+            )
+            if local_tz is not None:
+                tup = (*tup, ts.replace(tzinfo=timezone.utc).astimezone(local_tz).hour)
+            tuples.append(tup)
 
             is_hist = force_history or _parse_bool(r.get("is_history"))
             if is_hist:
@@ -488,10 +496,14 @@ def score_transactions(
     tx_rows: list[dict[str, Any]],
     hist_rows: list[dict[str, Any]] | None,
     model: LightGBMNumpyModel,
+    local_tz: ZoneInfo | None = None,
 ) -> dict[str, Any]:
-    """Compute leak-free features in an isolated in-memory DuckDB and score with frozen model."""
+    """Compute leak-free features in an isolated in-memory DuckDB and score with frozen model.
+
+    `local_tz`: timestamps are UTC and hour_of_day is taken in this zone (see validate_and_prepare).
+    """
     t0 = time.perf_counter()
-    tuples, target_meta, hist_count = validate_and_prepare(tx_rows, hist_rows)
+    tuples, target_meta, hist_count = validate_and_prepare(tx_rows, hist_rows, local_tz)
 
     row_ids, X = compute_features_from_rows(tuples)
     id_to_pos = {int(rid): i for i, rid in enumerate(row_ids)}

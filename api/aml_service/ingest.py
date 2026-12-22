@@ -7,7 +7,10 @@ Contract:
 - **Types.** Text fields must be JSON strings. Amounts are strings or numbers; JSON numbers are read as
   exact decimals, never floats.
 - **Timestamps** need an explicit UTC offset; a naive timestamp is ambiguous and is rejected.
-  Timestamps must have whole seconds, because the model's features use one-second resolution.
+  Timestamps must have whole seconds, because the model's features use one-second resolution; the raw
+  text is checked, so a fraction beyond microseconds is rejected rather than truncated. Timestamps
+  before 1970-01-01T00:00:00Z are rejected.
+- **Text** never contains NUL (U+0000), which PostgreSQL cannot store.
 - **Currencies** must be ISO codes with a fixed reference rate in pipeline.config.FX_TO_USD. Any
   other code is rejected, never converted at 1.0 (no silent FX).
 - **Scoring.** The frozen transaction model scores only newly stored rows whose payment_format and
@@ -16,8 +19,9 @@ Contract:
 - **History.** Model features use the tenant's stored transactions on the same accounts in the
   7 days before each row, the model's longest window. Only transactions the tenant had sent when
   this batch was stored count, so replaying a batch reproduces its scores. The read is newest first
-  and paged, and any cap on it is reported. Hour-of-day uses AML_LOCAL_TZ (default
-  Asia/Ho_Chi_Minh), which must be a fixed-offset zone so that local and UTC ordering agree.
+  and paged, and any cap on it is reported. Windows, ordering and gaps use UTC; only hour-of-day uses local
+  time in AML_LOCAL_TZ (default Asia/Ho_Chi_Minh), so a zone whose UTC offset changes (daylight
+  saving, or a historical change) is handled correctly.
 - **Sanctions.** Counterparty names of new rows are screened against OFAC SDN + UN (api.aml_service.screening);
   hits become sanctions alerts and the list versions are recorded per batch.
 - **Replays.** Replaying an Idempotency-Key with the same payload returns the stored result and
@@ -47,7 +51,8 @@ MAX_BATCH_ROWS = 5_000
 MAX_HISTORY_ROWS = 15_000  # the scorer accepts at most 20,000 rows per call (batch + history)
 HISTORY_PAGE = 1_000  # <= PostgREST's default row cap
 HISTORY_FETCH_CAP: int | None = None  # rows fetched before stopping; default MAX_HISTORY_FETCH
-MAX_HISTORY_FETCH = 200_000  # one fetch for the whole batch; each account group is then capped on its own
+MAX_HISTORY_FETCH = 200_000  # usable rows kept by one fetch for the whole batch; each group is then capped
+MAX_HISTORY_SCAN_FACTOR = 4  # rows read (usable or not) stop at this multiple of the fetch cap
 SCORER_MAX_ROWS = 20_000  # api.scorer.MAX_ROWS: batch + history rows per scoring call
 MAX_ERRORS = 100
 HISTORY_WINDOW = timedelta(days=7)
@@ -70,6 +75,9 @@ _FIELDS = (
 _REQUIRED_TEXT = ("external_id", "ts", "from_account", "to_account", "currency")
 _OPTIONAL_TEXT = ("currency_received", "payment_format", "counterparty_name", "counterparty_country")
 _COUNTRY_RE = re.compile(r"^[A-Z]{2}$")
+# The fraction of the seconds field in an ISO 8601 time (before any UTC offset).
+_TS_FRACTION_RE = re.compile(r"T\d{2}:\d{2}:\d{2}[.,](\d+)")
+MIN_TS = datetime(1970, 1, 1, tzinfo=timezone.utc)
 
 
 class IngestError(Exception):
@@ -80,17 +88,12 @@ class IngestError(Exception):
 
 
 def local_tz() -> ZoneInfo:
-    """The configured local zone; it must have one fixed UTC offset (no daylight saving)."""
+    """The configured local zone, used only for the hour-of-day feature (any IANA zone)."""
     name = os.environ.get("AML_LOCAL_TZ", "Asia/Ho_Chi_Minh")
     try:
-        tz = ZoneInfo(name)
+        return ZoneInfo(name)
     except (ZoneInfoNotFoundError, ValueError) as exc:
         raise IngestError(503, f"AML_LOCAL_TZ={name!r} is not a known time zone.") from exc
-    year = datetime.now(timezone.utc).year
-    offsets = {datetime(year, m, 1, tzinfo=timezone.utc).astimezone(tz).utcoffset() for m in (1, 4, 7, 10)}
-    if len(offsets) != 1:
-        raise IngestError(503, f"AML_LOCAL_TZ={name!r} changes offset during the year; use a fixed-offset zone.")
-    return tz
 
 
 # -- parsing ---------------------------------------------------------------------------------------
@@ -116,31 +119,40 @@ def parse_csv_payload(raw: bytes) -> list[dict[str, Any]]:
         text = raw.decode("utf-8-sig")
     except UnicodeDecodeError as exc:
         raise IngestError(422, "CSV must be UTF-8 encoded.") from exc
+    # Row by row: parsing stops as soon as the row limit is exceeded, and at most MAX_ERRORS errors are
+    # kept, so an oversized or broken upload never costs more than the limit's worth of work.
+    reader = csv.reader(io.StringIO(text, newline=""), strict=True)
+    out: list[dict[str, Any]] = []
+    errors: list[dict[str, Any]] = []
     try:
-        rows = list(csv.reader(io.StringIO(text, newline=""), strict=True))
+        first = next(reader, None)
+        if first is None:
+            raise IngestError(422, "CSV needs a header row.")
+        header = [h.strip() for h in first]
+        if any(not h for h in header):
+            raise IngestError(422, "CSV header has an empty column name.")
+        if len(set(header)) != len(header):
+            raise IngestError(422, "CSV header repeats a column name.")
+        unknown = [h for h in header if h not in _FIELDS]
+        if unknown:
+            raise IngestError(422, f"Unknown CSV columns: {', '.join(unknown)}. Allowed: {', '.join(_FIELDS)}.")
+        n_rows = 0
+        for n, cells in enumerate(reader, start=2):  # n: the record number, the header being 1
+            if not cells:
+                continue
+            n_rows += 1
+            if n_rows > MAX_BATCH_ROWS:
+                raise IngestError(413, f"At most {MAX_BATCH_ROWS:,} transactions per batch (got more than {MAX_BATCH_ROWS:,}).")
+            if len(cells) != len(header):
+                if len(errors) < MAX_ERRORS:
+                    errors.append({"line": n, "message": f"has {len(cells)} cells, the header has {len(header)}"})
+                continue
+            if not errors:  # once a row is malformed the batch is rejected: stop building rows
+                out.append({h: (c if c != "" else None) for h, c in zip(header, cells)})
     except csv.Error as exc:
         raise IngestError(422, f"Malformed CSV: {exc}") from exc
-    if not rows:
-        raise IngestError(422, "CSV needs a header row.")
-    header = [h.strip() for h in rows[0]]
-    if any(not h for h in header):
-        raise IngestError(422, "CSV header has an empty column name.")
-    if len(set(header)) != len(header):
-        raise IngestError(422, "CSV header repeats a column name.")
-    unknown = [h for h in header if h not in _FIELDS]
-    if unknown:
-        raise IngestError(422, f"Unknown CSV columns: {', '.join(unknown)}. Allowed: {', '.join(_FIELDS)}.")
-    out: list[dict[str, Any]] = []
-    errors = []
-    for n, cells in enumerate(rows[1:], start=2):
-        if not cells:
-            continue
-        if len(cells) != len(header):
-            errors.append({"line": n, "message": f"has {len(cells)} cells, the header has {len(header)}"})
-            continue
-        out.append({h: (c if c != "" else None) for h, c in zip(header, cells)})
     if errors:
-        raise IngestError(422, {"message": "Malformed CSV rows; nothing was stored.", "errors": errors[:MAX_ERRORS]})
+        raise IngestError(422, {"message": "Malformed CSV rows; nothing was stored.", "errors": errors})
     return out
 
 
@@ -177,6 +189,9 @@ def validate_rows(rows: list[dict[str, Any]], now: datetime) -> list[dict[str, A
         extra = set(r) - set(_FIELDS)
         if extra:
             err(i, ",".join(sorted(extra)), "unknown field")
+        for f in _FIELDS:
+            if isinstance(r.get(f), str) and "\x00" in r[f]:
+                err(i, f, "must not contain the NUL character")
         text: dict[str, str | None] = {}
         for f in _REQUIRED_TEXT + _OPTIONAL_TEXT:
             v = r.get(f)
@@ -195,17 +210,28 @@ def validate_rows(rows: list[dict[str, Any]], now: datetime) -> list[dict[str, A
         else:
             seen.add(ext)
         ts = None
-        if text["ts"]:
+        # fromisoformat drops digits past microseconds: check the raw fraction first.
+        fraction = _TS_FRACTION_RE.search(text["ts"] or "")
+        if fraction and fraction.group(1).strip("0"):
+            ts = None
+            err(i, "ts", "must have whole seconds: the model's features use one-second resolution")
+        elif text["ts"]:
             try:
                 ts = datetime.fromisoformat(text["ts"].replace("Z", "+00:00"))
             except ValueError:
                 ts = None
-        if ts is None:
+            if ts is None:
+                err(i, "ts", "required ISO 8601 timestamp")
+        else:
             err(i, "ts", "required ISO 8601 timestamp")
+        if ts is None:
+            pass
         elif ts.tzinfo is None:
             err(i, "ts", "needs an explicit UTC offset, e.g. 2026-12-21T09:30:00+07:00")
         elif ts > now:
             err(i, "ts", "is in the future")
+        elif ts < MIN_TS:
+            err(i, "ts", "must be on or after 1970-01-01T00:00:00Z")
         elif ts.microsecond:
             err(i, "ts", "must have whole seconds: the model's features use one-second resolution")
         for f in ("from_account", "to_account"):
@@ -252,20 +278,24 @@ def payload_sha256(rows: list[dict[str, Any]]) -> str:
 
 # -- scoring ---------------------------------------------------------------------------------------
 def _ts(value: Any) -> datetime:
-    return value if isinstance(value, datetime) else datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+    """An aware timestamp in UTC (stored and validated timestamps always carry an offset)."""
+    t = value if isinstance(value, datetime) else datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+    return t.astimezone(timezone.utc)
 
 
 def _pseudo_bank(account: str) -> str:
     return "b" + hashlib.sha256(account.encode()).hexdigest()[:15]
 
 
-def _scorer_row(r: dict[str, Any], tz: ZoneInfo, *, history: bool) -> dict[str, Any]:
-    local = _ts(r["ts"]).astimezone(tz).replace(tzinfo=None)  # fixed offset: same order as UTC
+def _scorer_row(r: dict[str, Any], *, history: bool) -> dict[str, Any]:
+    # UTC wall time: the scorer's windows and gaps never see a local offset change. The scorer takes
+    # hour_of_day in the local zone it is given (score_transactions(..., local_tz=...)).
+    utc = _ts(r["ts"]).replace(tzinfo=None)
     received = r.get("amount_received") or r["amount"]
     received_cur = r.get("currency_received") or r["currency"]
     return {
         "tx_id": r["external_id"],
-        "timestamp": local.strftime("%Y-%m-%d %H:%M:%S"),
+        "timestamp": utc.strftime("%Y-%m-%d %H:%M:%S"),
         # The service receives no bank codes. Each account gets its own placeholder bank, so bank-pair
         # features count only that account pair's activity and never unrelated accounts in the batch
         # (is_same_bank is 0 for every row; real bank codes are a documented follow-up).
@@ -326,11 +356,18 @@ def _windows(times: list[datetime]) -> list[tuple[datetime, datetime]]:
 
 
 def load_history(repo: Repo, tenant_id: str, batch_id: str, accounts: list[str],
-                 times: list[datetime]) -> tuple[list[dict[str, Any]], bool]:
-    """Newest-first, paged history for the batch's accounts; truncated=True if the cap was reached."""
+                 times: list[datetime], usable: Any = None) -> tuple[list[dict[str, Any]], bool]:
+    """Newest-first, paged history for the batch's accounts; truncated=True if a cap was reached.
+
+    Rows for which ``usable(row)`` is false (the model cannot use them) are dropped as they are read
+    and never count toward the cap, so they cannot crowd out usable history. The number of rows read
+    is bounded separately (MAX_HISTORY_SCAN_FACTOR x the cap), and reaching it is reported too.
+    """
     rows: dict[str, dict[str, Any]] = {}
+    seen: set[str] = set()
     truncated = False
     cap = HISTORY_FETCH_CAP if HISTORY_FETCH_CAP is not None else MAX_HISTORY_FETCH
+    scan_cap = cap * MAX_HISTORY_SCAN_FACTOR
     for since, until in sorted(_windows(times), key=lambda w: w[1], reverse=True):  # newest window first
         if truncated:
             break
@@ -342,10 +379,20 @@ def load_history(repo: Repo, tenant_id: str, batch_id: str, accounts: list[str],
                 "p_limit": HISTORY_PAGE,
             }) or []
             for h in page:
-                if len(rows) >= cap and h["external_id"] not in rows:
+                ext = h["external_id"]
+                if ext in seen:  # windows can overlap at their edges
+                    continue
+                if usable is not None and not usable(h):
+                    seen.add(ext)
+                    if len(seen) >= scan_cap:
+                        truncated = True
+                        break
+                    continue
+                if len(rows) >= cap or len(seen) >= scan_cap:
                     truncated = True
                     break
-                rows.setdefault(h["external_id"], h)
+                seen.add(ext)
+                rows[ext] = h
             if truncated or len(page) < HISTORY_PAGE:
                 break
             cursor = (page[-1]["ts"], page[-1]["external_id"])
@@ -382,12 +429,14 @@ def score_and_alert(repo: Repo, tenant_id: str, batch_id: str, rows: list[dict[s
             group_of[r["from_account"]] = gi
             group_of[r["to_account"]] = gi
     all_accounts = sorted(group_of)
-    history, truncated = load_history(repo, tenant_id, batch_id, all_accounts, [_ts(r["ts"]) for r in targets])
+    # Only rows the model can use count toward the caps (fetch cap here, per-group cap below).
+    history, truncated = load_history(
+        repo, tenant_id, batch_id, all_accounts, [_ts(r["ts"]) for r in targets],
+        usable=lambda h: h["external_id"] not in target_ids and _scorable(h) is None,
+    )
     out["history_truncated"] = truncated
     group_hist: list[list[dict[str, Any]]] = [[] for _ in groups]
     for h in history:
-        if h["external_id"] in target_ids or _scorable(h) is not None:
-            continue
         for gi in {group_of.get(h["from_account"]), group_of.get(h["to_account"])} - {None}:
             group_hist[gi].append(h)
     for gi, hist in enumerate(group_hist):
@@ -417,22 +466,24 @@ def score_and_alert(repo: Repo, tenant_id: str, batch_id: str, rows: list[dict[s
     out["history_rows"] = sum(len(h) for h in group_hist)
     for call_targets, call_hist in calls:
         result = scorer.score_transactions(
-            [_scorer_row(r, tz, history=False) for r in call_targets],
-            [_scorer_row(h, tz, history=True) for h in call_hist.values()],
+            [_scorer_row(r, history=False) for r in call_targets],
+            [_scorer_row(h, history=True) for h in call_hist.values()],
             model,
+            local_tz=tz,
         )
         out["model"] = {"version": result["model"]["version"], "threshold": result["model"]["threshold"]}
         results.extend(result["results"])
     out["scored"] = len(results)
     result = {"model": out["model"], "results": results}
     by_id = {r["external_id"]: r for r in targets}
-    # as_of is when the database stored the batch: the database clock, stable across replays.
-    received_at = repo.call("aml_batch_received_at", {"p_tenant_id": tenant_id, "p_batch_id": batch_id})
-    received_at = received_at.isoformat() if isinstance(received_at, datetime) else str(received_at)
+    flagged = [res for res in result["results"] if res["flagged"]]
+    received_at = None
+    if flagged:  # a clean batch needs no extra round trip
+        # as_of is when the database stored the batch: the database clock, stable across replays.
+        received_at = repo.call("aml_batch_received_at", {"p_tenant_id": tenant_id, "p_batch_id": batch_id})
+        received_at = received_at.isoformat() if isinstance(received_at, datetime) else str(received_at)
     alerts = []
-    for res in result["results"]:
-        if not res["flagged"]:
-            continue
+    for res in flagged:
         r = by_id[res["tx_id"]]
         alerts.append({
             "source": "tx_model",
