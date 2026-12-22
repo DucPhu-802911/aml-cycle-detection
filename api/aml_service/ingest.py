@@ -19,8 +19,9 @@ Contract:
 - **History.** Model features use the tenant's stored transactions on the same accounts in the
   7 days before each row, the model's longest window. Only transactions the tenant had sent when
   this batch was stored count, so replaying a batch reproduces its scores. The read is newest first
-  and paged, and any cap on it is reported. Hour-of-day uses AML_LOCAL_TZ (default
-  Asia/Ho_Chi_Minh), which must be a fixed-offset zone so that local and UTC ordering agree.
+  and paged, and any cap on it is reported. Windows, ordering and gaps use UTC; only hour-of-day uses local
+  time in AML_LOCAL_TZ (default Asia/Ho_Chi_Minh), so a zone whose UTC offset changes (daylight
+  saving, or a historical change) is handled correctly.
 - **Sanctions.** Counterparty names of new rows are screened against OFAC SDN + UN (api.aml_service.screening);
   hits become sanctions alerts and the list versions are recorded per batch.
 - **Replays.** Replaying an Idempotency-Key with the same payload returns the stored result and
@@ -86,17 +87,12 @@ class IngestError(Exception):
 
 
 def local_tz() -> ZoneInfo:
-    """The configured local zone; it must have one fixed UTC offset (no daylight saving)."""
+    """The configured local zone, used only for the hour-of-day feature (any IANA zone)."""
     name = os.environ.get("AML_LOCAL_TZ", "Asia/Ho_Chi_Minh")
     try:
-        tz = ZoneInfo(name)
+        return ZoneInfo(name)
     except (ZoneInfoNotFoundError, ValueError) as exc:
         raise IngestError(503, f"AML_LOCAL_TZ={name!r} is not a known time zone.") from exc
-    year = datetime.now(timezone.utc).year
-    offsets = {datetime(year, m, 1, tzinfo=timezone.utc).astimezone(tz).utcoffset() for m in (1, 4, 7, 10)}
-    if len(offsets) != 1:
-        raise IngestError(503, f"AML_LOCAL_TZ={name!r} changes offset during the year; use a fixed-offset zone.")
-    return tz
 
 
 # -- parsing ---------------------------------------------------------------------------------------
@@ -281,20 +277,24 @@ def payload_sha256(rows: list[dict[str, Any]]) -> str:
 
 # -- scoring ---------------------------------------------------------------------------------------
 def _ts(value: Any) -> datetime:
-    return value if isinstance(value, datetime) else datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+    """An aware timestamp in UTC (stored and validated timestamps always carry an offset)."""
+    t = value if isinstance(value, datetime) else datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+    return t.astimezone(timezone.utc)
 
 
 def _pseudo_bank(account: str) -> str:
     return "b" + hashlib.sha256(account.encode()).hexdigest()[:15]
 
 
-def _scorer_row(r: dict[str, Any], tz: ZoneInfo, *, history: bool) -> dict[str, Any]:
-    local = _ts(r["ts"]).astimezone(tz).replace(tzinfo=None)  # fixed offset: same order as UTC
+def _scorer_row(r: dict[str, Any], *, history: bool) -> dict[str, Any]:
+    # UTC wall time: the scorer's windows and gaps never see a local offset change. The scorer takes
+    # hour_of_day in the local zone it is given (score_transactions(..., local_tz=...)).
+    utc = _ts(r["ts"]).replace(tzinfo=None)
     received = r.get("amount_received") or r["amount"]
     received_cur = r.get("currency_received") or r["currency"]
     return {
         "tx_id": r["external_id"],
-        "timestamp": local.strftime("%Y-%m-%d %H:%M:%S"),
+        "timestamp": utc.strftime("%Y-%m-%d %H:%M:%S"),
         # The service receives no bank codes. Each account gets its own placeholder bank, so bank-pair
         # features count only that account pair's activity and never unrelated accounts in the batch
         # (is_same_bank is 0 for every row; real bank codes are a documented follow-up).
@@ -446,22 +446,24 @@ def score_and_alert(repo: Repo, tenant_id: str, batch_id: str, rows: list[dict[s
     out["history_rows"] = sum(len(h) for h in group_hist)
     for call_targets, call_hist in calls:
         result = scorer.score_transactions(
-            [_scorer_row(r, tz, history=False) for r in call_targets],
-            [_scorer_row(h, tz, history=True) for h in call_hist.values()],
+            [_scorer_row(r, history=False) for r in call_targets],
+            [_scorer_row(h, history=True) for h in call_hist.values()],
             model,
+            local_tz=tz,
         )
         out["model"] = {"version": result["model"]["version"], "threshold": result["model"]["threshold"]}
         results.extend(result["results"])
     out["scored"] = len(results)
     result = {"model": out["model"], "results": results}
     by_id = {r["external_id"]: r for r in targets}
-    # as_of is when the database stored the batch: the database clock, stable across replays.
-    received_at = repo.call("aml_batch_received_at", {"p_tenant_id": tenant_id, "p_batch_id": batch_id})
-    received_at = received_at.isoformat() if isinstance(received_at, datetime) else str(received_at)
+    flagged = [res for res in result["results"] if res["flagged"]]
+    received_at = None
+    if flagged:  # a clean batch needs no extra round trip
+        # as_of is when the database stored the batch: the database clock, stable across replays.
+        received_at = repo.call("aml_batch_received_at", {"p_tenant_id": tenant_id, "p_batch_id": batch_id})
+        received_at = received_at.isoformat() if isinstance(received_at, datetime) else str(received_at)
     alerts = []
-    for res in result["results"]:
-        if not res["flagged"]:
-            continue
+    for res in flagged:
         r = by_id[res["tx_id"]]
         alerts.append({
             "source": "tx_model",

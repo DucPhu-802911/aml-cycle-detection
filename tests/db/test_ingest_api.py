@@ -184,7 +184,7 @@ def test_history_is_the_tenants_own_earlier_activity_on_the_same_accounts(svc, m
     _post(client, other_key, [_tx("FOREIGN", minutes_ago=120)])
     seen = {}
 
-    def fake_score(tx_rows, hist_rows, model):
+    def fake_score(tx_rows, hist_rows, model, **_):
         seen["tx"] = [r["tx_id"] for r in tx_rows]
         seen["hist"] = sorted(r["tx_id"] for r in hist_rows)
         return {"model": {"version": "t", "threshold": 0.5}, "results": [
@@ -199,7 +199,7 @@ def test_history_is_the_tenants_own_earlier_activity_on_the_same_accounts(svc, m
 def test_flagged_rows_become_deduplicated_alerts_and_a_replay_completes_them(svc, monkeypatch):
     client, _, admin, _, key = svc
 
-    def fake_score(tx_rows, hist_rows, model):
+    def fake_score(tx_rows, hist_rows, model, **_):
         return {"model": {"version": "t", "threshold": 0.5}, "results": [
             {"tx_id": r["tx_id"], "flagged": r["tx_id"] == "HOT", "risk_probability": 0.97 if r["tx_id"] == "HOT" else 0.1,
              "risk_band": "High" if r["tx_id"] == "HOT" else "Low", "risk_score": 97.0,
@@ -237,7 +237,7 @@ def test_a_replay_uses_the_history_known_when_the_batch_was_stored(svc, monkeypa
     _post(client, key, [_tx("EARLY", minutes_ago=600)])
     seen = []
 
-    def fake_score(tx_rows, hist_rows, model):
+    def fake_score(tx_rows, hist_rows, model, **_):
         seen.append(sorted(r["tx_id"] for r in hist_rows))
         return {"model": {"version": "t", "threshold": 0.5}, "results": [
             {"tx_id": r["tx_id"], "flagged": False, "risk_probability": 0.1, "risk_band": "Low",
@@ -318,11 +318,11 @@ def test_fractions_of_a_second_are_rejected(svc):
     assert r.status_code == 422 and "whole seconds" in r.text and _count(admin) == 0
 
 
-def test_a_daylight_saving_zone_is_refused_before_anything_is_stored(svc, monkeypatch):
+def test_an_unknown_zone_is_refused_before_anything_is_stored(svc, monkeypatch):
     client, _, admin, _, key = svc
-    monkeypatch.setenv("AML_LOCAL_TZ", "Europe/Berlin")
+    monkeypatch.setenv("AML_LOCAL_TZ", "Mars/Olympus_Mons")
     r = _post(client, key, [_tx("T1")])
-    assert r.status_code == 503 and "fixed-offset" in r.text
+    assert r.status_code == 503 and "not a known time zone" in r.text
     assert _count(admin) == 0
 
 
@@ -332,7 +332,7 @@ def test_history_is_read_newest_first_across_pages(svc, monkeypatch):
     assert _post(client, key, old).status_code == 201
     seen = {}
 
-    def fake_score(tx_rows, hist_rows, model):
+    def fake_score(tx_rows, hist_rows, model, **_):
         seen["n"] = len(hist_rows)
         return {"model": {"version": "t", "threshold": 0.5}, "results": [
             {"tx_id": r["tx_id"], "flagged": False, "risk_probability": 0.1, "risk_band": "Low",
@@ -404,7 +404,7 @@ def test_the_history_cap_keeps_the_newest_rows_across_windows(svc, monkeypatch):
     monkeypatch.setattr(ingest_mod, "HISTORY_FETCH_CAP", 6)
     seen = {}
 
-    def fake_score(tx_rows, hist_rows, model):
+    def fake_score(tx_rows, hist_rows, model, **_):
         seen["hist"] = sorted(r["tx_id"] for r in hist_rows)
         return {"model": {"version": "t", "threshold": 0.5}, "results": [
             {"tx_id": r["tx_id"], "flagged": False, "risk_probability": 0.1, "risk_band": "Low",
@@ -427,8 +427,8 @@ def test_unrelated_accounts_in_the_batch_do_not_change_a_rows_features(svc):
     _post(client, key2, noise)
     with_noise = _post(client, key2, [dict(x)]).json()
     assert alone["scored"] == with_noise["scored"] == 1
-    from api.aml_service.ingest import _scorer_row, local_tz
-    assert _scorer_row(x, local_tz(), history=False)["from_bank"] != _scorer_row(noise[0], local_tz(), history=False)["from_bank"]
+    from api.aml_service.ingest import _scorer_row
+    assert _scorer_row(x, history=False)["from_bank"] != _scorer_row(noise[0], history=False)["from_bank"]
 
 
 def test_postgrest_amounts_are_exact_decimals():
@@ -454,7 +454,7 @@ def test_alert_time_does_not_depend_on_the_api_hosts_clock(svc, monkeypatch):
 
     monkeypatch.setattr(ingest_mod, "datetime", AheadClock)
 
-    def fake_score(tx_rows, hist_rows, model):
+    def fake_score(tx_rows, hist_rows, model, **_):
         return {"model": {"version": "t", "threshold": 0.5}, "results": [
             {"tx_id": r["tx_id"], "flagged": True, "risk_probability": 0.9, "risk_band": "High",
              "risk_score": 90.0, "reasons": []} for r in tx_rows]}
@@ -474,7 +474,7 @@ def test_each_account_group_has_its_own_history_cap(svc, monkeypatch):
     monkeypatch.setattr(ingest_mod, "MAX_HISTORY_ROWS", 3)
     calls = []
 
-    def fake_score(tx_rows, hist_rows, model):
+    def fake_score(tx_rows, hist_rows, model, **_):
         calls.append(({r["tx_id"] for r in tx_rows}, sorted(r["tx_id"] for r in hist_rows)))
         return {"model": {"version": "t", "threshold": 0.5}, "results": [
             {"tx_id": r["tx_id"], "flagged": False, "risk_probability": 0.1, "risk_band": "Low",
@@ -525,7 +525,7 @@ def test_many_disjoint_groups_need_few_rpcs_and_one_scoring_call(svc, monkeypatc
         rpc_calls.append(fn)
         return real_call(fn, args)
 
-    def fake_score(tx_rows, hist_rows, model):
+    def fake_score(tx_rows, hist_rows, model, **_):
         score_calls.append(len(tx_rows))
         return {"model": {"version": "t", "threshold": 0.5}, "results": [
             {"tx_id": r["tx_id"], "flagged": False, "risk_probability": 0.1, "risk_band": "Low",
@@ -590,3 +590,65 @@ def test_psycopg_repo_recovers_after_the_server_drops_the_connection(pg_db):
     finally:
         admin.close()
         repo.close()
+
+
+def _feature_capture(monkeypatch):
+    """Record the feature rows the real scorer computes (tuples in, feature matrix out)."""
+    from pipeline.tx_features import FEATURE_NAMES
+
+    real = scorer.compute_features_from_rows
+    captured = []
+
+    def spy(rows, *a, **kw):
+        row_ids, X = real(rows, *a, **kw)
+        captured.append({r[0]: dict(zip(FEATURE_NAMES, X[list(row_ids).index(r[0])])) for r in rows})
+        return row_ids, X
+
+    monkeypatch.setattr(scorer, "compute_features_from_rows", spy)
+    return captured
+
+
+def test_history_across_a_utc_offset_change_uses_utc_order_and_local_hour(svc, monkeypatch):
+    """Europe/Berlin leaves CEST (+02:00) for CET (+01:00) at 2026-10-25T01:00:00Z.
+
+    H at 00:30Z is 02:30 local; T at 01:10Z is 02:10 local. In local wall time T would come before H
+    and H would not count in T's windows; in UTC H is 40 minutes earlier and must count.
+    """
+    client, _, _, _, key = svc
+    monkeypatch.setenv("AML_LOCAL_TZ", "Europe/Berlin")
+    acc = {"from_account": "DST-A", "to_account": "DST-B", "payment_format": "ACH"}
+    assert _post(client, key, [_tx("H", ts="2026-10-25T00:30:00+00:00", **acc)]).status_code == 201
+    captured = _feature_capture(monkeypatch)
+    body = _post(client, key, [_tx("T", ts="2026-10-25T01:10:00+00:00", **acc)]).json()
+    assert body["scored"] == 1 and body["history_rows"] == 1
+    feats = captured[-1]
+    target = [f for f in feats.values() if f["src_out_cnt_1h"] == max(v["src_out_cnt_1h"] for v in feats.values())]
+    assert len(feats) == 2 and len(target) == 1
+    t = target[0]
+    assert t["hour_of_day"] == 2  # 01:10Z is 02:10 CET
+    # H counts in T's one-hour window: T sees two outgoing transactions from DST-A (itself and H).
+    assert t["src_out_cnt_1h"] == 2 and t["dst_in_cnt_1h"] == 2
+
+
+def test_a_clean_batch_does_not_read_the_batch_time(svc, monkeypatch):
+    client, repo, _, _, key = svc
+    calls = []
+    real_call = repo.call
+
+    def counting_call(fn, args):
+        calls.append(fn)
+        return real_call(fn, args)
+
+    def fake_score(tx_rows, hist_rows, model, **_):
+        return {"model": {"version": "t", "threshold": 0.5}, "results": [
+            {"tx_id": r["tx_id"], "flagged": r["tx_id"] == "HOT", "risk_probability": 0.9, "risk_band": "High",
+             "risk_score": 90.0, "reasons": []} for r in tx_rows]}
+
+    monkeypatch.setattr(repo, "call", counting_call)
+    monkeypatch.setattr(scorer, "score_transactions", fake_score)
+    assert _post(client, key, [_tx("COLD")]).status_code == 201
+    # Only the sanctions step reads it for a clean batch; scoring no longer does.
+    assert calls.count("aml_batch_received_at") == 1
+    calls.clear()
+    assert _post(client, key, [_tx("HOT", minutes_ago=5)]).json()["alerts_created"] == 1
+    assert calls.count("aml_batch_received_at") == 2

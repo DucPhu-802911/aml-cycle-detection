@@ -144,3 +144,28 @@ def test_a_csv_at_the_limit_is_accepted_and_blank_lines_do_not_count():
     body = _HEADER + "\n" + "".join(f"C{i},2026-12-01T09:00:00+07:00,A,B,1,VND\n\n" for i in range(MAX_BATCH_ROWS))
     rows = parse_csv_payload(body.encode())
     assert len(rows) == MAX_BATCH_ROWS and rows[0]["external_id"] == "C0"
+
+
+# -- UTC windows, local hour (T3 follow-up) --------------------------------------------------------
+def test_scorer_windows_use_utc_and_only_the_hour_is_local():
+    from zoneinfo import ZoneInfo
+
+    from api import scorer
+    from pipeline.tx_features import FEATURE_NAMES, compute_features_from_rows
+
+    def row(tx_id, ts, hist):
+        return {"tx_id": tx_id, "timestamp": ts, "from_bank": "b1", "from_account": "A", "to_bank": "b2",
+                "to_account": "B", "amount_paid": 100.0, "payment_currency": "Euro", "amount_received": 100.0,
+                "receiving_currency": "Euro", "payment_format": "ACH", "is_history": hist}
+
+    # Europe/Berlin: 00:30Z is 02:30 CEST, 01:10Z is 02:10 CET (the offset changes at 01:00Z).
+    tuples, meta, _ = scorer.validate_and_prepare(
+        [row("T", "2026-10-25 01:10:00", False)], [row("H", "2026-10-25 00:30:00", True)], ZoneInfo("Europe/Berlin"))
+    assert [t[-1] for t in tuples] == [2, 2]
+    ids, X = compute_features_from_rows(tuples)
+    t = dict(zip(FEATURE_NAMES, X[list(ids).index(meta[0]["internal_row_id"])]))
+    assert t["hour_of_day"] == 2 and t["src_out_cnt_1h"] == 2
+    # Without a zone the scorer is unchanged: the hour is the timestamp's own hour.
+    tuples, _, _ = scorer.validate_and_prepare([row("T", "2026-10-25 01:10:00", False)], [])
+    ids, X = compute_features_from_rows(tuples)
+    assert dict(zip(FEATURE_NAMES, X[0]))["hour_of_day"] == 1

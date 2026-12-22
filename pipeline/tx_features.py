@@ -215,6 +215,7 @@ def materialize_features_table(
     con: duckdb.DuckDBPyConnection,
     source_table: str = "raw_tx",
     out_table: str = "tx_features",
+    hour_col: str | None = None,
 ) -> None:
     """Materialize `out_table(row_id, <FEATURE_NAMES>)` in staged, low-memory DuckDB steps.
 
@@ -223,6 +224,8 @@ def materialize_features_table(
       to_bank (VARCHAR), to_account (VARCHAR), amount_received (DOUBLE),
       receiving_currency (VARCHAR), amount_paid (DOUBLE), payment_currency (VARCHAR),
       payment_format (VARCHAR).
+    When `hour_col` names a nullable TINYINT column, a non-NULL value there is the row's local hour of
+    day; time windows and gaps still use `ts`. Otherwise hour_of_day is the hour of `ts`.
     """
     _validate_source_currencies(con, source_table)
     fx_paid = _fx_case_sql("payment_currency")
@@ -231,6 +234,7 @@ def materialize_features_table(
     pcur_id = _map_case_sql("payment_currency", CURRENCY_TO_ID, len(CURRENCIES))
     rcur_id = _map_case_sql("receiving_currency", CURRENCY_TO_ID, len(CURRENCIES))
 
+    hour_sql = f"coalesce({hour_col}, EXTRACT(HOUR FROM ts))" if hour_col else "EXTRACT(HOUR FROM ts)"
     con.execute("SET preserve_insertion_order=false")
 
     # Stage 1: Normalize transactions ONCE with compact INT32 account & bank IDs
@@ -239,7 +243,7 @@ def materialize_features_table(
         SELECT
             row_id::BIGINT AS row_id,
             CAST(epoch(ts) AS BIGINT) AS ts_epoch,
-            EXTRACT(HOUR FROM ts)::TINYINT AS hour_of_day,
+            {hour_sql}::TINYINT AS hour_of_day,
             coalesce(TRY_CAST(from_bank AS BIGINT)::VARCHAR, trim(from_bank)) AS fb,
             coalesce(TRY_CAST(to_bank AS BIGINT)::VARCHAR, trim(to_bank)) AS tb,
             coalesce(TRY_CAST(from_bank AS BIGINT)::VARCHAR, trim(from_bank)) || '_' || trim(from_account) AS src_str,
@@ -646,6 +650,8 @@ def compute_features_from_rows(
     Each tuple must be:
       (row_id, ts, from_bank, from_account, to_bank, to_account,
        amount_received, receiving_currency, amount_paid, payment_currency, payment_format)
+    optionally followed by a 12th element, the row's local hour of day (0-23): `ts` is then the
+    UTC time used for every window and gap, and only hour_of_day uses the local hour.
 
     Returns (row_ids: int64[N], X: float32[N, F]) ordered by row_id.
     """
@@ -665,15 +671,16 @@ def compute_features_from_rows(
                 receiving_currency VARCHAR,
                 amount_paid DOUBLE,
                 payment_currency VARCHAR,
-                payment_format VARCHAR
+                payment_format VARCHAR,
+                local_hour TINYINT
             )
         """)
         if rows:
             con.executemany(
-                "INSERT INTO _raw_tx_mem VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                rows,
+                "INSERT INTO _raw_tx_mem VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                [tuple(r) if len(r) == 12 else (*r, None) for r in rows],
             )
-        materialize_features_table(con, "_raw_tx_mem", "_tx_feats_mem")
+        materialize_features_table(con, "_raw_tx_mem", "_tx_feats_mem", hour_col="local_hour")
         res = con.execute("SELECT * FROM _tx_feats_mem ORDER BY row_id").fetchnumpy()
         row_ids = np.asarray(res["row_id"], dtype=np.int64)
         X = (
