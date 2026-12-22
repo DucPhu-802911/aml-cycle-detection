@@ -547,3 +547,15 @@ def test_early_nanosecond_and_nul_rows_are_422_before_anything_is_stored(svc, ov
     r = _post(client, key, [_tx("OK"), _tx("BAD", **over)])
     assert r.status_code == 422, r.text
     assert _count(admin) == 0 and _count(admin, "ingest_batches") == 0
+
+
+def test_a_csv_over_the_row_limit_is_413_and_a_wrong_content_type_415(svc):
+    client, _, admin, _, key = svc
+    h = {"X-API-Key": key, "Idempotency-Key": str(uuid.uuid4()), "Content-Type": "text/csv"}
+    body = "external_id,ts,from_account,to_account,amount,currency\n" + "".join(
+        f"C{i},2026-12-01T09:00:00+07:00,A,B,1,VND\n" for i in range(ingest_mod.MAX_BATCH_ROWS + 1))
+    r = client.post("/api/v1/transactions/csv", content=body, headers=h)
+    assert r.status_code == 413, r.text
+    r = client.post("/api/v1/transactions/csv", content=body, headers={**h, "Content-Type": "application/json"})
+    assert r.status_code == 415, r.text
+    assert _count(admin) == 0 and _count(admin, "ingest_batches") == 0

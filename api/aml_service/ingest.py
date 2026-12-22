@@ -122,31 +122,40 @@ def parse_csv_payload(raw: bytes) -> list[dict[str, Any]]:
         text = raw.decode("utf-8-sig")
     except UnicodeDecodeError as exc:
         raise IngestError(422, "CSV must be UTF-8 encoded.") from exc
+    # Row by row: parsing stops as soon as the row limit is exceeded, and at most MAX_ERRORS errors are
+    # kept, so an oversized or broken upload never costs more than the limit's worth of work.
+    reader = csv.reader(io.StringIO(text, newline=""), strict=True)
+    out: list[dict[str, Any]] = []
+    errors: list[dict[str, Any]] = []
     try:
-        rows = list(csv.reader(io.StringIO(text, newline=""), strict=True))
+        first = next(reader, None)
+        if first is None:
+            raise IngestError(422, "CSV needs a header row.")
+        header = [h.strip() for h in first]
+        if any(not h for h in header):
+            raise IngestError(422, "CSV header has an empty column name.")
+        if len(set(header)) != len(header):
+            raise IngestError(422, "CSV header repeats a column name.")
+        unknown = [h for h in header if h not in _FIELDS]
+        if unknown:
+            raise IngestError(422, f"Unknown CSV columns: {', '.join(unknown)}. Allowed: {', '.join(_FIELDS)}.")
+        n_rows = 0
+        for n, cells in enumerate(reader, start=2):  # n: the record number, the header being 1
+            if not cells:
+                continue
+            n_rows += 1
+            if n_rows > MAX_BATCH_ROWS:
+                raise IngestError(413, f"At most {MAX_BATCH_ROWS:,} transactions per batch (got more than {MAX_BATCH_ROWS:,}).")
+            if len(cells) != len(header):
+                if len(errors) < MAX_ERRORS:
+                    errors.append({"line": n, "message": f"has {len(cells)} cells, the header has {len(header)}"})
+                continue
+            if not errors:  # once a row is malformed the batch is rejected: stop building rows
+                out.append({h: (c if c != "" else None) for h, c in zip(header, cells)})
     except csv.Error as exc:
         raise IngestError(422, f"Malformed CSV: {exc}") from exc
-    if not rows:
-        raise IngestError(422, "CSV needs a header row.")
-    header = [h.strip() for h in rows[0]]
-    if any(not h for h in header):
-        raise IngestError(422, "CSV header has an empty column name.")
-    if len(set(header)) != len(header):
-        raise IngestError(422, "CSV header repeats a column name.")
-    unknown = [h for h in header if h not in _FIELDS]
-    if unknown:
-        raise IngestError(422, f"Unknown CSV columns: {', '.join(unknown)}. Allowed: {', '.join(_FIELDS)}.")
-    out: list[dict[str, Any]] = []
-    errors = []
-    for n, cells in enumerate(rows[1:], start=2):
-        if not cells:
-            continue
-        if len(cells) != len(header):
-            errors.append({"line": n, "message": f"has {len(cells)} cells, the header has {len(header)}"})
-            continue
-        out.append({h: (c if c != "" else None) for h, c in zip(header, cells)})
     if errors:
-        raise IngestError(422, {"message": "Malformed CSV rows; nothing was stored.", "errors": errors[:MAX_ERRORS]})
+        raise IngestError(422, {"message": "Malformed CSV rows; nothing was stored.", "errors": errors})
     return out
 
 
