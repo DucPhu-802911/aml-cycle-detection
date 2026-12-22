@@ -388,7 +388,8 @@ class SanctionsScreener:
         self._entries: list[_EntryRecord] = []
         self._names: list[_IndexedName] = []
         self._name_entity_types: list[str] = []
-        self._cand_norm_denom: list[float] = []
+        # Build-time only: becomes self._denom_arr, so it is a local and not kept for the screener's life.
+        cand_norm_denom: list[float] = []
 
         self._exact_sorted_index: dict[str, list[int]] = defaultdict(list)
         raw_token_index: dict[str, list[int]] = defaultdict(list)
@@ -471,7 +472,7 @@ class SanctionsScreener:
                         )
                     )
                     self._name_entity_types.append(rec.entity_type)
-                    self._cand_norm_denom.append(
+                    cand_norm_denom.append(
                         math.sqrt(max(1.0, len(toks) + 0.35 * len(grams)))
                     )
                     self._exact_sorted_index[sorted_name].append(name_idx)
@@ -500,7 +501,7 @@ class SanctionsScreener:
         self._name_type_arr = np.asarray(
             [self._type_codes[t] for t in self._name_entity_types], dtype=np.int8
         )
-        self._denom_arr = np.asarray(self._cand_norm_denom, dtype=np.float64)
+        self._denom_arr = np.asarray(cand_norm_denom, dtype=np.float64)
         self._sorted_len_arr = np.asarray([len(n.sorted_name) for n in self._names], dtype=np.float64)
 
     @classmethod

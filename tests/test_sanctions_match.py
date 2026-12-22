@@ -461,3 +461,8 @@ def test_blocking_recall_on_short_token_early_edits_and_vs_brute_force():
     assert blocking_recall >= 0.95, (
         f"Pre-scoring blocking recall too low: {blocked_recalled}/{bf_hits_total} ({blocking_recall:.1%})"
     )
+
+
+def test_the_build_time_denominator_list_is_not_kept(fixture_screener: SanctionsScreener):
+    assert not hasattr(fixture_screener, "_cand_norm_denom")
+    assert len(fixture_screener._denom_arr) > 0
