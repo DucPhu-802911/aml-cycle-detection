@@ -83,7 +83,7 @@ function CasesBody() {
       <div className='flex flex-wrap items-center justify-between gap-3'>
         <div
           className='inline-flex rounded-md border p-0.5'
-          role='radiogroup'
+          role='group'
           aria-label='Filter cases by status'
         >
           {STATUS_OPTIONS.map((opt) => (
@@ -92,8 +92,7 @@ function CasesBody() {
               size='sm'
               variant={statusFilter === opt.value ? 'default' : 'ghost'}
               className='h-7 text-xs'
-              role='radio'
-              aria-checked={statusFilter === opt.value}
+              aria-pressed={statusFilter === opt.value}
               onClick={() => setStatusFilter(opt.value)}
             >
               {opt.label}

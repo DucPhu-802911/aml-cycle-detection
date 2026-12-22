@@ -5,6 +5,8 @@ import {
   USER_STORAGE_KEY,
   applySessionUser,
   meQueryKey,
+  rejectOnAuthError,
+  remoteSignOutWarning,
   signOutAndClear,
   switchTenant,
 } from './session-cache'
@@ -101,5 +103,45 @@ describe('session cache rules', () => {
     expect(result.remoteError).toBeInstanceOf(Error)
     expect(monitoringKeys(qc)).toEqual([])
     expect(storage.data.size).toBe(0)
+  })
+
+  it('a signed-out session clears a stored tenant even when no user id was stored', () => {
+    const qc = new QueryClient()
+    const storage = memoryStorage()
+    storage.setItem(TENANT_STORAGE_KEY, 'tA')
+    expect(applySessionUser(qc, storage, null)).toBe(true)
+    expect(storage.data.size).toBe(0)
+  })
+
+  it('nothing stored and nothing cached: a signed-out session clears nothing', () => {
+    expect(applySessionUser(new QueryClient(), memoryStorage(), null)).toBe(false)
+  })
+
+  it('a server sign-out that resolves with an error is reported, and local cleanup still runs', async () => {
+    const qc = new QueryClient()
+    const storage = memoryStorage()
+    applySessionUser(qc, storage, 'u1')
+    seed(qc, 'u1', 'tA')
+    const serverError = { message: 'Auth session missing', status: 500 }
+    const result = await signOutAndClear(
+      rejectOnAuthError(() => Promise.resolve({ error: serverError })),
+      qc,
+      storage
+    )
+    expect(result.remoteError).toBe(serverError)
+    expect(monitoringKeys(qc)).toEqual([])
+    expect(storage.data.size).toBe(0)
+    expect(remoteSignOutWarning(result.remoteError)).toContain('Auth session missing')
+  })
+
+  it('a successful server sign-out gives no warning', async () => {
+    const result = await signOutAndClear(
+      rejectOnAuthError(() => Promise.resolve({ error: null })),
+      new QueryClient(),
+      memoryStorage()
+    )
+    expect(result.remoteError).toBeNull()
+    expect(remoteSignOutWarning(result.remoteError)).toBeNull()
+    expect(remoteSignOutWarning(new Error('offline'))).toContain('offline')
   })
 })
