@@ -6,11 +6,17 @@ For each newly stored row with a counterparty name, the name is screened with th
 aml_record_screening, also when nothing matched, so an auditor can see which versions screened any
 batch. A failure (for example a snapshot that does not match its manifest) is raised after storage
 and completed by replaying the batch.
+
+A batch with more distinct counterparty names than AML_INLINE_SCREEN_MAX_NAMES (default 500) is not
+screened in the request: it is queued (aml_defer_screening) and screened by the background worker
+(api.aml_service.screening_worker, scripts/run_screening.py) with the same code path (screen_targets).
+Until then the batch reports sanctions.status = "pending".
 """
 from __future__ import annotations
 
 import hashlib
 import json
+import os
 import shutil
 import tempfile
 import threading
@@ -157,9 +163,88 @@ def _recorded(repo: Repo, tenant_id: str, batch_id: str) -> dict[str, Any] | Non
     rows = repo.call("aml_read_batch_screening", {"p_tenant_id": tenant_id, "p_batch_id": batch_id}) or []
     if not rows:
         return None
-    return {"names_screened": max(int(r["names_screened"]) for r in rows),
+    return {"status": "done", "names_screened": max(int(r["names_screened"]) for r in rows),
             "hits": sum(int(r["hits"]) for r in rows), "alerts_created": 0, "already_screened": True,
             "list_versions": {r["list"]: r["version"] for r in rows}}
+
+
+DEFAULT_INLINE_MAX_NAMES = 500
+
+
+def inline_max_names() -> int:
+    """AML_INLINE_SCREEN_MAX_NAMES: batches with more distinct counterparty names are screened in the background.
+
+    Raises ValueError for a value that is not a non-negative integer (the ingest maps it to a 503 before
+    anything is stored).
+    """
+    raw = os.environ.get("AML_INLINE_SCREEN_MAX_NAMES", "").strip()
+    if not raw:
+        return DEFAULT_INLINE_MAX_NAMES
+    if not raw.isdigit():
+        raise ValueError(f"AML_INLINE_SCREEN_MAX_NAMES={raw!r} is not a non-negative integer")
+    return int(raw)
+
+
+def _targets(rows: list[dict[str, Any]], inserted: set[str]) -> list[dict[str, Any]]:
+    """The rows that are screened: newly stored rows with a counterparty name."""
+    return [r for r in rows if r["external_id"] in inserted and r.get("counterparty_name")]
+
+
+def _pending(status: dict[str, Any], targets: int | None = None) -> dict[str, Any]:
+    enqueued = status.get("enqueued_at")
+    out = {"status": "pending", "already_screened": False, "distinct_names": status.get("distinct_names"),
+           "enqueued_at": enqueued.isoformat() if hasattr(enqueued, "isoformat") else enqueued,
+           "message": "This batch has more distinct counterparty names than are screened in the request; it is "
+                      "screened in the background (hourly). Replay the request, or GET "
+                      "/api/v1/batches/{batch_id}/screening, to read the result."}
+    if targets is not None:
+        out["rows_to_screen"] = targets
+    return out
+
+
+def screening_status(repo: Repo, tenant_id: str, batch_id: str) -> dict[str, Any]:
+    """The batch's screening as a client sees it: the recorded result when done, otherwise pending/unscreened."""
+    recorded = _recorded(repo, tenant_id, batch_id)
+    if recorded is not None:
+        return recorded
+    status = repo.call("aml_read_screening_status", {"p_tenant_id": tenant_id, "p_batch_id": batch_id}) or {}
+    if status.get("status") == "pending":
+        return _pending(status)
+    if status.get("status") == "done":  # committed between the two reads
+        return _recorded(repo, tenant_id, batch_id) or {"status": "done"}
+    return {"status": "unscreened", "already_screened": False,
+            "message": "Screening of this batch did not complete; replay the request to complete it."}
+
+
+def screen_or_defer(repo: Repo, tenant_id: str, batch_id: str, rows: list[dict[str, Any]], inserted: set[str],
+                    as_of: str, *, max_inline_names: int, replayed: bool) -> dict[str, Any]:
+    """Screen in the request, or queue the batch for the background worker when it has too many distinct names.
+
+    A screened batch reports its record; a queued batch reports "pending" until the worker commits (a
+    replay never screens a queued batch itself, so the snapshot the worker uses is the only one).
+    """
+    recorded = _recorded(repo, tenant_id, batch_id)
+    if recorded is not None:
+        return recorded
+    targets = _targets(rows, inserted)
+    if replayed:  # only a replay can find its batch already queued
+        status = repo.call("aml_read_screening_status", {"p_tenant_id": tenant_id, "p_batch_id": batch_id}) or {}
+        if status.get("status") == "pending":
+            return _pending(status, len(targets))
+        if status.get("status") == "done":
+            recorded = _recorded(repo, tenant_id, batch_id)
+            if recorded is not None:
+                return recorded
+    distinct = len({r["counterparty_name"] for r in targets})
+    if distinct > max_inline_names:
+        status = repo.call("aml_defer_screening", {"p_tenant_id": tenant_id, "p_batch_id": batch_id,
+                                                   "p_distinct_names": distinct}) or {}
+        if status.get("status") == "done":
+            recorded = _recorded(repo, tenant_id, batch_id)
+            if recorded is not None:
+                return recorded
+        return _pending(status, len(targets))
+    return screen_targets(repo, tenant_id, batch_id, targets, as_of)
 
 
 def screen_batch(repo: Repo, tenant_id: str, batch_id: str, rows: list[dict[str, Any]], inserted: set[str],
@@ -169,7 +254,16 @@ def screen_batch(repo: Repo, tenant_id: str, batch_id: str, rows: list[dict[str,
     recorded = _recorded(repo, tenant_id, batch_id)
     if recorded is not None:
         return recorded
-    targets = [r for r in rows if r["external_id"] in inserted and r.get("counterparty_name")]
+    return screen_targets(repo, tenant_id, batch_id, _targets(rows, inserted), as_of)
+
+
+def screen_targets(repo: Repo, tenant_id: str, batch_id: str, targets: list[dict[str, Any]],
+                   as_of: str) -> dict[str, Any]:
+    """Screen the given rows with the current snapshot and commit alerts + list versions atomically.
+
+    The one code path for inline screening and the background worker: same snapshot handling, same
+    dedupe keys, same version record.
+    """
     s, manifest = snapshot()
     # Screen each distinct name once (a batch often repeats counterparties), then fan hits out to rows.
     hits_by_name = _screen_names(s, (r["counterparty_name"] for r in targets))
@@ -199,6 +293,7 @@ def screen_batch(repo: Repo, tenant_id: str, batch_id: str, rows: list[dict[str,
         recorded = _recorded(repo, tenant_id, batch_id)
         if recorded is not None:
             return recorded
-    return {"names_screened": len(targets), "hits": len(alerts), "alerts_created": len(res.get("created") or []),
+    return {"status": "done", "names_screened": len(targets), "hits": len(alerts),
+            "alerts_created": len(res.get("created") or []),
             "already_screened": bool(res.get("already_screened")),
             "list_versions": {v["list"]: v["version"] for v in versions}}

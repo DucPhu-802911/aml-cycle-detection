@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import hashlib
 import re
+import uuid
 from datetime import datetime, timezone
 
 from fastapi import APIRouter, Header, HTTPException, Request
@@ -107,3 +108,33 @@ async def post_transactions_csv(
     if ctype not in ("text/csv", "application/csv", "text/plain"):
         raise HTTPException(status_code=415, detail="Use text/csv.")
     return await _handle(request, "csv", authorization, x_api_key, idempotency_key)
+
+
+@router.get("/batches/{batch_id}/screening")
+async def get_batch_screening(
+    batch_id: str,
+    authorization: str | None = Header(default=None),
+    x_api_key: str | None = Header(default=None),
+):
+    """Sanctions screening of one of the caller's batches: the recorded result, or "pending" while a large
+    batch waits for the background worker."""
+    from . import screening
+
+    key = _api_key(authorization, x_api_key)
+    try:
+        batch = str(uuid.UUID(batch_id))
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail="batch not found for this tenant") from exc
+
+    def work():
+        tenant = _tenant_for(key)
+        allowed, retry_after = _limiter.check(hashlib.sha256(key.encode()).hexdigest()[:16])
+        if not allowed:
+            raise HTTPException(status_code=429, detail="Rate limit exceeded.", headers={"Retry-After": str(retry_after)})
+        return screening.screening_status(get_repo(), tenant, batch)
+
+    try:
+        body = await run_in_threadpool(work)
+    except RepoError as exc:
+        raise HTTPException(status_code=exc.status, detail=exc.message) from exc
+    return JSONResponse(status_code=200, content={"batch_id": batch, "sanctions": body})

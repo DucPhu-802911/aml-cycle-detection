@@ -49,9 +49,22 @@ jobs:
           python-version: "3.12"
           cache: pip
 
-      - name: Install detection dependencies (no Spark/Java)
+      - name: Install detection and screening dependencies (no Spark/Java)
         if: steps.secrets.outputs.configured == 'true'
-        run: pip install "duckdb==2.0.*" "numpy==2.*" "pyyaml==6.*" "httpx==0.29.*"
+        run: pip install "duckdb==2.0.*" "numpy==2.*" "pyyaml==6.*" "httpx==0.29.*" "rapidfuzz==3.*" "tzdata>=2024.1"
+
+      # Large batches (more distinct counterparty names than AML_INLINE_SCREEN_MAX_NAMES) are queued by the
+      # ingest; screen them first so their sanctions alerts exist before detection. A failure here does not
+      # skip detection, but fails the job at the end (failed batches are retried by the next run).
+      - name: Screen queued batches (sanctions, background)
+        id: screening
+        if: steps.secrets.outputs.configured == 'true'
+        continue-on-error: true
+        env:
+          AML_SUPABASE_URL: ${{ secrets.AML_SUPABASE_URL }}
+          AML_SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.AML_SUPABASE_SERVICE_ROLE_KEY }}
+        run: |
+          python scripts/run_screening.py --max-batches 50 --time-budget-seconds 1200
 
       - name: Run typology detection sweep
         if: steps.secrets.outputs.configured == 'true'
@@ -60,3 +73,9 @@ jobs:
           AML_SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.AML_SUPABASE_SERVICE_ROLE_KEY }}
         run: |
           python scripts/run_detection.py --since-hours "${SINCE_HOURS}"
+
+      - name: Fail the job if background screening failed
+        if: steps.secrets.outputs.configured == 'true' && steps.screening.outcome == 'failure'
+        run: |
+          echo "::error::Background sanctions screening failed for at least one batch; see the screening step."
+          exit 1
