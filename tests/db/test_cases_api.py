@@ -283,3 +283,49 @@ def test_markdown_keeps_ids_that_differ_only_in_whitespace_distinct_and_quotes_n
              "transactions": [], "proposal_history": [], "timeline": []}
     md = _md(draft)
     assert "\n## Fake section" not in md and "> \\#\\# Fake section" in md
+
+
+# -- T5 follow-up ----------------------------------------------------------------------------------
+def _open_case(client, tenant, alerts, who="analyst"):
+    return client.post(f"/api/v1/tenants/{tenant}/cases", headers=_h(who),
+                       json={"alert_ids": alerts[:1], "title": "x"}).json()["case_id"]
+
+
+def test_a_case_is_assigned_only_to_members_of_its_tenant(env):
+    client, admin, tenant, _, users, alerts, _ = env
+    url = f"/api/v1/tenants/{tenant}/cases/{_open_case(client, tenant, alerts)}"
+    case = url.rsplit("/", 1)[1]
+    for stranger in ("outsider", "other_member"):
+        r = client.post(f"{url}/assign", headers=_h("analyst"),
+                        json={"assignee": users[stranger], "expected_revision": _rev(admin, case)})
+        assert r.status_code == 422 and "not a member" in r.json()["detail"]
+    rev = _rev(admin, case)
+    r = client.post(f"{url}/assign", headers=_h("analyst"), json={"assignee": users["analyst2"], "expected_revision": rev})
+    assert r.status_code == 200 and r.json()["revision"] == rev + 1
+    assert str(admin.execute("select assigned_to from cases where id = %s", (case,)).fetchone()[0]) == users["analyst2"]
+
+
+@pytest.mark.parametrize("action", ["approve", "return"])
+def test_a_reviewer_who_proposed_cannot_review_their_own_proposal(env, action):
+    client, admin, tenant, _, _, alerts, _ = env
+    case = _open_case(client, tenant, alerts, "reviewer")
+    url = f"/api/v1/tenants/{tenant}/cases/{case}"
+    rev = client.post(f"{url}/propose", headers=_h("reviewer"), json={
+        "decision": "no_action", "reason": "Looks like payroll", "expected_revision": _rev(admin, case)}).json()["revision"]
+    r = client.post(f"{url}/review", headers=_h("reviewer"),
+                    json={"action": action, "reason": "Reviewing my own case", "expected_revision": rev})
+    assert r.status_code == 403
+    assert admin.execute("select status, revision from cases where id = %s", (case,)).fetchone() == ("under_review", rev)
+
+
+def test_text_with_a_nul_character_is_422_not_503(env):
+    client, admin, tenant, _, _, alerts, _ = env
+    assert client.post(f"/api/v1/tenants/{tenant}/cases", headers=_h("analyst"),
+                       json={"alert_ids": alerts[:1], "title": "a\x00b"}).status_code == 422
+    case = _open_case(client, tenant, alerts)
+    url, rev = f"/api/v1/tenants/{tenant}/cases/{case}", _rev(admin, case)
+    assert client.post(f"{url}/notes", headers=_h("analyst"),
+                       json={"note": "a\x00b", "expected_revision": rev}).status_code == 422
+    assert client.post(f"{url}/propose", headers=_h("analyst"), json={
+        "decision": "no_action", "reason": "long enough\x00 reason", "expected_revision": rev}).status_code == 422
+    assert _rev(admin, case) == rev

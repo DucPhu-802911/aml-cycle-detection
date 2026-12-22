@@ -29,9 +29,19 @@ router = APIRouter(prefix="/api/v1", tags=["case management"])
 Revision = Annotated[int, Field(ge=1, le=2_147_483_647)]
 
 
+def _storable(value: str) -> str:
+    if "\x00" in value:
+        raise ValueError("must not contain the NUL character")
+    return value
+
+
+# PostgreSQL cannot store NUL: an input error (422), not a 503.
+Text = Annotated[str, AfterValidator(_storable)]
+
+
 class OpenCase(BaseModel):
     alert_ids: list[uuid.UUID] = Field(min_length=1, max_length=500)
-    title: str = Field(min_length=1, max_length=200)
+    title: Text = Field(min_length=1, max_length=200)
 
 
 class Assign(BaseModel):
@@ -40,7 +50,7 @@ class Assign(BaseModel):
 
 
 class Note(BaseModel):
-    note: str = Field(min_length=1, max_length=4000)
+    note: Text = Field(min_length=1, max_length=4000)
     expected_revision: Revision
 
 
@@ -50,7 +60,7 @@ def _not_blank(value: str) -> str:
     return value
 
 
-Reason = Annotated[str, Field(min_length=10, max_length=4000), AfterValidator(_not_blank)]
+Reason = Annotated[Text, Field(min_length=10, max_length=4000), AfterValidator(_not_blank)]
 
 
 class Propose(BaseModel):

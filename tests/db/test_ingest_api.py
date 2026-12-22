@@ -397,12 +397,24 @@ def test_history_follows_the_order_batches_were_stored_not_their_transaction_sta
 
 
 def test_the_history_cap_keeps_the_newest_rows_across_windows(svc, monkeypatch):
-    client, _, _, _, key = svc
-    old = [_tx(f"W{i:03d}", minutes_ago=(60 - i) * 24 * 60 + 30) for i in range(0, 60, 2)]  # 30 rows over 60 days
-    assert _post(client, key, old).status_code == 201
+    client, repo, _, _, key = svc
+    # Two separate 7-day windows with 12 rows each: either one alone is more than the cap, and the newest
+    # 10 rows need three pages of 4.
+    recent = [_tx(f"R{i:02d}", minutes_ago=10 + i) for i in range(12)]
+    old = [_tx(f"O{i:02d}", minutes_ago=45 * 24 * 60 + 10 + i) for i in range(12)]
+    assert _post(client, key, old + recent).status_code == 201
     monkeypatch.setattr(ingest_mod, "HISTORY_PAGE", 4)
-    monkeypatch.setattr(ingest_mod, "HISTORY_FETCH_CAP", 5)  # 6 usable rows are in reach (target rows never count)
+    monkeypatch.setattr(ingest_mod, "HISTORY_FETCH_CAP", 10)
     seen = {}
+    pages = []
+    real_call = repo.call
+
+    def counting(fn, args):
+        if fn == "aml_read_account_history":
+            pages.append(args["p_until"])
+        return real_call(fn, args)
+
+    monkeypatch.setattr(repo, "call", counting)
 
     def fake_score(tx_rows, hist_rows, model, **_):
         seen["hist"] = sorted(r["tx_id"] for r in hist_rows)
@@ -413,20 +425,41 @@ def test_the_history_cap_keeps_the_newest_rows_across_windows(svc, monkeypatch):
     monkeypatch.setattr(scorer, "score_transactions", fake_score)
     targets = [_tx("T_OLD", minutes_ago=45 * 24 * 60), _tx("T_NEW", minutes_ago=1)]
     body = _post(client, key, targets).json()
-    newest_in_reach = sorted(r["external_id"] for r in old if (60 - int(r["external_id"][1:])) <= 7)
-    assert body["history_truncated"] and set(newest_in_reach) <= set(seen["hist"]), (newest_in_reach, seen)
+    assert seen["hist"] == [f"R{i:02d}" for i in range(10)]
+    assert body["history_truncated"] and body["history_rows"] == 10
+    assert len(pages) == 3 and len(set(pages)) == 1  # the older window is never read once the cap is reached
 
 
-def test_unrelated_accounts_in_the_batch_do_not_change_a_rows_features(svc):
+def test_unrelated_accounts_in_the_batch_do_not_change_a_rows_features(svc, monkeypatch):
     client, _, _, _, key = svc
+    vectors, scores = [], []
+    real_features, real_score = scorer.compute_features_from_rows, scorer.score_transactions
+
+    def features(tuples, *args, **kwargs):
+        ids, X = real_features(tuples, *args, **kwargs)
+        by_id = dict(zip((int(i) for i in ids), X))
+        vectors.append({t[3]: by_id[int(t[0])].tolist() for t in tuples})  # sender account -> its row's features
+        return ids, X
+
+    def score(*args, **kwargs):
+        out = real_score(*args, **kwargs)
+        scores.append({r["tx_id"]: (r["risk_probability"], r["reasons"]) for r in out["results"]})
+        return out
+
+    monkeypatch.setattr(scorer, "compute_features_from_rows", features)
+    monkeypatch.setattr(scorer, "score_transactions", score)
     x = _tx("X1", minutes_ago=20, from_account="XA", to_account="XB", payment_format="ACH")
     alone = _post(client, key, [x]).json()
     key2_tenant = svc[1].call("aml_create_tenant", {"p_name": "twin", "p_base_currency": "VND"})
     key2 = _new_key(svc[1], str(key2_tenant), "twin0001")
-    noise = [_tx(f"N{i}", minutes_ago=30 + i, from_account=f"U{i}", to_account=f"V{i}", payment_format="ACH") for i in range(40)]
-    _post(client, key2, noise)
-    with_noise = _post(client, key2, [dict(x)]).json()
-    assert alone["scored"] == with_noise["scored"] == 1
+    # In the same batch, before and after x, all in x's 24-hour bank-pair window.
+    noise = [_tx(f"N{i}", minutes_ago=1 + i, from_account=f"U{i}", to_account=f"V{i}", payment_format="ACH") for i in range(40)]
+    with_noise = _post(client, key2, [dict(x), *noise]).json()
+    assert alone["scored"] == 1 and with_noise["scored"] == 41
+    assert len(vectors) == 2
+    (sender,) = vectors[0]
+    assert sender.endswith("XA") and vectors[1][sender] == vectors[0][sender]
+    assert scores[1]["X1"] == scores[0]["X1"]
     from api.aml_service.ingest import _scorer_row
     assert _scorer_row(x, history=False)["from_bank"] != _scorer_row(noise[0], history=False)["from_bank"]
 
