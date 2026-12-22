@@ -41,7 +41,15 @@ Response (201 when new, 200 when replayed):
 | `alerts_created`, `alerts_flagged` | alerts raised by this call, and rows the model flagged |
 | `history_rows`, `history_truncated` | history used for scoring, and whether its cap was reached |
 | `model` | version and threshold |
-| `sanctions` | `names_screened`, `hits`, `alerts_created`, the `list_versions` that screened the batch, and `already_screened` on a replay |
+| `sanctions` | `status`: `done` (screened: `names_screened`, `hits`, `alerts_created`, the `list_versions` that screened the batch, and `already_screened` on a replay) or `pending` (a large batch screened in the background: `distinct_names`, `rows_to_screen`, `enqueued_at`, `message`; no `hits` yet) |
+
+**`sanctions.status = "pending"`.** A batch whose new rows carry more than 500 distinct counterparty names
+(the service's `AML_INLINE_SCREEN_MAX_NAMES`) is stored and scored as usual, but screened in the background
+by an hourly job. The response is still 201, not an error. To read the result, either replay the same
+request (same `Idempotency-Key` and body; it answers `pending` until the job has run, then the recorded
+screening) or call `GET /api/v1/batches/{batch_id}/screening` with the same API key. Sanctions alerts for
+such a batch appear in the alert queue when the job has run, usually within about an hour. Send smaller
+batches (≤ 500 distinct counterparties) when screening results are needed in the response.
 
 Errors:
 
@@ -58,7 +66,7 @@ Errors:
 - **Model scoring.** Each new row is scored by the frozen transaction model. The features use only this tenant's earlier activity on the same accounts in the prior 7 days, as stored when the batch arrived.
 - **Model alerts.** A flagged row becomes a `tx_model` alert. Alerts are deduplicated, so retries never double them.
 - **Typology sweep** (T4). A scheduled sweep runs the round-trip, fan-out and pass-through detectors over the tenant's stored transactions and raises `typology` alerts.
-- **Sanctions screening.** Each distinct counterparty name in the batch is screened against OFAC SDN and the UN consolidated list (threshold 0.93). A hit becomes a `sanctions` alert with the list, entry id and matched name as evidence, and the list versions used are recorded for every batch, also when nothing matched. A batch of 5,000 distinct names took about 3.5 s to screen in the committed single-machine benchmark (`data/sanctions/bench_screening.json`), so smaller batches answer faster.
+- **Sanctions screening.** Each distinct counterparty name in the batch is screened against OFAC SDN and the UN consolidated list (threshold 0.93). A hit becomes a `sanctions` alert with the list, entry id and matched name as evidence, and the list versions used are recorded for every batch, also when nothing matched. Up to 500 distinct names are screened in the request (a batch of 5,000 distinct names took about 3.5 s in the committed single-machine benchmark, `data/sanctions/bench_screening.json`); larger batches are screened in the background and report `sanctions.status = "pending"` (see above).
 
 ## 4. Analysts
 Analysts and reviewers sign in with Supabase Auth and use `/api/v1/tenants/{tenant_id}/...`:
