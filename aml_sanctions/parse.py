@@ -53,7 +53,7 @@ from aml_sanctions.config import (
     SanctionsConfig,
     load_config,
 )
-from aml_sanctions.fetch import FetchError, resolve_raw_bundle
+from aml_sanctions.fetch import FetchError, resolve_raw_release
 from aml_sanctions.normalize import normalize_date_text
 
 OFAC_NULL = "-0-"
@@ -822,14 +822,10 @@ def build_snapshot(
     out_manifest = Path(manifest_path)
 
     try:
-        raw_paths = resolve_raw_bundle(raw_root, verify_sha256=True)
+        raw_paths, raw_manifest = resolve_raw_release(raw_root, verify_sha256=True)
     except FetchError as exc:
         raise ParseError(str(exc)) from exc
 
-    raw_manifest_path = raw_root / "manifest.json"
-    raw_manifest: dict[str, Any] = {}
-    if raw_manifest_path.exists():
-        raw_manifest = json.loads(raw_manifest_path.read_text(encoding="utf-8"))
     raw_files_meta = raw_manifest.get("files", {})
 
     sdn_path = raw_paths["sdn.csv"]

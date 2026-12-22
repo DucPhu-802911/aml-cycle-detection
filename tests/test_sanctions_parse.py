@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import shutil
 from pathlib import Path
@@ -376,3 +377,54 @@ def test_parse_ofac_dob_ranges_and_un_alias_dobs_qualities_and_multi_nationaliti
     assert urec["aliases"] == ["Djamal Mostafa", "Weak Alias"]
     assert urec["alias_dobs"] == ["1979-12-31; 1982-06-10", ""]
     assert urec["alias_qualities"] == ["good", "low"]
+
+
+@pytest.mark.parametrize("name", ["sdn.csv", "alt.csv", "add.csv", "consolidated.xml"])
+@pytest.mark.parametrize("damage", ["missing", "checksum"])
+def test_each_raw_file_is_required_and_verified_on_its_own(tmp_path: Path, name: str, damage: str):
+    raw_dir = tmp_path / "raw"
+    shutil.copytree(FIXTURE_DIR, raw_dir)
+    out, manifest = tmp_path / "entries.parquet", tmp_path / "manifest.json"
+    build_snapshot(raw_dir=raw_dir, parquet_path=out, manifest_path=manifest)
+    before = (out.read_bytes(), manifest.read_bytes())
+    files = {f: {"sha256": hashlib.sha256((raw_dir / f).read_bytes()).hexdigest()}
+             for f in ("sdn.csv", "alt.csv", "add.csv", "consolidated.xml")}
+    (raw_dir / "manifest.json").write_text(json.dumps({"files": files}), encoding="utf-8")
+    build_snapshot(raw_dir=raw_dir, parquet_path=tmp_path / "ok.parquet", manifest_path=tmp_path / "ok.json")
+    if damage == "missing":
+        (raw_dir / name).unlink()
+    else:
+        (raw_dir / name).write_bytes((raw_dir / name).read_bytes() + b"\n")
+    with pytest.raises(ParseError, match=name if damage == "missing" else f"SHA-256 mismatch for raw file {name}"):
+        build_snapshot(raw_dir=raw_dir, parquet_path=out, manifest_path=manifest)
+    assert (out.read_bytes(), manifest.read_bytes()) == before
+
+
+def test_versions_come_from_the_release_that_was_parsed(tmp_path: Path, monkeypatch):
+    """A fetch that switches the raw release while a snapshot is built never relabels the parsed files."""
+    from aml_sanctions import fetch, parse
+
+    raw_dir = tmp_path / "raw"
+    names = ("sdn.csv", "alt.csv", "add.csv", "consolidated.xml")
+
+    def release(rel: str, day: str) -> str:
+        shutil.copytree(FIXTURE_DIR, raw_dir / "releases" / rel)
+        return json.dumps({"release_dir": f"releases/{rel}", "files": {
+            f: {"sha256": hashlib.sha256((FIXTURE_DIR / f).read_bytes()).hexdigest(), "publish_date": day,
+                "source_url": f"https://example.test/{rel}/{f}"} for f in names}})
+
+    old, new = release("old", "2026-12-01"), release("new", "2026-12-02")
+    pointer = raw_dir / "manifest.json"
+    pointer.write_text(old, encoding="utf-8")
+    real_sha = fetch._sha256_file
+
+    def switch_after_the_last_check(path: Path) -> str:
+        out = real_sha(path)
+        if Path(path).name == "consolidated.xml":
+            pointer.write_text(new, encoding="utf-8")
+        return out
+
+    monkeypatch.setattr(fetch, "_sha256_file", switch_after_the_last_check)
+    manifest, _ = parse.build_snapshot(raw_dir=raw_dir, parquet_path=tmp_path / "e.parquet", manifest_path=tmp_path / "m.json")
+    assert manifest["versions"] == {"OFAC_SDN": "2026-12-01", "UN": "2026-12-01"}
+    assert "/old/" in manifest["source_urls"]["OFAC_SDN"]

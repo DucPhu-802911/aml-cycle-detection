@@ -316,3 +316,19 @@ def test_fetch_publishes_versioned_release_atomically(tmp_path: Path, monkeypatc
     resolved_after = fetch_mod.resolve_raw_bundle(tmp_path)
     for fname, expected in payloads.items():
         assert resolved_after[fname].read_bytes() == expected
+
+
+def test_a_un_file_with_a_title_in_its_first_record_is_not_html(tmp_path: Path):
+    """UN records have a legitimate <TITLE> element; only an HTML document is refused."""
+    from aml_sanctions.fetch import _validate_payload
+
+    xml = (b'<?xml version="1.0" encoding="utf-8"?><CONSOLIDATED_LIST dateGenerated="2026-12-20"><INDIVIDUALS>'
+           b"<INDIVIDUAL><DATAID>1</DATAID><FIRST_NAME>A</FIRST_NAME><TITLE><VALUE>Maulavi</VALUE></TITLE>"
+           b"</INDIVIDUAL></INDIVIDUALS><ENTITIES/></CONSOLIDATED_LIST>")
+    assert _validate_payload("consolidated.xml", xml)["xml_individuals"] == 1
+    for html in (b"<!DOCTYPE html><html><head><title>Blocked</title></head></html>",
+                 b"<html><head><title>Blocked</title></head></html>"):
+        with pytest.raises(FetchError, match="HTML"):
+            _validate_payload("consolidated.xml", html)
+    with pytest.raises(FetchError, match="HTML"):
+        _validate_payload("consolidated.xml", xml, content_type="text/html")

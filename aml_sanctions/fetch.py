@@ -53,6 +53,9 @@ _HTML_SNIPPET_RE = re.compile(
     rb"<!doctype\s+html|<html\b|<head\b|<body\b|<title\b",
     re.IGNORECASE,
 )
+# UN records have their own <TITLE> element: in an XML file only an HTML document's own markers count
+# (the root element is checked after parsing).
+_HTML_DOCUMENT_RE = re.compile(rb"<!doctype\s+html|<html\b", re.IGNORECASE)
 
 REQUIRED_RAW_FILES: tuple[str, ...] = (
     "sdn.csv",
@@ -98,13 +101,15 @@ def _extract_publish_date(final_url: str, last_modified: str | None) -> str | No
     return None
 
 
-def _looks_like_html(data: bytes, content_type: str | None = None) -> bool:
+def _looks_like_html(
+    data: bytes, content_type: str | None = None, *, marker: re.Pattern[bytes] = _HTML_SNIPPET_RE
+) -> bool:
     if content_type:
         ct_lower = content_type.lower()
         if "text/html" in ct_lower or "application/xhtml" in ct_lower:
             return True
     head = data[:2048]
-    return bool(_HTML_SNIPPET_RE.search(head))
+    return bool(marker.search(head))
 
 
 def _validate_csv_payload(
@@ -183,7 +188,7 @@ def _validate_payload_with_keys(
         return _validate_csv_payload(filename, data, content_type=content_type)
 
     if filename.endswith(".xml"):
-        if _looks_like_html(data, content_type):
+        if _looks_like_html(data, content_type, marker=_HTML_DOCUMENT_RE):
             raise FetchError(f"Rejected HTML payload received for {filename}")
         try:
             root = ET.fromstring(data)
@@ -382,7 +387,19 @@ def resolve_raw_bundle(
     *,
     verify_sha256: bool = True,
 ) -> dict[str, Path]:
+    """The verified file paths of :func:`resolve_raw_release`."""
+    return resolve_raw_release(raw_dir, verify_sha256=verify_sha256)[0]
+
+
+def resolve_raw_release(
+    raw_dir: str | Path = DEFAULT_RAW_DIR,
+    *,
+    verify_sha256: bool = True,
+) -> tuple[dict[str, Path], dict[str, Any]]:
     """Resolve the active raw file bundle in ``raw_dir`` and verify SHA-256 checksums.
+
+    Returns the file paths together with the manifest they were verified against (``{}`` without one),
+    so a caller never pairs the files of one release with the versions of a later one.
 
     Supports both versioned releases published via ``manifest.json``'s
     ``release_dir`` pointer and flat directories (such as test fixtures or
@@ -427,7 +444,7 @@ def resolve_raw_bundle(
                 )
         resolved[fname] = fpath
 
-    return resolved
+    return resolved, manifest or {}
 
 
 def _prune_old_releases(releases_dir: Path, keep_names: set[str]) -> None:

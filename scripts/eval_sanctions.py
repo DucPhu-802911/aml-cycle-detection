@@ -353,10 +353,27 @@ def run_evaluation(
     config_path: Path = DEFAULT_CONFIG_PATH,
     report_path: Path | None = DEFAULT_REPORT_PATH,
     latency_rounds: int = 3,
+    dev_only: bool = False,
 ) -> dict[str, Any]:
+    """Evaluate the pairs; ``dev_only`` checks leakage on all of them but never screens a test query."""
+    manifest_path = parquet_path.parent / "manifest.json"
+    if not manifest_path.exists() and parquet_path == DEFAULT_PARQUET_PATH:
+        manifest_path = DEFAULT_MANIFEST_PATH
+    # Digests are taken before measuring and checked again before reporting, so a refresh or an edit in
+    # between can never bind the results to other inputs.
+    inputs = [p for p in (parquet_path, manifest_path, pairs_path, config_path) if p.exists()]
+    digests = {p: _sha256_file(p) for p in inputs}
+    manifest_data: dict[str, Any] = {}
+    if manifest_path.exists():
+        manifest_data = json.loads(manifest_path.read_text(encoding="utf-8"))
+        if manifest_data.get("parquet_sha256") != digests[parquet_path]:
+            raise ValueError(f"{manifest_path} does not describe {parquet_path} (parquet_sha256 differs)")
+
     cfg = load_config(config_path)
     pairs = load_eval_pairs(pairs_path)
     leakage_stats = validate_eval_pairs_no_leakage(pairs)
+    if dev_only:
+        pairs = [p for p in pairs if p["split"] == "dev"]
 
     t_load0 = time.perf_counter()
     screener = SanctionsScreener.from_parquet(parquet_path, config=cfg)
@@ -401,7 +418,7 @@ def run_evaluation(
 
     configured_threshold = cfg.matching.threshold
     splits_report: dict[str, Any] = {}
-    for split_name in ("dev", "test"):
+    for split_name in ("dev",) if dev_only else ("dev", "test"):
         split_items = cached_by_split.get(split_name, [])
         splits_report[split_name] = {
             "at_configured_threshold": evaluate_at_threshold(
@@ -417,20 +434,20 @@ def run_evaluation(
         all_cached, configured_threshold, include_errors=False
     )
 
-    manifest_path = parquet_path.parent / "manifest.json"
-    if not manifest_path.exists() and parquet_path == DEFAULT_PARQUET_PATH:
-        manifest_path = DEFAULT_MANIFEST_PATH
+    changed = [str(p) for p in inputs if _sha256_file(p) != digests[p]]
+    if changed:
+        raise RuntimeError(f"Inputs changed while measuring; nothing was reported: {', '.join(changed)}")
+
     snapshot_meta: dict[str, Any] = {
         "parquet_path": str(parquet_path.relative_to(REPO_ROOT)).replace("\\", "/")
         if parquet_path.is_relative_to(REPO_ROOT)
         else str(parquet_path),
-        "parquet_sha256": _sha256_file(parquet_path),
+        "parquet_sha256": digests[parquet_path],
         "entry_count": screener.entry_count,
         "indexed_name_count": screener.indexed_name_count,
     }
-    if manifest_path.exists():
-        manifest_data = json.loads(manifest_path.read_text(encoding="utf-8"))
-        snapshot_meta["manifest_sha256"] = _sha256_file(manifest_path)
+    if manifest_data:
+        snapshot_meta["manifest_sha256"] = digests[manifest_path]
         snapshot_meta["snapshot_id"] = manifest_data.get("snapshot_id")
         snapshot_meta["entries_content_sha256"] = manifest_data.get("entries_content_sha256")
         snapshot_meta["versions"] = manifest_data.get("versions")
@@ -442,7 +459,7 @@ def run_evaluation(
             "config_path": str(config_path.relative_to(REPO_ROOT)).replace("\\", "/")
             if config_path.is_relative_to(REPO_ROOT)
             else str(config_path),
-            "config_sha256": _sha256_file(config_path),
+            "config_sha256": digests[config_path],
             "threshold": configured_threshold,
             "weights": {
                 "token_sort": cfg.matching.weights.token_sort,
@@ -459,7 +476,7 @@ def run_evaluation(
             "pairs_path": str(pairs_path.relative_to(REPO_ROOT)).replace("\\", "/")
             if pairs_path.is_relative_to(REPO_ROOT)
             else str(pairs_path),
-            "pairs_sha256": _sha256_file(pairs_path),
+            "pairs_sha256": digests[pairs_path],
             "total_queries": len(pairs),
             "dev_queries": len(cached_by_split.get("dev", [])),
             "test_queries": len(cached_by_split.get("test", [])),
@@ -514,6 +531,7 @@ def main(argv: list[str] | None = None) -> int:
         config_path=args.config,
         report_path=None if args.dev_only else args.report,
         latency_rounds=args.latency_rounds,
+        dev_only=args.dev_only,
     )
 
     lat = report["latency_ms"]

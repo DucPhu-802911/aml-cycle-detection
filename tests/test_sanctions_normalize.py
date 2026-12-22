@@ -147,3 +147,13 @@ def test_documented_affix_sets_remain_small():
 def test_blank_or_punctuation_only_returns_empty(blank: str):
     assert normalize_name(blank) == ""
     assert tokenize(blank) == []
+
+
+@pytest.mark.parametrize("name", ["Сергей Андреевич", "أحمد آل خليفة", "Їжак Ёлкин", "Nguyễn Đức", "김정은"])
+def test_equivalent_unicode_encodings_give_the_same_key(name: str):
+    """UN names hold letters such as й precomposed; a caller may send them decomposed (NFD)."""
+    import unicodedata
+
+    nfc, nfd = unicodedata.normalize("NFC", name), unicodedata.normalize("NFD", name)
+    assert nfc != nfd
+    assert tokenize(nfd) == tokenize(nfc) and strip_diacritics(nfd) == strip_diacritics(nfc)
