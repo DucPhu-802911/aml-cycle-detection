@@ -2,7 +2,7 @@
 
 The research pipeline in this repository runs offline over IBM AML HI-Small. The monitoring service turns
 the same detectors and model into a multi-tenant service that a bank (or the NeoViet360 demo) can send live
-transactions to. It stores every transaction, scores it, screens counterparties against sanctions lists,
+transactions to. It stores every transaction, scores the eligible ones, screens counterparties against sanctions lists,
 runs the typology detectors every hour and lets analysts work the resulting alerts in cases.
 
 Integration contract for senders: [INTEGRATION.md](INTEGRATION.md). Sanctions matcher and its evaluation:
@@ -58,12 +58,13 @@ duplicating rows or alerts.
 - **Four-eyes:** a case closes only through `aml_case_review` by a reviewer or admin who is not the proposer.
   The database enforces it; the web UI only mirrors the rule and fails closed.
 - **Audit:** `case_events` and `aml_detection_runs` are append-only (UPDATE, DELETE and
-  TRUNCATE raise); `batch_screenings` records which list versions screened each batch. Every case write
-  carries `expected_revision`; a stale one is a 409.
+  TRUNCATE raise); `batch_screenings` records which list versions screened each batch. Assign, notes,
+  propose and review on an existing case carry `expected_revision`; a stale one is a 409.
 - **Errors:** database errors are tagged (`[AML_VALIDATION]` 422, `[AML_CONFLICT]` 409, `[AML_FORBIDDEN]` 403,
   `[AML_NOT_FOUND]` 404); anything untagged is a 503 without internals.
 - **Web session:** the access token stays in Supabase's session; it is never part of a query key or cache.
-  Tenant switch, sign-out, session end and user change drop all cached monitoring data.
+  A tenant switch drops the cached alerts and cases of the previous tenant; sign-out, session end and a user
+  change drop all cached monitoring data.
 
 ## 4. Point-in-time rules
 
@@ -79,8 +80,8 @@ duplicating rows or alerts.
 
 | Method | Path | Auth | Purpose |
 |---|---|---|---|
-| POST | `/transactions` | `X-API-Key` + `Idempotency-Key` | Ingest up to 5,000 JSON rows |
-| POST | `/transactions/csv` | `X-API-Key` + `Idempotency-Key` | Same, CSV body |
+| POST | `/transactions` | `X-API-Key` (or `Authorization: Bearer <key>`) + `Idempotency-Key` | Ingest up to 5,000 JSON rows; body ≤ 5 MB (413); 60 requests / 60 s per key (429 with `Retry-After`) |
+| POST | `/transactions/csv` | same | Same rules, CSV body |
 | GET | `/me` | Bearer | The caller's tenant memberships and roles |
 | GET | `/tenants/{tenant_id}/alerts` | Bearer (member) | Keyset-paged alerts, status filter |
 | GET / POST | `/tenants/{tenant_id}/cases` | Bearer (member) | List cases; open a case from alerts |
@@ -91,7 +92,8 @@ duplicating rows or alerts.
 
 ## 6. Operations
 
-- **Supabase project:** `aml-monitoring` (all five migrations applied).
+- **Supabase project:** `aml-monitoring`. The five migrations were applied on 2026-12-21/22 with the Supabase
+  CLI and checked there (32 `aml_*` functions, RLS on every public table); re-check after any new migration.
 - **API on Render** needs `AML_SUPABASE_URL`, `AML_SUPABASE_SERVICE_ROLE_KEY` and `AML_SUPABASE_ANON_KEY`;
   the web build needs `VITE_AML_SUPABASE_URL` and `VITE_AML_SUPABASE_ANON_KEY` (see `web/.env.example`).
 - **Hourly detection** runs only when the repository secrets `AML_SUPABASE_URL` and
@@ -103,8 +105,9 @@ duplicating rows or alerts.
 
 ## 7. Limits
 
-- Screening a 5,000-row batch with 5,000 distinct counterparty names takes about 23 s of CPU (measured
-  locally), inside the request. Senders should keep batches small; a background screening job is planned.
+- Screening 5,000 distinct counterparty names (the largest batch) took about 23 s wall-clock for the
+  screening step alone on one local machine (`tests/db/test_screening_api.py` asserts < 90 s); it runs inside
+  the request. Senders should keep batches small; a background screening job is planned.
 - Detection is label-free and was calibrated on synthetic data (HI-Small); its precision there does not
   transfer to a real bank without recalibration.
 - The STR draft is a working document. It is not the State Bank of Vietnam's official form.

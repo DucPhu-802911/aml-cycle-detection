@@ -18,9 +18,9 @@ figures are on the 2026-12-21 OFAC SDN + UN snapshot; latency figures are single
 > - The rule detectors are a prioritisation layer: combined recall is **14.2%**. Say so.
 > - Sanctions metrics come from a **200-query** labelled set built from the lists themselves (100 dev, 100
 >   test, entities split before generation). It is not a production false-positive rate.
-> - Screening a 5,000-row batch with 5,000 distinct names takes about **23 s** inside the request. Large
->   batches are a known limit (background screening is planned).
-> - The monitoring service is deployed to a free Supabase project; it has not processed real bank traffic.
+> - Screening 5,000 distinct names took about **23 s** wall-clock on one local machine, inside the request.
+>   Large batches are a known limit (background screening is planned).
+> - The monitoring database runs on a free Supabase project; the service has not processed real bank traffic.
 
 ---
 
@@ -31,8 +31,9 @@ figures are on the 2026-12-21 OFAC SDN + UN snapshot; latency figures are single
   (4,034,373 after 6 cleaning layers), with dbt-duckdb schema tests and a singular point-in-time
   integrity test run in CI.
 - Designed three label-free AML typology detectors (2–3 hop round-trip cycles, fan-out structuring,
-  gather-scatter mules), calibrated on one dev day and evaluated on 18: combined **2,026** alerts at
-  **11.7%** precision (**23×** an equal-budget amount baseline) and **14.2%** recall.
+  gather-scatter mules), calibrated on one dev day and evaluated on 18: **2,026** combined alerts; at
+  transaction level (deduplicated) precision **11.7%** (645 / 5,516, **23×** an equal-budget amount baseline)
+  and recall **14.2%** (645 / 4,533).
 - Ported the Spark detectors to in-memory DuckDB SQL with a parity test against the Spark output, so they run
   hourly per tenant in a GitHub Actions job without Spark or Java.
 
@@ -40,8 +41,9 @@ figures are on the 2026-12-21 OFAC SDN + UN snapshot; latency figures are single
 - Xây dựng pipeline Medallion PySpark → Parquet → dbt-duckdb trên **5.078.345** giao dịch IBM AML
   (còn 4.034.373 sau 6 lớp làm sạch), có kiểm thử schema dbt-duckdb và kiểm thử point-in-time chạy trong CI.
 - Thiết kế ba bộ phát hiện điển hình rửa tiền không cần nhãn (vòng 2–3 bước, chia nhỏ fan-out, tài khoản
-  trung chuyển), hiệu chỉnh trên một ngày dev, đánh giá trên 18 ngày: **2.026** cảnh báo, precision
-  **11,7%** (gấp **23** lần baseline chọn theo số tiền cùng ngân sách), recall **14,2%**.
+  trung chuyển), hiệu chỉnh trên một ngày dev, đánh giá trên 18 ngày: **2.026** cảnh báo; ở cấp giao dịch
+  (đã khử trùng) precision **11,7%** (645 / 5.516, gấp **23** lần baseline theo số tiền cùng ngân sách),
+  recall **14,2%** (645 / 4.533).
 - Chuyển các bộ phát hiện từ Spark sang DuckDB SQL (có test đối chiếu với Spark) để chạy hằng giờ cho từng
   tenant trên GitHub Actions, không cần Spark hay Java.
 
