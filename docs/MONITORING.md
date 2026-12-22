@@ -69,7 +69,7 @@ failure does not skip detection but fails the workflow at the end.
 
 | Part | Code | Notes |
 |---|---|---|
-| Schema and RPCs | `supabase/migrations/20261221_aml_core.sql` … `20261228_aml_deferred_screening.sql` | Eight migrations; `supabase/schema.sql` is their concatenation (checked by a parity test). |
+| Schema and RPCs | `supabase/migrations/20261221_aml_core.sql` … `20261229_aml_evidence_checks.sql` | Nine migrations; `supabase/schema.sql` is their concatenation (checked by a parity test). |
 | Ingest API | `api/aml_service/ingest.py`, `routes.py` | API-key auth (prefix + SHA-256, never the key itself), JSON and CSV. |
 | Screening | `api/aml_service/screening.py`, `aml_sanctions/` | Committed snapshot (20,643 entries), threshold 0.93 from `config/sanctions.yml`. |
 | Background screening | `api/aml_service/screening_worker.py`, `scripts/run_screening.py` | Large batches queued by the ingest; run hourly before detection. |
@@ -134,6 +134,9 @@ failure does not skip detection but fails the workflow at the end.
 - **Migration `20261228_aml_deferred_screening.sql`** must be applied to the live project before this code
   is deployed: the ingest calls `aml_read_screening_status` on replays and `aml_defer_screening` for large
   batches.
+- **Migration `20261229_aml_evidence_checks.sql`** only tightens input checks in `aml_upsert_alerts` and
+  `aml_record_screening`. The API and workers already send what it requires, so it can be applied before or
+  after a deploy.
 - **Sanctions refresh:** `.github/workflows/sanctions_refresh.yml` rebuilds the snapshot daily and refuses
   a list whose size drifts more than 20%.
 - **Tests:** `pytest` runs everything; the PostgreSQL tests (`tests/db`, `tests/test_detection_e2e.py`) need

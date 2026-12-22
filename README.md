@@ -38,7 +38,8 @@ NeoViet360 demo) can send transactions to. It targets free tiers and has not pro
   as `not_scored` with the reason.
 - **Sanctions screening:** counterparties are checked against **OFAC SDN + UN** (20,643 entries, threshold
   0.93; on a 100-query held-out test set built from the lists: query precision **1.00**, recall **0.92**,
-  FPR **0.00**; p95 **5.16 ms** per name measured locally). The
+  FPR **0.00**; ten of those queries also appear in unit tests, and recall without them is 0.905; p95
+  **5.16 ms** per name measured locally). The
   list versions that screened every batch are recorded ([docs/SANCTIONS.md](docs/SANCTIONS.md)).
 - **Hourly typology detection** (2–3 hop cycles, fan-out, pass-through) over a trailing window read
   point-in-time from PostgreSQL; alerts are deduplicated, and runs are recorded in an append-only log (a
