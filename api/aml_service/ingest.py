@@ -94,10 +94,15 @@ def local_tz() -> ZoneInfo:
 
 
 # -- parsing ---------------------------------------------------------------------------------------
+def _reject_constant(token: str) -> Any:
+    raise IngestError(422, f"Body is not valid JSON: {token} is not a JSON value.")
+
+
 def parse_json_payload(raw: bytes) -> list[dict[str, Any]]:
     try:
-        data = json.loads(raw.decode("utf-8"), parse_float=Decimal, parse_constant=lambda c: c)
-    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        # NaN / Infinity are not JSON: rejected, never turned into the strings "NaN" / "Infinity".
+        data = json.loads(raw.decode("utf-8"), parse_float=Decimal, parse_constant=_reject_constant)
+    except (UnicodeDecodeError, ValueError) as exc:  # JSONDecodeError, and int strings over the digit limit
         raise IngestError(422, f"Body is not valid UTF-8 JSON: {exc}") from exc
     if isinstance(data, dict):
         data = data.get("transactions")

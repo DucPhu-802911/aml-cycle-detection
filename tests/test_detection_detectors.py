@@ -273,3 +273,51 @@ def test_alert_building_dedupe_keys_and_evidence():
 
     # All PAYMENT_FORMATS are recognized
     assert "ACH" in PAYMENT_FORMATS
+
+
+# -- follow-ups (T4 round 3) ------------------------------------------------------------------------
+@pytest.mark.parametrize("bad", [0, -1, True])
+def test_hub_threshold_must_be_positive_none_disables(bad):
+    with pytest.raises(ValueError, match="hub_threshold"):
+        DetectionConfig(hub_threshold=bad)
+    assert DetectionConfig(hub_threshold=None).hub_threshold is None
+    assert DetectionConfig(hub_threshold=1).hub_threshold == 1
+
+
+def test_explicit_local_tz_wins_over_the_env_and_load_config_applies_the_env_once(monkeypatch, tmp_path):
+    from aml_detection import resolve_local_tz
+
+    monkeypatch.setenv("AML_LOCAL_TZ", "Asia/Tokyo")
+    assert resolve_local_tz("UTC").key == "UTC"
+    assert resolve_local_tz(None).key == "Asia/Tokyo"
+    cfg_path = tmp_path / "detection.yml"
+    cfg_path.write_text("local_tz: UTC\n", encoding="utf-8")
+    assert load_config(cfg_path).local_tz == "Asia/Tokyo"
+
+    # 20:00 UTC is the next day in Tokyo: grouping must follow the config's zone, not the env.
+    rows = [_row(f"f{i}", "FO", f"P{i}", ts=T0 + timedelta(hours=20, minutes=i)) for i in range(5)]
+    res_utc = detect_all(rows, DetectionConfig(local_tz="UTC"))
+    assert [d.day for d in res_utc.fan_out] == ["2026-12-01"]
+    res_env = detect_all(rows, load_config(cfg_path))
+    assert [d.day for d in res_env.fan_out] == ["2026-12-02"]
+
+
+def test_usd_amounts_round_half_up_like_spark():
+    from aml_detection.detectors import _usd
+
+    # round() on the binary double gives 2.67 / 1.00 / 0.12 here; Spark F.round (HALF_UP) gives:
+    assert _usd(2.675) == 2.68
+    assert _usd(1.005) == 1.01
+    assert _usd(0.125) == 0.13
+    assert _usd(-2.675) == -2.68
+    assert _usd(1000.0) == 1000.0
+
+
+def test_half_cent_totals_match_spark_half_up_in_detections():
+    rows = [_row(f"h{i}", "HC", f"P{i}", ts=T0 + timedelta(minutes=i), amount=a)
+            for i, a in enumerate([0.125, 0.125, 0.125, 0.125, 2.175])]
+    res = detect_all(rows, DetectionConfig(local_tz="UTC"))
+    (fo,) = res.fan_out
+    # sum = 2.675 -> Spark F.round(out_usd, 2) = 2.68 (Python round() = 2.67)
+    assert fo.amount_usd == 2.68
+    assert fo.tx_amounts_usd["h0"] == 0.13

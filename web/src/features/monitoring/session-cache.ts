@@ -49,6 +49,7 @@ export function applySessionUser(
   nextUser: string | null
 ): boolean {
   const storedUser = storage ? safe(() => storage.getItem(USER_STORAGE_KEY), null) : null
+  const storedTenant = storage ? safe(() => storage.getItem(TENANT_STORAGE_KEY), null) : null
   const cachedUsers = queryClient
     .getQueryCache()
     .findAll({ queryKey: ['monitoring', 'me'] })
@@ -58,7 +59,11 @@ export function applySessionUser(
   const otherUser =
     (storedUser !== null && storedUser !== nextUser) ||
     cachedUsers.some((u) => u !== nextUser)
-  const shouldClear = nextUser === null ? hasMonitoringData || storedUser !== null : otherUser
+  // Signed out: anything left behind goes, including a tenant choice stored without a user id.
+  const shouldClear =
+    nextUser === null
+      ? hasMonitoringData || storedUser !== null || storedTenant !== null
+      : otherUser
   if (shouldClear) {
     clearMonitoringCache(queryClient, storage)
   }
@@ -101,4 +106,29 @@ export async function signOutAndClear(
     clearMonitoringCache(queryClient, storage)
   }
   return { remoteError }
+}
+
+/**
+ * Supabase's `auth.signOut()` resolves with `{ error }` instead of rejecting when the server-side
+ * sign-out fails. Wrap it so that error reaches `signOutAndClear` as a rejection (and is reported).
+ */
+export function rejectOnAuthError(
+  signOut: () => Promise<{ error: unknown }>
+): () => Promise<void> {
+  return async () => {
+    const { error } = await signOut()
+    if (error) throw error
+  }
+}
+
+/** A short, non-blocking message for a sign-out that only succeeded on this device. */
+export function remoteSignOutWarning(remoteError: unknown): string | null {
+  if (!remoteError) return null
+  const detail =
+    remoteError instanceof Error
+      ? remoteError.message
+      : typeof remoteError === 'object' && remoteError !== null && 'message' in remoteError
+        ? String((remoteError as { message: unknown }).message)
+        : String(remoteError)
+  return `Signed out on this device, but the server sign-out failed${detail ? `: ${detail}` : ''}. Other sessions may stay signed in until they expire.`
 }

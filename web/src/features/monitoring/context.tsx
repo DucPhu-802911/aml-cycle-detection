@@ -7,6 +7,7 @@ import {
 } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { type Session } from '@supabase/supabase-js'
+import { toast } from 'sonner'
 import {
   createMonitoringClient,
   shouldRetryMonitoringQuery,
@@ -24,6 +25,8 @@ import {
   TENANT_STORAGE_KEY,
   applySessionUser,
   meQueryKey,
+  rejectOnAuthError,
+  remoteSignOutWarning,
   signOutAndClear,
   switchTenant,
 } from './session-cache'
@@ -153,10 +156,16 @@ export function MonitoringProvider({ children }: { children: ReactNode }) {
   )
 
   const signOut = useCallback(async () => {
-    // Local cleanup always runs; a failed network sign-out is not an unhandled rejection.
-    await signOutAndClear(supabase ? () => supabase.auth.signOut() : null, queryClient, localStore())
+    // Local cleanup always runs; a failed server sign-out is reported as a warning, never thrown.
+    const { remoteError } = await signOutAndClear(
+      supabase ? rejectOnAuthError(() => supabase.auth.signOut()) : null,
+      queryClient,
+      localStore()
+    )
     setSession(null)
     setStoredTenantId(null)
+    const warning = remoteSignOutWarning(remoteError)
+    if (warning) toast.warning(warning)
   }, [queryClient, supabase])
 
   const refetchMe = useCallback(() => refetchMeQuery(), [refetchMeQuery])

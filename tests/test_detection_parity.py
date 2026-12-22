@@ -251,3 +251,21 @@ def test_duckdb_matches_live_spark_detectors():
         (typ, tx_id) for (typ, _acc, _day), vals in duck_typologies.items() for tx_id in vals["tx_ids"]
     }
     assert duck_flagged_tx == spark_flagged_tx
+
+
+@pytest.mark.skipif(not _has_java_and_pyspark(), reason="Java or PySpark is not available")
+def test_half_cent_usd_rounding_matches_spark_f_round():
+    """DuckDB detectors round USD like Spark's F.round(col, 2) (HALF_UP), not Python's half-even round()."""
+    from pyspark.sql import functions as F
+
+    from aml_detection.detectors import _usd
+    from pipeline.spark import get_spark
+
+    values = [0.125, 1.005, 2.675, 0.5 + 2.175, 1234.565, 0.015, -2.675, 1000.0, 3515.4]
+    spark = get_spark(driver_memory="1g", shuffle_partitions=2)
+    try:
+        df = spark.createDataFrame([(i, v) for i, v in enumerate(values)], "i int, v double")
+        spark_rounded = {r["i"]: r["r"] for r in df.select("i", F.round("v", 2).alias("r")).collect()}
+    finally:
+        spark.stop()
+    assert [_usd(v) for v in values] == [spark_rounded[i] for i in range(len(values))]

@@ -25,7 +25,7 @@ import math
 import time
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
-from decimal import Decimal, InvalidOperation
+from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from typing import Any, Mapping, Sequence
 from zoneinfo import ZoneInfo
 
@@ -40,6 +40,16 @@ from .config import (
 
 _EPOCH_UTC = datetime(1970, 1, 1, tzinfo=timezone.utc)
 _EPOCH_NAIVE = datetime(1970, 1, 1)
+_CENT = Decimal("0.01")
+
+
+def _usd(value: float) -> float:
+    """Round a USD amount to cents half-up, like Spark's ``F.round(col, 2)`` in pipeline/typologies.py.
+
+    Python's ``round`` rounds the binary double half-to-even (``round(2.675, 2) == 2.67``); Spark
+    rounds the double's shortest decimal form half-up (2.68). ``repr`` gives that shortest form.
+    """
+    return float(Decimal(repr(float(value))).quantize(_CENT, rounding=ROUND_HALF_UP))
 
 
 @dataclass(frozen=True)
@@ -453,8 +463,8 @@ def _query_cycles(con: duckdb.DuckDBPyConnection, window_hours: int) -> list[Cyc
     for cycle_key, src1, dst1, tx1, ts_iso1, amt1, tx2, ts_iso2, amt2, max_gap_h in c2_rows:
         sorted_ids = tuple(cycle_key)
         tx_amounts = {
-            tx1: round(float(amt1), 2),
-            tx2: round(float(amt2), 2),
+            tx1: _usd(float(amt1)),
+            tx2: _usd(float(amt2)),
         }
         detections.append(
             CycleDetection(
@@ -464,7 +474,7 @@ def _query_cycles(con: duckdb.DuckDBPyConnection, window_hours: int) -> list[Cyc
                 accounts=(src1, dst1, src1),
                 tx_ids=sorted_ids,
                 tx_amounts_usd={k: tx_amounts[k] for k in sorted_ids},
-                total_amount_usd=round(float(amt1) + float(amt2), 2),
+                total_amount_usd=_usd(float(amt1) + float(amt2)),
                 max_gap_hours=round(float(max_gap_h), 6),
                 start_ts=ts_iso1,
                 end_ts=ts_iso2,
@@ -489,9 +499,9 @@ def _query_cycles(con: duckdb.DuckDBPyConnection, window_hours: int) -> list[Cyc
     ) in c3_rows:
         sorted_ids = tuple(cycle_key)
         tx_amounts = {
-            tx1: round(float(amt1), 2),
-            tx2: round(float(amt2), 2),
-            tx3: round(float(amt3), 2),
+            tx1: _usd(float(amt1)),
+            tx2: _usd(float(amt2)),
+            tx3: _usd(float(amt3)),
         }
         detections.append(
             CycleDetection(
@@ -501,7 +511,7 @@ def _query_cycles(con: duckdb.DuckDBPyConnection, window_hours: int) -> list[Cyc
                 accounts=(src1, dst1, dst2, src1),
                 tx_ids=sorted_ids,
                 tx_amounts_usd={k: tx_amounts[k] for k in sorted_ids},
-                total_amount_usd=round(float(amt1) + float(amt2) + float(amt3), 2),
+                total_amount_usd=_usd(float(amt1) + float(amt2) + float(amt3)),
                 max_gap_hours=round(float(max_gap_h), 6),
                 start_ts=ts_iso1,
                 end_ts=ts_iso3,
@@ -594,14 +604,14 @@ def _query_typologies(
 
     fan_out: list[FanOutDetection] = []
     for account, day, out_peers, out_tx, out_usd, start_iso, end_iso, tx_ids, tx_amts in fo_rows:
-        amts_map = {tid: round(float(amt), 2) for tid, amt in zip(tx_ids, tx_amts)}
+        amts_map = {tid: _usd(float(amt)) for tid, amt in zip(tx_ids, tx_amts)}
         fan_out.append(
             FanOutDetection(
                 account=account,
                 day=day,
                 out_peers=int(out_peers),
                 tx_count=int(out_tx),
-                amount_usd=round(float(out_usd), 2),
+                amount_usd=_usd(float(out_usd)),
                 tx_ids=tuple(tx_ids),
                 tx_amounts_usd=amts_map,
                 start_ts=start_iso,
@@ -628,9 +638,9 @@ def _query_typologies(
     ) in pt_rows:
         combined: dict[str, float] = {}
         for tid, amt in zip(in_ids, in_amts):
-            combined[tid] = round(float(amt), 2)
+            combined[tid] = _usd(float(amt))
         for tid, amt in zip(out_ids, out_amts):
-            combined[tid] = round(float(amt), 2)
+            combined[tid] = _usd(float(amt))
         sorted_ids = tuple(sorted(combined))
         pass_through.append(
             PassThroughDetection(
@@ -641,9 +651,9 @@ def _query_typologies(
                 in_tx_count=int(in_tx),
                 out_tx_count=int(out_tx),
                 tx_count=int(in_tx) + int(out_tx),
-                in_amount_usd=round(float(in_usd), 2),
-                out_amount_usd=round(float(out_usd), 2),
-                amount_usd=round(float(in_usd) + float(out_usd), 2),
+                in_amount_usd=_usd(float(in_usd)),
+                out_amount_usd=_usd(float(out_usd)),
+                amount_usd=_usd(float(in_usd) + float(out_usd)),
                 tx_ids=sorted_ids,
                 tx_amounts_usd={k: combined[k] for k in sorted_ids},
                 start_ts=start_iso,

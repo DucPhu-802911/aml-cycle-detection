@@ -74,7 +74,10 @@ def onboard(repo: Repo, tenant: str, currency: str, key_label: str, members: lis
     prefix = prefix or ("k" + secrets.token_hex(4))
     key, digest = new_api_key(prefix)
     if tenant_id is None:
-        tenant_id = str(repo.call("aml_create_tenant", {"p_name": tenant.strip(), "p_base_currency": currency}))
+        try:
+            tenant_id = str(repo.call("aml_create_tenant", {"p_name": tenant.strip(), "p_base_currency": currency}))
+        except Exception as exc:
+            raise OnboardingError(f"{type(exc).__name__}: {exc}", None) from exc
     try:
         for user_id, role in members:
             repo.call("aml_add_member", {"p_tenant_id": tenant_id, "p_user_id": user_id, "p_role": role})
@@ -110,8 +113,11 @@ def main(argv: list[str] | None = None) -> int:
         ap.error(str(exc))
     except OnboardingError as exc:
         print(f"onboarding stopped: {exc}", file=sys.stderr)
-        print(f"tenant_id: {exc.tenant_id} (no API key was issued; rerun with --tenant-id {exc.tenant_id})",
-              file=sys.stderr)
+        if exc.tenant_id is None:
+            print("no tenant was created and no API key was issued; rerun the same command", file=sys.stderr)
+        else:
+            print(f"tenant_id: {exc.tenant_id} (no API key was issued; rerun with --tenant-id {exc.tenant_id})",
+                  file=sys.stderr)
         return 1
     print(f"tenant_id: {out['tenant_id']}")
     print(f"api_key (shown once, store it in the tenant's secret store): {out['api_key']}")

@@ -74,8 +74,13 @@ def normalize_payment_format(payment_format: str | None) -> str | None:
 
 
 def resolve_local_tz(name: str | None = None) -> ZoneInfo:
-    """Resolve a fixed-offset IANA time zone (no DST transitions)."""
-    tz_name = (os.environ.get("AML_LOCAL_TZ") or name or "Asia/Ho_Chi_Minh").strip()
+    """Resolve a fixed-offset IANA time zone (no DST transitions).
+
+    An explicit ``name`` wins. ``AML_LOCAL_TZ`` is only a fallback when no name is given: the env
+    override is applied once, in :func:`load_config`, so a ``DetectionConfig`` carries the one zone
+    that day grouping, dedupe keys and alert evidence all use.
+    """
+    tz_name = (name or os.environ.get("AML_LOCAL_TZ") or "Asia/Ho_Chi_Minh").strip()
     try:
         tz = ZoneInfo(tz_name)
     except (ZoneInfoNotFoundError, ValueError) as exc:
@@ -111,8 +116,9 @@ class DetectionConfig:
             raise ValueError("fan_out_min_peers must be >= 1")
         if self.pass_through_min_in < 1 or self.pass_through_min_out < 1:
             raise ValueError("pass_through thresholds must be >= 1")
-        if self.hub_threshold is not None and self.hub_threshold < 0:
-            raise ValueError("hub_threshold must be >= 0 or None")
+        # 0 used to disable the hub filter silently; None is the only way to disable it.
+        if self.hub_threshold is not None and (isinstance(self.hub_threshold, bool) or self.hub_threshold <= 0):
+            raise ValueError("hub_threshold must be a positive integer, or None to disable the hub filter")
         if self.since_hours <= 0 or self.since_hours > MAX_WINDOW_HOURS:
             raise ValueError(f"since_hours must be between 1 and {MAX_WINDOW_HOURS}")
         resolve_local_tz(self.local_tz)
