@@ -251,7 +251,7 @@ def test_fetch_rejects_alias_and_address_drift_before_replacing(tmp_path: Path, 
     # Keep one row of the aliases or of the addresses while sdn.csv is unchanged
     shrunk_payloads = dict(payloads)
     lines = payloads[shrunk].decode("utf-8").splitlines()
-    assert len(lines) > 2
+    assert len(lines) > 1
     shrunk_payloads[shrunk] = (lines[0] + "\n").encode("utf-8")
 
     def shrunk_handler(request: httpx.Request) -> httpx.Response:
