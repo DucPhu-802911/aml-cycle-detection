@@ -349,3 +349,24 @@ def test_a_5000_distinct_name_batch_screens_within_the_request_budget():
     for n in names:
         assert screening._screen_cached(s, n) == first_pass[n]
     screening.reset_screener()
+
+
+def test_a_snapshot_swap_never_puts_one_snapshots_results_in_anothers_cache(monkeypatch):
+    """The screener and its cache are read together: results of snapshot A never land in snapshot B's cache."""
+    screening.reset_screener()
+    s_a, _ = screening.snapshot()
+
+    class Other:
+        def screen(self, name):
+            return ()
+
+    try:
+        with screening._lock:  # a refresh replaces the snapshot after the caller picked up `s_a`
+            screening._state.update(screener=Other(), cache={})
+        cache_b = screening._state["cache"]
+        screening._screen_cached(s_a, "Cong ty TNHH Banh Mi Ngon")
+        screening._screen_names(s_a, ["Nguyen Van An"])
+        assert cache_b == {}
+        assert screening._cache_for(s_a) is None
+    finally:
+        screening.reset_screener()

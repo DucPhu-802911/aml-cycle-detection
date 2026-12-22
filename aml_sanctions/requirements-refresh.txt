@@ -4,3 +4,4 @@ pyarrow==26.0.1
 pytest==9.2.0
 PyYAML==6.0.4
 rapidfuzz==3.14.7
+numpy==2.5.5

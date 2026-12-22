@@ -105,10 +105,17 @@ def list_versions(names_screened: int, hits_by_list: dict[str, int], manifest: d
 _CACHE_MAX = 100_000
 
 
+def _cache_for(s):
+    """The cache of snapshot `s`, read together with the screener under the lock: a snapshot swap between
+    two unlocked reads could otherwise hand snapshot B's cache to a caller holding snapshot A."""
+    with _lock:
+        return _state.get("cache") if _state.get("screener") is s else None
+
+
 def _screen_cached(s, name: str):
     """Results of one snapshot for a name: counterparties repeat across batches. The cache belongs to the
     snapshot it was filled with and is replaced together with it."""
-    cache = _state.get("cache") if _state.get("screener") is s else None
+    cache = _cache_for(s)
     if cache is None:
         return s.screen(name)
     hit = cache.get(name)
@@ -125,7 +132,7 @@ def _screen_names(s, names) -> dict[str, tuple]:
     the rest are screened together with ``screen_many`` (identical to one ``screen`` call per name)."""
     names = list(dict.fromkeys(names))
     many = getattr(s, "screen_many", None) or (lambda ns: [s.screen(n) for n in ns])
-    cache = _state.get("cache") if _state.get("screener") is s else None
+    cache = _cache_for(s)
     if cache is None:
         return {name: tuple(hits) for name, hits in zip(names, many(names))}
     out: dict[str, tuple] = {}
