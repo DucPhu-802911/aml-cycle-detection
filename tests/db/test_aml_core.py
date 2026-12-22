@@ -643,3 +643,41 @@ def test_a_tenant_disabled_while_an_ingest_waits_for_the_lock_is_refused(env):
     th.join(timeout=30)
     assert "AML_FORBIDDEN" in outcome.get("error", ""), outcome
     assert env.sql.execute("select count(*) from transactions").fetchone()[0] == 0
+
+
+# -- T3 follow-up: replay tenant check, whole seconds before the existing-row lookup --------------
+def test_a_replay_for_a_tenant_disabled_while_it_waits_for_the_lock_is_refused(env):
+    t = _tenant(env, "neoviet")
+    rows, key = [_tx("T1")], str(uuid.uuid4())
+    first = _ingest(env.rpc, t, rows, key)
+    assert not first["replayed"]
+    holder = psycopg.connect(env.url)
+    holder.execute("select pg_advisory_xact_lock(hashtextextended('aml_ingest:' || %s, 0))", (t,))
+    outcome: dict = {}
+
+    def waiter():
+        with psycopg.connect(env.url, autocommit=True) as conn:
+            conn.execute("set role service_role")
+            try:
+                outcome["result"] = _ingest(conn, t, rows, key)
+            except psycopg.Error as exc:
+                outcome["error"] = str(exc)
+
+    th = threading.Thread(target=waiter)
+    th.start()
+    import time
+    time.sleep(1.0)
+    env.sql.execute("update tenants set disabled_at = now() where id = %s", (t,))
+    holder.commit()
+    holder.close()
+    th.join(timeout=30)
+    assert "AML_FORBIDDEN" in outcome.get("error", ""), outcome
+    assert "result" not in outcome
+
+
+def test_a_fractional_second_ts_for_a_known_external_id_is_rejected_not_a_conflict(env):
+    t = _tenant(env, "neoviet")
+    _ingest(env.rpc, t, [_tx("T1")])
+    with pytest.raises(psycopg.Error, match="AML_VALIDATION.*whole seconds"):
+        _ingest(env.rpc, t, [_tx("T1", ts="2026-12-01T09:00:00.500+07:00")])
+    assert env.sql.execute("select count(*) from ingest_batches").fetchone()[0] == 1
