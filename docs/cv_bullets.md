@@ -1,16 +1,16 @@
 # CV Bullet Pack — `aml-cycle-detection`
 
 Every figure below comes from an artifact committed in this repository, named in the source table. Nothing
-is rounded up or extrapolated. Detection and model figures are on IBM AML HI-Small (synthetic); sanctions
+is extrapolated; ratios are rounded to one decimal (for example 0.116933 → 11.7%). Detection and model figures are on IBM AML HI-Small (synthetic); sanctions
 figures are on the 2026-12-21 OFAC SDN + UN snapshot; latency figures are single-machine local runs.
 
 | Source | What it proves |
 |---|---|
-| `README.md` "Key Results", `docs/EVALUATION.md` | Detector counts, precision / recall / lift per typology, point-in-time risk score |
+| `README.md` "Key Results", `docs/EVALUATION.md`, `web/public/snapshot/typologies.json` (`COMBINED`: `alerts` 2,026, `flagged_tx` 5,516, `true_pos` 645, `precision` 0.116933, `recall` 0.14229, `vs_baseline` 23.04) | Detector counts, precision / recall / lift per typology, point-in-time risk score |
 | `docs/MODEL_CARD.md`, `data/processed/model_eval.json` | LightGBM transaction model, chronological split, serving artifact |
 | `docs/SANCTIONS.md`, `data/sanctions/eval_report.json` | Sanctions snapshot size, dev/test matching metrics, latency before and after pruning |
 | `docs/MONITORING.md`, `supabase/migrations/` | Monitoring service design, security model, the five migrations |
-| `pytest --collect-only -q`, `web`: `npx vitest run` | Test counts (see section 4) |
+| `pytest --collect-only -q` and `npx vitest run` on main at `b458d28` | Test counts (see section 4) |
 
 > **Honesty guardrails for interviews**
 > - HI-Small is **synthetic** with complete labels. Detection precision there (for example 11.7% for the
@@ -18,8 +18,8 @@ figures are on the 2026-12-21 OFAC SDN + UN snapshot; latency figures are single
 > - The rule detectors are a prioritisation layer: combined recall is **14.2%**. Say so.
 > - Sanctions metrics come from a **200-query** labelled set built from the lists themselves (100 dev, 100
 >   test, entities split before generation). It is not a production false-positive rate.
-> - Screening 5,000 distinct names took about **23 s** wall-clock on one local machine, inside the request.
->   Large batches are a known limit (background screening is planned).
+> - Screening a 5,000-distinct-name batch runs inside the request (a test bounds it at < 90 s). Large
+>   batches are a known limit (background screening is planned).
 > - The monitoring database runs on a free Supabase project; the service has not processed real bank traffic.
 
 ---
@@ -56,8 +56,9 @@ figures are on the 2026-12-21 OFAC SDN + UN snapshot; latency figures are single
 - Locked the database down to `SECURITY DEFINER` entry points with row-level security on every table, tenant
   taken only from the API key or membership, append-only audit tables and optimistic revisions; covered by
   PostgreSQL 16 tests in CI (isolation, idempotent replay, four-eyes, append-only, concurrency races).
-- Kept every time-dependent read point-in-time: database-clock timestamps stamped after the ingest lock,
-  per-tenant batch sequence for history reads, detection windows cut at `received_at ≤ as_of`.
+- Kept model history and detection windows point-in-time: database-clock timestamps stamped after the ingest
+  lock, per-tenant batch sequence for history reads, detection windows cut at `received_at ≤ as_of`. Screening
+  uses the snapshot current when the batch is screened and records its list versions.
 
 ### Tiếng Việt
 - Xây dựng dịch vụ giám sát giao dịch đa tenant (FastAPI + Supabase PostgreSQL): nhận giao dịch idempotent
@@ -65,8 +66,9 @@ figures are on the 2026-12-21 OFAC SDN + UN snapshot; latency figures are single
   bước nào lỗi sau khi lưu trả 503 có thể gửi lại mà không mất hay nhân đôi dữ liệu.
 - Khóa cơ sở dữ liệu chỉ qua hàm `SECURITY DEFINER`, bật RLS cho mọi bảng, tenant lấy từ API key hoặc
   membership, bảng audit chỉ ghi thêm và revision lạc quan; kiểm thử trên PostgreSQL 16 trong CI.
-- Đảm bảo mọi phép đọc theo thời điểm: giờ lấy từ đồng hồ CSDL sau khóa ingest, thứ tự lô theo tenant,
-  cửa sổ phát hiện cắt theo `received_at ≤ as_of`.
+- Đảm bảo lịch sử cho mô hình và cửa sổ phát hiện theo thời điểm: giờ lấy từ đồng hồ CSDL sau khóa ingest,
+  thứ tự lô theo tenant, cửa sổ phát hiện cắt theo `received_at ≤ as_of`. Sàng lọc dùng snapshot hiện hành
+  lúc sàng lọc và ghi lại phiên bản danh sách.
 
 ## 3. Compliance / RegTech
 
@@ -89,7 +91,7 @@ figures are on the 2026-12-21 OFAC SDN + UN snapshot; latency figures are single
 
 ## 4. Test counts
 
-- Python: **384** tests collected on `main` on 2026-12-22 after T1–T6 merged (`pytest --collect-only -q`),
+- Python: **384** tests collected on `main` at `b458d28` (2026-12-22, after T1–T6 merged; `pytest --collect-only -q`),
   of which **217** need PostgreSQL (`AML_TEST_DATABASE_URL`; they skip without it) and run in CI job
   `test-db-postgres`.
 - Web: **27** vitest unit tests (`cd web; npx vitest run`) for the monitoring API client, the four-eyes

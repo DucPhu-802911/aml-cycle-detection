@@ -66,7 +66,7 @@ hits = screen("Đỗ Phi Khánh", entity_type="individual", dob="1980-03-04")
   - `0.45 * max(token_sort_ratio, token_aligned_ratio) + 0.20 * guarded_token_set_ratio + 0.35 * max(jaro_winkler(sorted), jaro_winkler(aligned))`.
   - `token_set_ratio` is capped at `tsort + 0.12` when the length ratio between query and candidate is below `0.65`, preventing short single-token subset false positives.
   - **DOB & alias-DOB handling:** Parses single dates and explicit `start..end` ranges (`OFAC ... to ...`, `UN BETWEEN`), checking both entry DOBs and per-alias `DATE_OF_BIRTH` records: `+0.05` exact `YYYY-MM-DD` match, `+0.02` year/in-range match, `-0.08` clear mismatch (>1 year outside all valid DOBs/ranges).
-  - **Alias quality:** Preserves UN `Good`/`Low` alias quality on `Hit.alias_quality` and `Hit.reasons`; weak single-token `Low`-quality aliases require corroborating DOB evidence (`-0.08` without DOB match) while multi-token `Low` aliases carry a minor tie-breaking adjustment (`-0.015`).
+  - **Alias quality:** Preserves UN `Good`/`Low` alias quality on `Hit.alias_quality` and `Hit.reasons`; a `Low`-quality alias of any length takes `-0.08` unless a date of birth matches (exact or year), so it never fires on the name alone; with a matching DOB it takes only `-0.015`.
   - **Full-precision scores:** `Hit.score` retains full floating-point precision (matching `screen()` cutoff checks identically in evaluation).
 - **Config-driven thresholds:** All thresholds, weights, DOB adjustments, and blocking parameters live in [`config/sanctions.yml`](../config/sanctions.yml).
 
@@ -138,8 +138,8 @@ threshold, and the re-run gives the same dev and test metrics as above. Single m
 | Max latency | 9.09 | 13.64 | < 50 ms |
 
 Screening inside ingest (`api/aml_service/screening.py`) screens each distinct counterparty once per batch
-and caches results per snapshot. Worst case measured: 5,000 distinct names (no entity type) took about **23 s** wall-clock for the screening
-step alone on one local machine (`tests/db/test_screening_api.py` asserts < 90 s), so very large batches should be
+and caches results per snapshot. Worst case: `tests/db/test_screening_api.py` screens 5,000 distinct names (no entity type) and asserts the
+step stays under 90 s; one local run took about 23 s (not a committed benchmark), so very large batches should be
 split by the sender; moving large-batch screening to a background job is tracked as a follow-up.
 
 ---
@@ -148,7 +148,7 @@ split by the sender; moving large-batch screening to a background job is tracked
 
 [`.github/workflows/sanctions_refresh.yml`](../.github/workflows/sanctions_refresh.yml) runs daily at `03:00 UTC` and supports manual `workflow_dispatch`, split into two least-privilege jobs:
 
-1. **`build-and-verify` (`permissions: contents: read`):** installs pinned refresh dependencies from [`aml_sanctions/requirements-refresh.txt`](../aml_sanctions/requirements-refresh.txt), runs `python -m aml_sanctions.fetch`, runs `python -m aml_sanctions.parse --validate-against-existing --skip-if-unchanged` (using `config/sanctions.yml` as the single source of truth for drift bounds), verifies snapshot size < 5 MB and `parquet_sha256` consistency, runs `pytest` on all sanctions tests, and uploads `entries.parquet` + `manifest.json` as an artifact only if semantic content changed.
+1. **`build-and-verify` (`permissions: contents: read`):** installs pinned refresh dependencies from [`aml_sanctions/requirements-refresh.txt`](../aml_sanctions/requirements-refresh.txt), runs `python -m aml_sanctions.fetch`, runs `python -m aml_sanctions.parse --validate-against-existing --skip-if-unchanged` (using `config/sanctions.yml` as the single source of truth for drift bounds), verifies snapshot size < 5 MB and `parquet_sha256` consistency, runs `pytest` on the sanctions tests except those marked `snapshot_ids` (they pin entry ids of the committed snapshot), and uploads `entries.parquet` + `manifest.json` as an artifact only if semantic content changed.
 2. **`publish-snapshot` (`permissions: contents: write`, runs only when `changed == 'true'`):** downloads the verified artifact, re-verifies snapshot size and `parquet_sha256` against `manifest.json`, and commits/pushes only `data/sanctions/entries.parquet` and `data/sanctions/manifest.json`.
 
 

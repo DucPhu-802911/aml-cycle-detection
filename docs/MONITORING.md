@@ -2,7 +2,8 @@
 
 The research pipeline in this repository runs offline over IBM AML HI-Small. The monitoring service turns
 the same detectors and model into a multi-tenant service that a bank (or the NeoViet360 demo) can send live
-transactions to. It stores every transaction, scores the eligible ones, screens counterparties against sanctions lists,
+transactions to. It stores each new valid transaction (repeats are reported as duplicates or conflicts),
+scores the eligible ones, screens the counterparty names of newly stored rows against sanctions lists,
 runs the typology detectors every hour and lets analysts work the resulting alerts in cases.
 
 Integration contract for senders: [INTEGRATION.md](INTEGRATION.md). Sanctions matcher and its evaluation:
@@ -11,8 +12,8 @@ Integration contract for senders: [INTEGRATION.md](INTEGRATION.md). Sanctions ma
 ## 1. Flow
 
 ```
-bank / NeoViet360 ──X-API-Key──▶ POST /api/v1/transactions (JSON) or /transactions/csv
-                                   │  validate (whole-second UTC timestamps, exact decimals, ≤ 5,000 rows)
+bank / NeoViet360 ──X-API-Key──▶ POST /api/v1/transactions (JSON) or /api/v1/transactions/csv
+                                   │  validate (whole-second ISO 8601 with offset, exact decimals, ≤ 5,000 rows)
                                    ▼
                      aml_ingest_batch  ── idempotent on (tenant, Idempotency-Key) and (tenant, external_id)
                                    │  stored first; the steps below never lose a stored batch
@@ -27,7 +28,7 @@ bank / NeoViet360 ──X-API-Key──▶ POST /api/v1/transactions (JSON) or /
                                    │                         (2-3 hop cycles, fan-out,
                                    ▼                          pass-through; GitHub Actions)
         analysts (Supabase Auth) ── cases: open → assign/notes → propose → reviewer approves or returns
-                                   │                    four-eyes, expected revision on every write
+                                   │                    four-eyes; expected revision on writes to an open case
                                    ▼
                       STR draft (JSON / Markdown), labelled as a draft, never as the SBV form
 ```
@@ -80,7 +81,7 @@ duplicating rows or alerts.
 
 | Method | Path | Auth | Purpose |
 |---|---|---|---|
-| POST | `/transactions` | `X-API-Key` (or `Authorization: Bearer <key>`) + `Idempotency-Key` | Ingest up to 5,000 JSON rows; body ≤ 5 MB (413); 60 requests / 60 s per key (429 with `Retry-After`) |
+| POST | `/transactions` | `X-API-Key` (or `Authorization: Bearer <key>`) + `Idempotency-Key` | Ingest up to 5,000 JSON rows; body ≤ 5 MiB = 5,242,880 bytes (413); 60 requests / 60 s per key in each API process, counted in memory (429 with `Retry-After`) |
 | POST | `/transactions/csv` | same | Same rules, CSV body |
 | GET | `/me` | Bearer | The caller's tenant memberships and roles |
 | GET | `/tenants/{tenant_id}/alerts` | Bearer (member) | Keyset-paged alerts, status filter |
@@ -92,8 +93,9 @@ duplicating rows or alerts.
 
 ## 6. Operations
 
-- **Supabase project:** `aml-monitoring`. The five migrations were applied on 2026-12-21/22 with the Supabase
-  CLI and checked there (32 `aml_*` functions, RLS on every public table); re-check after any new migration.
+- **Supabase project:** `aml-monitoring`. The maintainer applied the five migrations on 2026-12-21/22 with the
+  Supabase CLI and checked them there (32 `aml_*` functions, RLS on every public table). This is not
+  verifiable from the repository; re-check after any new migration.
 - **API on Render** needs `AML_SUPABASE_URL`, `AML_SUPABASE_SERVICE_ROLE_KEY` and `AML_SUPABASE_ANON_KEY`;
   the web build needs `VITE_AML_SUPABASE_URL` and `VITE_AML_SUPABASE_ANON_KEY` (see `web/.env.example`).
 - **Hourly detection** runs only when the repository secrets `AML_SUPABASE_URL` and
@@ -105,9 +107,9 @@ duplicating rows or alerts.
 
 ## 7. Limits
 
-- Screening 5,000 distinct counterparty names (the largest batch) took about 23 s wall-clock for the
-  screening step alone on one local machine (`tests/db/test_screening_api.py` asserts < 90 s); it runs inside
-  the request. Senders should keep batches small; a background screening job is planned.
+- Screening 5,000 distinct counterparty names (the largest batch) runs inside the request;
+  `tests/db/test_screening_api.py` bounds the screening step at < 90 s. One local run took about 23 s; that
+  run is not a committed benchmark. Senders should keep batches small; a background screening job is planned.
 - Detection is label-free and was calibrated on synthetic data (HI-Small); its precision there does not
   transfer to a real bank without recalibration.
 - The STR draft is a working document. It is not the State Bank of Vietnam's official form.

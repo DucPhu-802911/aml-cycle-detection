@@ -22,7 +22,7 @@ A production-style Medallion data pipeline (**PySpark → Parquet → dbt-duckdb
 | **Gather-scatter mule** (ACH ≥ 3 in & ≥ 2 out/day) | **76** alerts · precision **32.8%** (**22.1×** baseline · **292×** lift) · recall **3.4%** |
 | **Combined multi-typology ensemble** | **2,026** alerts · precision **11.7%** (**23.0×** baseline) · recall **14.2%** (**2.8×** vs cycles alone) · **~$528.1M** USD laundering flow captured |
 | **Point-in-time risk score** (trailing 7-day closed cycles, `end_ts <= t`) | Hold-out top 200 cases: **91.0%** laundering (outperforming whole-period batch **87.5%** vs **19.1%** random) |
-| **dbt-duckdb Medallion tests** | **5** Silver/Gold models · **38** schema + singular PIT-integrity tests (`dbt build` in CI: **PASS=43**, models + tests) |
+| **dbt-duckdb Medallion tests** | **5** Silver/Gold models · **38** schema + singular PIT-integrity tests (`dbt build` on main in CI, dbt-tests job log of 2026-12-21: **PASS=43**, models + tests) |
 
 ## Transaction Monitoring Service (multi-tenant)
 
@@ -31,7 +31,8 @@ NeoViet360 demo) can send transactions to. It targets free tiers and has not pro
 ([docs/MONITORING.md](docs/MONITORING.md), sender contract [docs/INTEGRATION.md](docs/INTEGRATION.md)):
 
 - **Ingest API** (`POST /api/v1/transactions` for JSON, `POST /api/v1/transactions/csv` for CSV, API key per tenant): idempotent on the
-  `Idempotency-Key` and on each transaction id; whole-second UTC timestamps and exact decimal amounts.
+  `Idempotency-Key` and on each transaction id; ISO 8601 timestamps with an explicit UTC offset (for example `+07:00`) at whole-second precision, and exact
+  decimal amounts.
 - **Scoring:** the LightGBM model scores each new eligible transaction against the account's point-in-time
   history; rows it cannot score (unsupported payment format, out-of-range amount) are stored and reported
   as `not_scored` with the reason.
@@ -96,7 +97,7 @@ The heavy PySpark job never runs per request. The serving layer reads ~3 MB of P
 | | |
 |---|---|
 | ![Alert queue — PIT vs Batch toggle + What-If simulator](docs/screenshots/alerts.png) | ![Multi-typology — recall 5.1% → 14.2%, $528M captured](docs/screenshots/typologies.png) |
-| ![Cycle C3-00289 — A → B → C → A flow, PIT/Batch score, SAR export](docs/screenshots/cycle-detail.png) | ![Data pipeline — Medallion + dbt-duckdb 34 tests](docs/screenshots/pipeline.png) |
+| ![Cycle C3-00289 — A → B → C → A flow, PIT/Batch score, SAR export](docs/screenshots/cycle-detail.png) | ![Data pipeline — Medallion + dbt-duckdb 38 tests](docs/screenshots/pipeline.png) |
 
 ## Run Locally
 
@@ -140,7 +141,7 @@ pytest -q tests
 
 1. Push this repository to GitHub.
 2. On Render: **New → Blueprint** and select the repository. [render.yaml](render.yaml) creates `aml-cycle-api` (Python) and `aml-cycle-web` (Static CDN) automatically.
-3. Monitoring service (optional): set `AML_SUPABASE_URL`, `AML_SUPABASE_SERVICE_ROLE_KEY` and `AML_SUPABASE_ANON_KEY` on the API, `VITE_AML_SUPABASE_URL` and `VITE_AML_SUPABASE_ANON_KEY` on the web build, and the repository secrets `AML_SUPABASE_URL` / `AML_SUPABASE_SERVICE_ROLE_KEY` for hourly detection. Without them the research dashboard works as before; a valid monitoring request that needs the database then answers 503 (requests with a missing key, token or header are refused first with 400/401/415). The API also accepts `AML_DATABASE_URL` (direct PostgreSQL) instead of the Supabase pair.
+3. Monitoring service (optional): set `AML_SUPABASE_URL`, `AML_SUPABASE_SERVICE_ROLE_KEY` and `AML_SUPABASE_ANON_KEY` on the API, `VITE_AML_SUPABASE_URL` and `VITE_AML_SUPABASE_ANON_KEY` on the web build, and the repository secrets `AML_SUPABASE_URL` / `AML_SUPABASE_SERVICE_ROLE_KEY` for hourly detection. Without them the research dashboard works as before; a valid monitoring request that needs the database then answers 503 (requests with a missing key, token or header are refused first with 400/401/415). For ingest only, the API can use `AML_DATABASE_URL` (direct PostgreSQL) instead of the Supabase pair; that needs `psycopg`, which `api/requirements.txt` does not install, and analyst sign-in still needs `AML_SUPABASE_URL` and `AML_SUPABASE_ANON_KEY`.
 
 ## Data & Limitations
 
