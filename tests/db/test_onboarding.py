@@ -57,7 +57,7 @@ def test_the_demo_replay_is_stored_once_and_scored(repo, pg_db):
     assert again["replayed_batches"] == again["batches"] == first["batches"] and again["inserted"] == 0
     with psycopg.connect(pg_db) as admin:
         assert admin.execute("select count(*) from transactions").fetchone()[0] == len(rows)
-    assert skipped == 300 - len(rows)
+    assert sum(skipped.values()) == 300 - len(rows)
 
 
 # -- review round 1 --------------------------------------------------------------------------------

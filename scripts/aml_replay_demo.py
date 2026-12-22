@@ -56,21 +56,26 @@ def default_anchor(now: datetime) -> datetime:
     return now.astimezone(timezone.utc).replace(minute=0, second=0, microsecond=0) - timedelta(hours=1)
 
 
-def to_api_rows(raw: list[dict[str, Any]], anchor: datetime) -> tuple[list[dict[str, Any]], int]:
-    """Shift the rows so the newest one lands on `anchor` (an aware datetime, at or before now)."""
+def to_api_rows(raw: list[dict[str, Any]], anchor: datetime) -> tuple[list[dict[str, Any]], dict[str, int]]:
+    """Shift the rows so the newest one lands on `anchor` (an aware datetime, at or before now).
+
+    Returns (rows, skipped) where skipped counts rows left out by reason: ``no_reference_rate`` (a currency
+    without an ISO code / reference rate) and ``rounds_to_zero`` (an amount that is 0 at 4 decimals).
+    """
+    skipped = {"no_reference_rate": 0, "rounds_to_zero": 0}
     if not raw:
-        return [], 0
+        return [], skipped
     parsed = [datetime.strptime(str(r["ts"])[:16], "%Y-%m-%d %H:%M") for r in raw]
     shift = anchor.astimezone(VN).replace(tzinfo=None, microsecond=0) - max(parsed)
-    out, skipped = [], 0
+    out = []
     for r, ts in zip(raw, parsed):
         cur, cur_r = MODEL_TO_ISO.get(r["currency_paid"]), MODEL_TO_ISO.get(r["currency_received"])
         if cur is None or cur_r is None:
-            skipped += 1
+            skipped["no_reference_rate"] += 1
             continue
         # The API keeps 4 decimals; tiny amounts (e.g. some Bitcoin rows) would round to 0 and are skipped.
         if round(r["amount_paid"], 4) <= 0 or round(r["amount_received"], 4) <= 0:
-            skipped += 1
+            skipped["rounds_to_zero"] += 1
             continue
         local = (ts + shift).replace(microsecond=0, tzinfo=VN)
         out.append({
@@ -166,7 +171,10 @@ def main(argv: list[str] | None = None) -> int:
     if not 1 <= args.batch_size <= MAX_BATCH_ROWS:
         ap.error(f"--batch-size must be between 1 and {MAX_BATCH_ROWS}")
     now = datetime.now(timezone.utc)
-    anchor = datetime.fromisoformat(args.anchor) if args.anchor else default_anchor(now)
+    try:
+        anchor = datetime.fromisoformat(args.anchor) if args.anchor else default_anchor(now)
+    except ValueError:
+        ap.error(f"--anchor is not an ISO 8601 time: {args.anchor!r}")
     if anchor.tzinfo is None:
         ap.error("--anchor needs a UTC offset, e.g. 2026-12-22T03:00:00+00:00")
     if anchor > now:
@@ -177,7 +185,8 @@ def main(argv: list[str] | None = None) -> int:
         totals = replay(client, args.key, rows, batch_size=args.batch_size,
                         slice_id=f"{args.offset}:{args.rows}:{anchor.isoformat()}")
     totals["anchor"] = anchor.isoformat()
-    totals["skipped_no_reference_rate"] = skipped
+    totals["skipped_no_reference_rate"] = skipped["no_reference_rate"]
+    totals["skipped_rounds_to_zero"] = skipped["rounds_to_zero"]
     print(json.dumps(totals, indent=2))
     return 0 if not totals["errors"] else 1
 
