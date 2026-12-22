@@ -40,13 +40,15 @@
     "split_policy": "Source entities partitioned strictly between dev and test prior to generating both positives and hard negatives; zero source-entity or query overlap verified automatically; threshold tuned strictly on dev and frozen before reporting test."
   },
   "latency_ms": {
-    "cold_index_load_ms": 1700.91,
+    "cold_index_load_ms": 1900.52,
     "measured_calls": 600,
-    "mean_ms": 7.387,
-    "p50_ms": 7.482,
-    "p95_ms": 11.01,
-    "p99_ms": 12.273,
-    "max_ms": 13.64
+    "mean_ms": 2.959,
+    "p50_ms": 2.872,
+    "p95_ms": 5.164,
+    "p99_ms": 6.362,
+    "max_ms": 9.089,
+    "remeasured_at": "2026-12-21T21:42:42Z",
+    "note": "Re-measured after the sound upper-bound pruning in _score_candidates (PR #7), which only skips candidates that cannot reach the threshold; the re-run gives the same dev and test metrics. Single machine, local run."
   },
   "splits": {
     "dev": {
@@ -1222,5 +1224,14 @@
     "unexplained_extra_alerts": 6,
     "hit_precision_strict": 0.7323,
     "hit_precision_acceptable": 0.9528
+  },
+  "latency_ms_before_pruning": {
+    "cold_index_load_ms": 1700.91,
+    "measured_calls": 600,
+    "mean_ms": 7.387,
+    "p50_ms": 7.482,
+    "p95_ms": 11.01,
+    "p99_ms": 12.273,
+    "max_ms": 13.64
   }
 }

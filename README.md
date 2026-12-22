@@ -22,7 +22,33 @@ A production-style Medallion data pipeline (**PySpark → Parquet → dbt-duckdb
 | **Gather-scatter mule** (ACH ≥ 3 in & ≥ 2 out/day) | **76** alerts · precision **32.8%** (**22.1×** baseline · **292×** lift) · recall **3.4%** |
 | **Combined multi-typology ensemble** | **2,026** alerts · precision **11.7%** (**23.0×** baseline) · recall **14.2%** (**2.8×** vs cycles alone) · **~$528.1M** USD laundering flow captured |
 | **Point-in-time risk score** (trailing 7-day closed cycles, `end_ts <= t`) | Hold-out top 200 cases: **91.0%** laundering (outperforming whole-period batch **87.5%** vs **19.1%** random) |
-| **dbt-duckdb Medallion tests** | **5** Silver/Gold models · **34** automated schema + singular PIT-integrity tests (**39/39 pass** in CI) |
+| **dbt-duckdb Medallion tests** | **5** Silver/Gold models · **38** schema + singular PIT-integrity tests (`dbt build` on main in CI, dbt-tests job log of 2026-12-21: **PASS=43**, models + tests) |
+
+## Transaction Monitoring Service (multi-tenant)
+
+The same model and detectors also run as a multi-tenant service that a bank or fintech (first: the
+NeoViet360 demo) can send transactions to. It targets free tiers and has not processed real bank traffic
+([docs/MONITORING.md](docs/MONITORING.md), sender contract [docs/INTEGRATION.md](docs/INTEGRATION.md)):
+
+- **Ingest API** (`POST /api/v1/transactions` for JSON, `POST /api/v1/transactions/csv` for CSV, API key per tenant): idempotent on the
+  `Idempotency-Key` and on each transaction id; ISO 8601 timestamps with an explicit UTC offset (for example `+07:00`) at whole-second precision, and exact
+  decimal amounts.
+- **Scoring:** the LightGBM model scores each new eligible transaction against the account's point-in-time
+  history; rows it cannot score (unsupported payment format, out-of-range amount) are stored and reported
+  as `not_scored` with the reason.
+- **Sanctions screening:** counterparties are checked against **OFAC SDN + UN** (20,643 entries, threshold
+  0.93; on a 100-query held-out test set built from the lists: query precision **1.00**, recall **0.92**,
+  FPR **0.00**; p95 **5.16 ms** per name measured locally). The
+  list versions that screened every batch are recorded ([docs/SANCTIONS.md](docs/SANCTIONS.md)).
+- **Hourly typology detection** (2–3 hop cycles, fan-out, pass-through) over a trailing window read
+  point-in-time from PostgreSQL; alerts are deduplicated, and runs are recorded in an append-only log (a
+  run that fails before its record is written can be missing from it).
+- **Case management:** analysts sign in with Supabase Auth, open cases from alerts, add notes and propose a
+  decision; a different reviewer approves or returns it (four-eyes, enforced in the database). An STR draft
+  (JSON / Markdown) is exported for the compliance officer.
+- **Security:** row-level security on every table, `SECURITY DEFINER` functions as the only entry points,
+  ingest takes the tenant from the API key; the case API checks the tenant in the path against the signed-in
+  user's membership and never trusts a tenant in the body; append-only audit.
 
 ## Architecture (Medallion: Bronze → Silver → Gold)
 
@@ -30,7 +56,7 @@ A production-style Medallion data pipeline (**PySpark → Parquet → dbt-duckdb
 flowchart LR
   A[Bronze: HI-Small CSV<br/>5.08 M rows · 475.7 MB] --> B[Silver: PySpark batch<br/>6-layer cleaning<br/>Cycles · Fan-Out · Pass-Through]
   B --> C[(Parquet<br/>10 tables · 3.1 MB)]
-  C --> D[Gold: dbt-duckdb<br/>5 models · 34 tests<br/>PIT 7d closed-cycle score]
+  C --> D[Gold: dbt-duckdb<br/>5 models · 38 tests<br/>PIT 7d closed-cycle score]
   D --> E[Serving: FastAPI + DuckDB<br/>Docker · Render]
   E --> F[React · shadcn/ui<br/>Simulator · SAR · Graphs]
 ```
@@ -44,7 +70,7 @@ The heavy PySpark job never runs per request. The serving layer reads ~3 MB of P
 - **Bounded multi-step self-join + search once, filter forever.** Cycles are searched once at 72 h storing `max_gap_h`, so any window slider value `W ∈ [1, 72]` is an exact filter.
 - **Empirical FX normalization.** Simulator USD exchange rates for all 15 currencies are derived directly from cross-currency rows in the dataset, enabling dollar-impact simulation alongside Precision/Recall.
 - **Cleaning that drops 0 rows can still matter most.** Stripping leading zeros from bank codes (`010` → `10`) fixes a join that would otherwise match 0 of 515,088 transacting accounts (518,581 in `HI-Small_accounts.csv`); dropping 15 hub accounts (> 1,000 tx) bounds join fan-out with its exact recall cost (633 laundering tx) disclosed transparently.
-- **Medallion data contracts (`dbt-duckdb`) + Docker.** Silver views and Gold marts are validated by 34 automated dbt tests in GitHub Actions CI alongside Python unit/parity tests and Vite production builds.
+- **Medallion data contracts (`dbt-duckdb`) + Docker.** Silver views and Gold marts are validated by 38 automated dbt tests in GitHub Actions CI alongside Python unit/parity tests and Vite production builds.
 
 ### Measured Spark Performance (`local[*]`, 14 cores, 8 GB driver)
 
@@ -71,7 +97,7 @@ The heavy PySpark job never runs per request. The serving layer reads ~3 MB of P
 | | |
 |---|---|
 | ![Alert queue — PIT vs Batch toggle + What-If simulator](docs/screenshots/alerts.png) | ![Multi-typology — recall 5.1% → 14.2%, $528M captured](docs/screenshots/typologies.png) |
-| ![Cycle C3-00289 — A → B → C → A flow, PIT/Batch score, SAR export](docs/screenshots/cycle-detail.png) | ![Data pipeline — Medallion + dbt-duckdb 34 tests](docs/screenshots/pipeline.png) |
+| ![Cycle C3-00289 — A → B → C → A flow, PIT/Batch score, SAR export](docs/screenshots/cycle-detail.png) | ![Data pipeline — Medallion + dbt-duckdb 38 tests](docs/screenshots/pipeline.png) |
 
 ## Run Locally
 
@@ -99,7 +125,7 @@ python -m api.export_snapshot                      # static snapshots for instan
 python scripts/profile_hi_small.py --raw-dir "$AML_RAW_DATA_DIR"
 python scripts/evaluate_detection.py --raw-dir "$AML_RAW_DATA_DIR"
 
-# 2. dbt-duckdb Medallion build & tests (39/39 checks)
+# 2. dbt-duckdb Medallion build & tests (43 nodes: 5 models + 38 tests)
 pip install dbt-duckdb
 cd dbt && dbt build --profiles-dir . && cd ..
 
@@ -115,6 +141,7 @@ pytest -q tests
 
 1. Push this repository to GitHub.
 2. On Render: **New → Blueprint** and select the repository. [render.yaml](render.yaml) creates `aml-cycle-api` (Python) and `aml-cycle-web` (Static CDN) automatically.
+3. Monitoring service (optional): set `AML_SUPABASE_URL`, `AML_SUPABASE_SERVICE_ROLE_KEY` and `AML_SUPABASE_ANON_KEY` on the API, `VITE_AML_SUPABASE_URL` and `VITE_AML_SUPABASE_ANON_KEY` on the web build, and the repository secrets `AML_SUPABASE_URL` / `AML_SUPABASE_SERVICE_ROLE_KEY` for hourly detection. Without them the research dashboard works as before; a valid monitoring request that needs the database then answers 503 (requests with a missing key, token or header are refused first with 400/401/415). For ingest only, the API can use `AML_DATABASE_URL` (direct PostgreSQL) instead of the Supabase pair; that needs `psycopg`, which `api/requirements.txt` does not install, and analyst sign-in still needs `AML_SUPABASE_URL` and `AML_SUPABASE_ANON_KEY`.
 
 ## Data & Limitations
 
