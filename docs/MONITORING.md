@@ -123,9 +123,9 @@ failure does not skip detection but fails the workflow at the end.
 
 ## 6. Operations
 
-- **Supabase project:** `aml-monitoring`. The maintainer applied the five migrations on 2026-12-21/22 with the
-  Supabase CLI and checked them there (32 `aml_*` functions, RLS on every public table). This is not
-  verifiable from the repository; re-check after any new migration.
+- **Supabase project:** `aml-monitoring`. All nine migrations are applied (the last on 2026-12-23) with the
+  Supabase CLI; the source of the 37 live `aml_*` functions was compared with the repository and matches. This
+  is not verifiable from the repository; re-check after any new migration.
 - **API on Render** needs `AML_SUPABASE_URL`, `AML_SUPABASE_SERVICE_ROLE_KEY` and `AML_SUPABASE_ANON_KEY`;
   the web build needs `VITE_AML_SUPABASE_URL` and `VITE_AML_SUPABASE_ANON_KEY` (see `web/.env.example`).
 - **Schedules.** GitHub starts scheduled workflows hours late on this repository (the hourly detection ran three
@@ -138,12 +138,11 @@ failure does not skip detection but fails the workflow at the end.
 - **Hourly detection** runs only when the repository secrets `AML_SUPABASE_URL` and
   `AML_SUPABASE_SERVICE_ROLE_KEY` exist; otherwise the workflow skips with a notice. It screens queued
   batches (`scripts/run_screening.py`) before the detection sweep.
-- **Migration `20261228_aml_deferred_screening.sql`** must be applied to the live project before this code
-  is deployed: the ingest calls `aml_read_screening_status` on replays and `aml_defer_screening` for large
+- **Migration `20261228_aml_deferred_screening.sql`** (applied) is required by this code: the ingest calls `aml_read_screening_status` on replays and `aml_defer_screening` for large
   batches.
 - **Migration `20261229_aml_evidence_checks.sql`** only tightens input checks in `aml_upsert_alerts` and
-  `aml_record_screening`. The API and workers already send what it requires, so it can be applied before or
-  after a deploy.
+  `aml_record_screening`. The API and workers already send what it requires, so it could be applied independently of a
+  deploy (applied).
 - **Sanctions refresh:** `.github/workflows/sanctions_refresh.yml` rebuilds the snapshot daily and refuses
   a list whose size drifts more than 20%.
 - **Tests:** `pytest` runs everything; the PostgreSQL tests (`tests/db`, `tests/test_detection_e2e.py`) need
