@@ -67,10 +67,10 @@ duplicating rows or alerts.
 
 ## 4. Point-in-time rules
 
-- `received_at` and batch `created_at` are stamped by the database clock after the ingest lock; timestamps
-  are whole seconds (enforced in SQL).
-- Scoring reads an account's history with `received_at` ≤ the batch's own time, ordered by a per-tenant batch
-  sequence, so a late-arriving batch never sees rows stored after it.
+- `received_at` and batch `created_at` are stamped by the database clock (`clock_timestamp()`) after the
+  ingest lock. Transaction timestamps (`ts`) must be whole seconds (enforced in SQL).
+- Scoring reads an account's history only from batches whose per-tenant sequence number is at most the
+  scored batch's own, so a batch never sees rows stored after it.
 - Detection reads the window `[as_of − since_hours, as_of]` restricted to rows received by `as_of`; `as_of`
   defaults to the database clock (`aml_db_now()`), never the job host's clock.
 - Alerts are upserted on a dedupe key, so re-running detection over overlapping windows creates no duplicates.

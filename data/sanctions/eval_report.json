@@ -1224,5 +1224,14 @@
     "unexplained_extra_alerts": 6,
     "hit_precision_strict": 0.7323,
     "hit_precision_acceptable": 0.9528
+  },
+  "latency_ms_before_pruning": {
+    "cold_index_load_ms": 1700.91,
+    "measured_calls": 600,
+    "mean_ms": 7.387,
+    "p50_ms": 7.482,
+    "p95_ms": 11.01,
+    "p99_ms": 12.273,
+    "max_ms": 13.64
   }
 }

@@ -28,19 +28,20 @@ figures are on the 2026-12-21 OFAC SDN + UN snapshot; latency figures are single
 
 ### English
 - Built a PySpark → Parquet → dbt-duckdb Medallion pipeline over **5,078,345** IBM AML transactions
-  (4,034,373 after 6 cleaning layers) with **39/39** dbt tests and point-in-time integrity checks.
+  (4,034,373 after 6 cleaning layers), with dbt-duckdb schema tests and a singular point-in-time
+  integrity test run in CI.
 - Designed three label-free AML typology detectors (2–3 hop round-trip cycles, fan-out structuring,
   gather-scatter mules), calibrated on one dev day and evaluated on 18: combined **2,026** alerts at
-  **11.7%** precision (**23.0×** the base rate) and **14.2%** recall.
+  **11.7%** precision (**23×** an equal-budget amount baseline) and **14.2%** recall.
 - Ported the Spark detectors to in-memory DuckDB SQL with a parity test against the Spark output, so they run
   hourly per tenant in a GitHub Actions job without Spark or Java.
 
 ### Tiếng Việt
 - Xây dựng pipeline Medallion PySpark → Parquet → dbt-duckdb trên **5.078.345** giao dịch IBM AML
-  (còn 4.034.373 sau 6 lớp làm sạch), **39/39** kiểm thử dbt và kiểm tra point-in-time.
+  (còn 4.034.373 sau 6 lớp làm sạch), có kiểm thử schema dbt-duckdb và kiểm thử point-in-time chạy trong CI.
 - Thiết kế ba bộ phát hiện điển hình rửa tiền không cần nhãn (vòng 2–3 bước, chia nhỏ fan-out, tài khoản
   trung chuyển), hiệu chỉnh trên một ngày dev, đánh giá trên 18 ngày: **2.026** cảnh báo, precision
-  **11,7%** (gấp **23,0** lần tỷ lệ nền), recall **14,2%**.
+  **11,7%** (gấp **23** lần baseline chọn theo số tiền cùng ngân sách), recall **14,2%**.
 - Chuyển các bộ phát hiện từ Spark sang DuckDB SQL (có test đối chiếu với Spark) để chạy hằng giờ cho từng
   tenant trên GitHub Actions, không cần Spark hay Java.
 
@@ -87,7 +88,7 @@ figures are on the 2026-12-21 OFAC SDN + UN snapshot; latency figures are single
 ## 4. Test counts
 
 - Python: **384** tests collected on `main` on 2026-12-22 after T1–T6 merged (`pytest --collect-only -q`),
-  of which **232** are PostgreSQL tests (`tests/db`, `tests/test_detection_e2e.py`) that need
-  `AML_TEST_DATABASE_URL` and run in CI job `test-db-postgres`.
+  of which **217** need PostgreSQL (`AML_TEST_DATABASE_URL`; they skip without it) and run in CI job
+  `test-db-postgres`.
 - Web: **27** vitest unit tests (`cd web; npx vitest run`) for the monitoring API client, the four-eyes
   permission rules and the session/cache rules.

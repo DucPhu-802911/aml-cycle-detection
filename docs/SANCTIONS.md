@@ -126,7 +126,7 @@ Evaluation reports **query-level** precision/recall/F1/FPR alongside **hit-level
 
 Measured across 600 warm calls (3 passes over all 200 eval queries), re-measured on 2026-12-22 after the
 sound upper-bound pruning in `_score_candidates`. The pruning only skips candidates that cannot reach the
-threshold, and the re-run gives the same dev and test metrics as above. Single machine, local run; source: `data/sanctions/eval_report.json`.
+threshold, and the re-run gives the same dev and test metrics as above. Single machine, local run; source: `data/sanctions/eval_report.json` (`latency_ms`, and `latency_ms_before_pruning` for the earlier column).
 
 | Metric | Measured (ms) | Before pruning (ms) | Target |
 |---|---:|---:|---:|

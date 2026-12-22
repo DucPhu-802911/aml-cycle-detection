@@ -26,14 +26,16 @@ A production-style Medallion data pipeline (**PySpark → Parquet → dbt-duckdb
 
 ## Transaction Monitoring Service (multi-tenant)
 
-The same model and detectors also run as a live service that banks send transactions to
+The same model and detectors also run as a multi-tenant service that a bank or fintech (first: the
+NeoViet360 demo) can send transactions to. It is deployed on free tiers and has not processed real bank traffic
 ([docs/MONITORING.md](docs/MONITORING.md), sender contract [docs/INTEGRATION.md](docs/INTEGRATION.md)):
 
-- **Ingest API** (`POST /api/v1/transactions`, JSON or CSV, API key per tenant): idempotent on the
+- **Ingest API** (`POST /api/v1/transactions` for JSON, `POST /api/v1/transactions/csv` for CSV, API key per tenant): idempotent on the
   `Idempotency-Key` and on each transaction id; whole-second UTC timestamps and exact decimal amounts.
 - **Scoring:** the LightGBM model scores each new transaction against the account's point-in-time history.
 - **Sanctions screening:** counterparties are checked against **OFAC SDN + UN** (20,643 entries, threshold
-  0.93; test split query precision **1.00**, recall **0.92**, FPR **0.00**; p95 **5.16 ms** per name). The
+  0.93; on a 100-query held-out test set built from the lists: query precision **1.00**, recall **0.92**,
+  FPR **0.00**; p95 **5.16 ms** per name measured locally). The
   list versions that screened every batch are recorded ([docs/SANCTIONS.md](docs/SANCTIONS.md)).
 - **Hourly typology detection** (2–3 hop cycles, fan-out, pass-through) over a trailing window read
   point-in-time from PostgreSQL; alerts are deduplicated, and every run is logged append-only.
