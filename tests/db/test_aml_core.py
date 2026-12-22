@@ -487,6 +487,44 @@ def test_a_stale_revision_is_rejected(case_env):
         env.rpc.execute("select aml_case_propose(%s, %s, %s, 'no_action', 'Explained by payroll', %s)", (t, analyst, case, stale))
 
 
+# Tabs, line feeds, carriage returns, vertical tabs and form feeds around 9 visible characters.
+_PADDED_SHORT = "\t\n\r\x0b\x0c  123456789 \t\n\r\x0b\x0c"
+
+
+@pytest.mark.parametrize("blank", ["\t\n\t\n\t\n\t\n\t\n\t\n", "\r\n" * 8, "\x0b\x0c" * 6, _PADDED_SHORT])
+def test_a_proposal_reason_of_whitespace_is_rejected_whatever_the_whitespace(case_env, blank):
+    env, t, analyst, _, case, _ = case_env
+    rev = _rev(env, case)
+    with pytest.raises(psycopg.Error, match="AML_VALIDATION") as exc:
+        env.rpc.execute("select aml_case_propose(%s, %s, %s, 'no_action', %s, %s)", (t, analyst, case, blank, rev))
+    assert exc.value.sqlstate == "22023"
+    assert env.sql.execute("select status, revision from cases where id = %s", (case,)).fetchone() == ("open", rev)
+
+
+@pytest.mark.parametrize("action", ["approve", "return"])
+@pytest.mark.parametrize("blank", ["\t\n\t\n\t\n\t\n\t\n\t\n", _PADDED_SHORT])
+def test_a_review_reason_of_whitespace_is_rejected_whatever_the_whitespace(case_env, action, blank):
+    env, t, analyst, reviewer, case, _ = case_env
+    env.rpc.execute("select aml_case_propose(%s, %s, %s, 'no_action', 'Payroll pattern, explained', %s)", (t, analyst, case, _rev(env, case)))
+    rev = _rev(env, case)
+    with pytest.raises(psycopg.Error, match="AML_VALIDATION"):
+        env.rpc.execute("select aml_case_review(%s, %s, %s, %s, %s, %s)", (t, reviewer, case, action, blank, rev))
+    assert env.sql.execute("select status, revision from cases where id = %s", (case,)).fetchone() == ("under_review", rev)
+
+
+def test_a_reason_with_whitespace_around_ten_visible_characters_is_accepted_and_stored_verbatim(case_env):
+    env, t, analyst, _, case, _ = case_env
+    reason = "\t\n 1234567890 \r\n"
+    env.rpc.execute("select aml_case_propose(%s, %s, %s, 'no_action', %s, %s)", (t, analyst, case, reason, _rev(env, case)))
+    assert env.sql.execute("select proposal_reason from cases where id = %s", (case,)).fetchone()[0] == reason
+
+
+def test_a_note_of_line_breaks_is_rejected(case_env):
+    env, t, analyst, _, case, _ = case_env
+    with pytest.raises(psycopg.Error, match="AML_VALIDATION"):
+        env.rpc.execute("select aml_case_note(%s, %s, %s, %s, %s)", (t, analyst, case, "\n\t\r\n", _rev(env, case)))
+
+
 def test_a_note_added_after_the_reviewer_read_the_case_invalidates_the_approval(case_env):
     env, t, analyst, reviewer, case, _ = case_env
     env.rpc.execute("select aml_case_propose(%s, %s, %s, 'no_action', 'Payroll pattern, explained', %s)", (t, analyst, case, _rev(env, case)))
