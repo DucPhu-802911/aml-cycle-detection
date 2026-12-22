@@ -22,7 +22,7 @@ A production-style Medallion data pipeline (**PySpark → Parquet → dbt-duckdb
 | **Gather-scatter mule** (ACH ≥ 3 in & ≥ 2 out/day) | **76** alerts · precision **32.8%** (**22.1×** baseline · **292×** lift) · recall **3.4%** |
 | **Combined multi-typology ensemble** | **2,026** alerts · precision **11.7%** (**23.0×** baseline) · recall **14.2%** (**2.8×** vs cycles alone) · **~$528.1M** USD laundering flow captured |
 | **Point-in-time risk score** (trailing 7-day closed cycles, `end_ts <= t`) | Hold-out top 200 cases: **91.0%** laundering (outperforming whole-period batch **87.5%** vs **19.1%** random) |
-| **dbt-duckdb Medallion tests** | **5** Silver/Gold models · **38** schema + singular PIT-integrity tests (`dbt build` on main in CI, dbt-tests job log of 2026-12-21: **PASS=43**, models + tests) |
+| **dbt-duckdb Medallion tests** | **5** Silver/Gold models · **38** schema + singular PIT-integrity tests (`dbt build` on main in CI, dbt-tests job log of 2026-12-21: **PASS=43**, models + tests; job green again in [run 51082863339](https://github.com/DucPhu-802911/aml-cycle-detection/actions/runs/51082863339)) |
 
 ## Transaction Monitoring Service (multi-tenant)
 
