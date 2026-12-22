@@ -537,3 +537,13 @@ def test_many_disjoint_groups_need_few_rpcs_and_one_scoring_call(svc, monkeypatc
     body = _post(client, key, rows).json()
     assert body["scored"] == 200 and score_calls == [200]
     assert rpc_calls.count("aml_read_account_history") <= 2
+
+
+# -- T3 follow-up ----------------------------------------------------------------------------------
+@pytest.mark.parametrize("over", [{"ts": "0001-01-03T00:00:00+00:00"}, {"ts": "1969-12-31T23:59:59Z"},
+                                  {"ts": "2026-12-01T09:00:00.0000001+07:00"}, {"counterparty_name": "Nguyen\x00Van A"}])
+def test_early_nanosecond_and_nul_rows_are_422_before_anything_is_stored(svc, over):
+    client, _, admin, _, key = svc
+    r = _post(client, key, [_tx("OK"), _tx("BAD", **over)])
+    assert r.status_code == 422, r.text
+    assert _count(admin) == 0 and _count(admin, "ingest_batches") == 0

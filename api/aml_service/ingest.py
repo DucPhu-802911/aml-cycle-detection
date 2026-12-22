@@ -7,7 +7,10 @@ Contract:
 - **Types.** Text fields must be JSON strings. Amounts are strings or numbers; JSON numbers are read as
   exact decimals, never floats.
 - **Timestamps** need an explicit UTC offset; a naive timestamp is ambiguous and is rejected.
-  Timestamps must have whole seconds, because the model's features use one-second resolution.
+  Timestamps must have whole seconds, because the model's features use one-second resolution; the raw
+  text is checked, so a fraction beyond microseconds is rejected rather than truncated. Timestamps
+  before 1970-01-01T00:00:00Z are rejected.
+- **Text** never contains NUL (U+0000), which PostgreSQL cannot store.
 - **Currencies** must be ISO codes with a fixed reference rate in pipeline.config.FX_TO_USD. Any
   other code is rejected, never converted at 1.0 (no silent FX).
 - **Scoring.** The frozen transaction model scores only newly stored rows whose payment_format and
@@ -70,6 +73,9 @@ _FIELDS = (
 _REQUIRED_TEXT = ("external_id", "ts", "from_account", "to_account", "currency")
 _OPTIONAL_TEXT = ("currency_received", "payment_format", "counterparty_name", "counterparty_country")
 _COUNTRY_RE = re.compile(r"^[A-Z]{2}$")
+# The fraction of the seconds field in an ISO 8601 time (before any UTC offset).
+_TS_FRACTION_RE = re.compile(r"T\d{2}:\d{2}:\d{2}[.,](\d+)")
+MIN_TS = datetime(1970, 1, 1, tzinfo=timezone.utc)
 
 
 class IngestError(Exception):
@@ -177,6 +183,9 @@ def validate_rows(rows: list[dict[str, Any]], now: datetime) -> list[dict[str, A
         extra = set(r) - set(_FIELDS)
         if extra:
             err(i, ",".join(sorted(extra)), "unknown field")
+        for f in _FIELDS:
+            if isinstance(r.get(f), str) and "\x00" in r[f]:
+                err(i, f, "must not contain the NUL character")
         text: dict[str, str | None] = {}
         for f in _REQUIRED_TEXT + _OPTIONAL_TEXT:
             v = r.get(f)
@@ -195,17 +204,28 @@ def validate_rows(rows: list[dict[str, Any]], now: datetime) -> list[dict[str, A
         else:
             seen.add(ext)
         ts = None
-        if text["ts"]:
+        # fromisoformat drops digits past microseconds: check the raw fraction first.
+        fraction = _TS_FRACTION_RE.search(text["ts"] or "")
+        if fraction and fraction.group(1).strip("0"):
+            ts = None
+            err(i, "ts", "must have whole seconds: the model's features use one-second resolution")
+        elif text["ts"]:
             try:
                 ts = datetime.fromisoformat(text["ts"].replace("Z", "+00:00"))
             except ValueError:
                 ts = None
-        if ts is None:
+            if ts is None:
+                err(i, "ts", "required ISO 8601 timestamp")
+        else:
             err(i, "ts", "required ISO 8601 timestamp")
+        if ts is None:
+            pass
         elif ts.tzinfo is None:
             err(i, "ts", "needs an explicit UTC offset, e.g. 2026-12-21T09:30:00+07:00")
         elif ts > now:
             err(i, "ts", "is in the future")
+        elif ts < MIN_TS:
+            err(i, "ts", "must be on or after 1970-01-01T00:00:00Z")
         elif ts.microsecond:
             err(i, "ts", "must have whole seconds: the model's features use one-second resolution")
         for f in ("from_account", "to_account"):
