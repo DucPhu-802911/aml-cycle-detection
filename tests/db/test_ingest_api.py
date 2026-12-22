@@ -559,3 +559,34 @@ def test_a_csv_over_the_row_limit_is_413_and_a_wrong_content_type_415(svc):
     r = client.post("/api/v1/transactions/csv", content=body, headers={**h, "Content-Type": "application/json"})
     assert r.status_code == 415, r.text
     assert _count(admin) == 0 and _count(admin, "ingest_batches") == 0
+
+
+def test_psycopg_repo_replaces_a_closed_connection(pg_db):
+    repo = PsycopgRepo(pg_db)
+    try:
+        repo._conn.close()
+        tenant = repo.call("aml_create_tenant", {"p_name": "after-close", "p_base_currency": "VND"})
+        assert tenant
+        # The new connection runs as service_role again.
+        assert repo._conn.execute("select current_user").fetchone()[0] == "service_role"
+    finally:
+        repo.close()
+
+
+def test_psycopg_repo_recovers_after_the_server_drops_the_connection(pg_db):
+    from api.aml_service.repo import RepoError
+
+    repo = PsycopgRepo(pg_db)
+    admin = psycopg.connect(pg_db, autocommit=True)
+    try:
+        pid = repo._conn.info.backend_pid
+        admin.execute("select pg_terminate_backend(%s)", (pid,))
+        with pytest.raises(RepoError) as exc:
+            repo.call("aml_create_tenant", {"p_name": "lost", "p_base_currency": "VND"})
+        assert exc.value.status == 503
+        assert repo.call("aml_create_tenant", {"p_name": "back", "p_base_currency": "VND"})
+        assert repo._conn.info.backend_pid != pid
+        assert repo._conn.execute("select current_user").fetchone()[0] == "service_role"
+    finally:
+        admin.close()
+        repo.close()
