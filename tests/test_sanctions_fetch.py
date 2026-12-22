@@ -234,7 +234,8 @@ def test_fetch_rejects_unlinked_alt_or_add_keys(tmp_path: Path):
             fetch_all(raw_dir=tmp_path, client=client, sleep_fn=lambda _: None)
 
 
-def test_fetch_rejects_alias_and_address_drift_before_replacing(tmp_path: Path):
+@pytest.mark.parametrize("shrunk", ["alt.csv", "add.csv"])
+def test_fetch_rejects_alias_and_address_drift_before_replacing(tmp_path: Path, shrunk: str):
     payloads = _fixture_bytes()
 
     def ok_handler(request: httpx.Request) -> httpx.Response:
@@ -247,10 +248,11 @@ def test_fetch_rejects_alias_and_address_drift_before_replacing(tmp_path: Path):
     with _make_mock_client(ok_handler) as client:
         first_manifest = fetch_all(raw_dir=tmp_path, client=client, sleep_fn=lambda _: None)
 
-    # Drop 4 of 5 rows from alt.csv (80% alias drop while sdn.csv is unchanged)
+    # Keep one row of the aliases or of the addresses while sdn.csv is unchanged
     shrunk_payloads = dict(payloads)
-    alt_lines = payloads["alt.csv"].decode("utf-8").splitlines()
-    shrunk_payloads["alt.csv"] = (alt_lines[0] + "\n").encode("utf-8")
+    lines = payloads[shrunk].decode("utf-8").splitlines()
+    assert len(lines) > 2
+    shrunk_payloads[shrunk] = (lines[0] + "\n").encode("utf-8")
 
     def shrunk_handler(request: httpx.Request) -> httpx.Response:
         path_lower = request.url.path.lower()
