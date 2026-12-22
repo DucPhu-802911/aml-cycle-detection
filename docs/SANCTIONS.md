@@ -161,8 +161,24 @@ wall-clock; both screeners timed in the same run on the same names (233 hits eac
 | Per name, p95 | 1.21 ms | 6.35 ms |
 
 `tests/db/test_screening_api.py` screens 5,000 distinct names through the same batch path and asserts the
-step stays under 90 s (a generous bound for slower hosts). Very large batches should still be split by the
-sender; moving large-batch screening to a background job is tracked as a follow-up.
+step stays under 90 s (a generous bound for slower hosts).
+
+### 4.6 Limits: inline vs background screening
+
+- **Inline limit.** The ingest screens a batch in the request only when its newly stored rows carry at most
+  `AML_INLINE_SCREEN_MAX_NAMES` distinct counterparty names (default 500). Larger batches are queued
+  (`batch_screening_queue`, migration `20261228_aml_deferred_screening.sql`) and the response reports
+  `sanctions.status = "pending"`.
+- **Background worker.** `scripts/run_screening.py` runs hourly in `.github/workflows/detection.yml` before
+  detection, at most 50 batches or 20 minutes per run, one leased batch at a time. It uses
+  `screening.screen_targets`, the inline code path, so the snapshot handling (data and versions from one
+  file copy), the alert dedupe keys (`sanctions:<external_id>:<list>:<entry_id>`), `as_of` (the batch's
+  receipt time) and the recorded list versions are the same as for an inline batch. A test screens the same
+  batch inline for one tenant and in the background for another and compares alerts and versions.
+- **One snapshot per batch.** The first `aml_screen_commit` of a batch wins; a replay or a late worker
+  reports the recorded screening and never re-screens with a newer snapshot.
+- **Latency.** Sanctions alerts of a background batch exist only after the worker has run (up to about an
+  hour later, plus GitHub Actions scheduling delay).
 
 ---
 

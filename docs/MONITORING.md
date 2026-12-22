@@ -21,7 +21,10 @@ bank / NeoViet360 ──X-API-Key──▶ POST /api/v1/transactions (JSON) or /
                    ▼                                ▼
    LightGBM scoring (tx_model alerts)     OFAC SDN + UN screening (sanctions alerts)
    history read point-in-time per          each distinct counterparty once,
-   account group                           list versions recorded per batch
+   account group                           list versions recorded per batch;
+                                           > AML_INLINE_SCREEN_MAX_NAMES distinct
+                                           names: queued, screened by the hourly
+                                           worker (sanctions.status = "pending")
                    └───────────────┬────────────────┘
                                    ▼
                  alerts (dedupe key unique per tenant)  ◀── hourly typology detection
@@ -37,13 +40,39 @@ If scoring or screening fails after the batch is stored, the response is **503**
 the `unfinished` steps. Replaying the same request (same `Idempotency-Key` and body) completes them without
 duplicating rows or alerts.
 
+### Background screening of large batches
+
+A batch whose newly stored rows carry more distinct counterparty names than `AML_INLINE_SCREEN_MAX_NAMES`
+(default 500; a non-integer value makes ingest answer 503 before anything is stored) is stored and scored in
+the request as usual, but its screening is deferred:
+
+1. The ingest queues the batch (`aml_defer_screening`, table `batch_screening_queue`) and answers 201 with
+   `sanctions: {"status": "pending", "distinct_names", "rows_to_screen", "enqueued_at", ...}`, not a 503.
+2. The hourly detection workflow first runs `scripts/run_screening.py`
+   (`api/aml_service/screening_worker.py`). It claims one batch at a time with a lease
+   (`aml_claim_pending_screening`, `FOR UPDATE SKIP LOCKED`; default lease 15 min), reads the rows the batch
+   stored (`aml_read_batch_names`), screens them with `screening.screen_targets` (the inline code path:
+   same snapshot handling, dedupe keys and list-version record) and commits with `aml_screen_commit`, which
+   also marks the queue row done in the same transaction. It stops after 50 batches or 20 minutes.
+3. Replays of a queued batch answer `pending` until the worker has committed, then the recorded result.
+   A replay never screens a queued batch itself, even if the threshold changed, so only one snapshot ever
+   screens a batch. Clients can also poll `GET /api/v1/batches/{batch_id}/screening`.
+
+Concurrency and failures: two workers never hold the same batch (locked rows are skipped and a running
+lease is not claimable). A worker that dies leaves a lease that expires; the next run takes the batch over
+(`attempts` counts claims). If a stale worker still commits, the first commit wins and the late one reports
+the recorded screening (`aml_screen_commit` is idempotent per batch). A failed batch records `last_error`
+and keeps its lease until it expires, so it is retried by a later run, not in a loop; the screening step's
+failure does not skip detection but fails the workflow at the end.
+
 ## 2. Components
 
 | Part | Code | Notes |
 |---|---|---|
-| Schema and RPCs | `supabase/migrations/20261221_aml_core.sql` … `20261225_aml_screening_commit.sql` | Five migrations; `supabase/schema.sql` is their concatenation (checked by a parity test). |
+| Schema and RPCs | `supabase/migrations/20261221_aml_core.sql` … `20261228_aml_deferred_screening.sql` | Eight migrations; `supabase/schema.sql` is their concatenation (checked by a parity test). |
 | Ingest API | `api/aml_service/ingest.py`, `routes.py` | API-key auth (prefix + SHA-256, never the key itself), JSON and CSV. |
 | Screening | `api/aml_service/screening.py`, `aml_sanctions/` | Committed snapshot (20,643 entries), threshold 0.93 from `config/sanctions.yml`. |
+| Background screening | `api/aml_service/screening_worker.py`, `scripts/run_screening.py` | Large batches queued by the ingest; run hourly before detection. |
 | Detection | `aml_detection/`, `scripts/run_detection.py`, `.github/workflows/detection.yml` | DuckDB SQL ports of the Spark detectors; hourly sweep of active tenants. |
 | Cases API | `api/aml_service/cases.py`, `auth.py` | Supabase Auth bearer tokens; roles only from `tenant_members`. |
 | Web | `web/src/features/monitoring/` | Alert queue, case list, case detail, four-eyes actions, STR download. |
@@ -83,6 +112,7 @@ duplicating rows or alerts.
 |---|---|---|---|
 | POST | `/transactions` | `X-API-Key` (or `Authorization: Bearer <key>`) + `Idempotency-Key` | Ingest up to 5,000 JSON rows; body ≤ 5 MiB = 5,242,880 bytes (413); 60 requests / 60 s per key in each API process, counted in memory (429 with `Retry-After`) |
 | POST | `/transactions/csv` | same | Same rules, CSV body |
+| GET | `/batches/{batch_id}/screening` | `X-API-Key` | The batch's sanctions screening: recorded result, or `pending` while a large batch is queued |
 | GET | `/me` | Bearer | The caller's tenant memberships and roles |
 | GET | `/tenants/{tenant_id}/alerts` | Bearer (member) | Keyset-paged alerts, status filter |
 | GET / POST | `/tenants/{tenant_id}/cases` | Bearer (member) | List cases; open a case from alerts |
@@ -99,7 +129,11 @@ duplicating rows or alerts.
 - **API on Render** needs `AML_SUPABASE_URL`, `AML_SUPABASE_SERVICE_ROLE_KEY` and `AML_SUPABASE_ANON_KEY`;
   the web build needs `VITE_AML_SUPABASE_URL` and `VITE_AML_SUPABASE_ANON_KEY` (see `web/.env.example`).
 - **Hourly detection** runs only when the repository secrets `AML_SUPABASE_URL` and
-  `AML_SUPABASE_SERVICE_ROLE_KEY` exist; otherwise the workflow skips with a notice.
+  `AML_SUPABASE_SERVICE_ROLE_KEY` exist; otherwise the workflow skips with a notice. It screens queued
+  batches (`scripts/run_screening.py`) before the detection sweep.
+- **Migration `20261228_aml_deferred_screening.sql`** must be applied to the live project before this code
+  is deployed: the ingest calls `aml_read_screening_status` on replays and `aml_defer_screening` for large
+  batches.
 - **Sanctions refresh:** `.github/workflows/sanctions_refresh.yml` rebuilds the snapshot daily and refuses
   a list whose size drifts more than 20%.
 - **Tests:** `pytest` runs everything; the PostgreSQL tests (`tests/db`, `tests/test_detection_e2e.py`) need
@@ -107,11 +141,14 @@ duplicating rows or alerts.
 
 ## 7. Limits
 
-- Screening 5,000 distinct counterparty names (the largest batch) runs inside the request;
-  `tests/db/test_screening_api.py` bounds the screening step at < 90 s. The committed benchmark
+- Up to `AML_INLINE_SCREEN_MAX_NAMES` (default 500) distinct counterparty names are screened inside the
+  request; larger batches are screened by the hourly worker, so their sanctions alerts can arrive up to about
+  an hour (plus the worker's own run) after ingest. The committed benchmark
   `data/sanctions/bench_screening.json` (`scripts/bench_screening.py`, 5,000 distinct synthetic names, single
-  machine) measured 3.46 s in total, 0.69 ms mean and 1.21 ms p95 per name (17.65 s for the pre-optimisation code in the same run). Senders should keep batches
-  small; a background screening job is planned.
+  machine) measured 3.46 s in total, 0.69 ms mean and 1.21 ms p95 per name (17.65 s for the pre-optimisation
+  code in the same run); `tests/db/test_screening_api.py` bounds a 5,000-name screening step at < 90 s.
+- Only batches queued by the ingest are picked up by the worker. A batch whose inline screening failed (503)
+  is completed by replaying the request, as before; nothing sweeps batches that were never replayed.
 - Detection is label-free and was calibrated on synthetic data (HI-Small); its precision there does not
   transfer to a real bank without recalibration.
 - The STR draft is a working document. It is not the State Bank of Vietnam's official form.

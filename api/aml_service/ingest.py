@@ -23,10 +23,13 @@ Contract:
   time in AML_LOCAL_TZ (default Asia/Ho_Chi_Minh), so a zone whose UTC offset changes (daylight
   saving, or a historical change) is handled correctly.
 - **Sanctions.** Counterparty names of new rows are screened against OFAC SDN + UN (api.aml_service.screening);
-  hits become sanctions alerts and the list versions are recorded per batch.
+  hits become sanctions alerts and the list versions are recorded per batch. A batch with more distinct
+  counterparty names than AML_INLINE_SCREEN_MAX_NAMES (default 500) is screened in the background instead:
+  the response reports sanctions.status = "pending" and the hourly worker completes it.
 - **Replays.** Replaying an Idempotency-Key with the same payload returns the stored result and
   re-runs alert creation and screening for its inserted rows. Alerts are deduplicated, so an alert step that
-  failed earlier is completed and nothing is doubled.
+  failed earlier is completed and nothing is doubled. A replay of a batch queued for background screening
+  reports "pending" until the worker has screened it, then the recorded result; it never screens it itself.
 """
 from __future__ import annotations
 
@@ -513,6 +516,12 @@ def ingest(repo: Repo, tenant_id: str, idempotency_key: str, source: str, raw_ro
     except (TypeError, ValueError, AttributeError) as exc:
         raise IngestError(400, "Idempotency-Key header must be a UUID.") from exc
     tz = local_tz()  # a misconfigured zone fails before anything is stored
+    from .screening import inline_max_names, screen_or_defer
+
+    try:
+        max_inline_names = inline_max_names()  # likewise a misconfigured screening threshold
+    except ValueError as exc:
+        raise IngestError(503, str(exc)) from exc
     rows = validate_rows(raw_rows, now)
     stored = repo.call("aml_ingest_batch", {
         "p_tenant_id": tenant_id, "p_idempotency_key": key, "p_payload_sha256": payload_sha256(rows),
@@ -520,7 +529,6 @@ def ingest(repo: Repo, tenant_id: str, idempotency_key: str, source: str, raw_ro
     })
     batch_id = str(stored["batch_id"])
     inserted = set(stored.get("inserted") or [])
-    from .screening import screen_batch
 
     # The two post-storage steps run independently: a model failure never skips screening, and the
     # reverse. Once the batch is stored, any failure of either step (including a 4xx from an internal
@@ -538,7 +546,8 @@ def ingest(repo: Repo, tenant_id: str, idempotency_key: str, source: str, raw_ro
     try:
         received_at = repo.call("aml_batch_received_at", {"p_tenant_id": tenant_id, "p_batch_id": batch_id})
         received_at = received_at.isoformat() if isinstance(received_at, datetime) else str(received_at)
-        sanctions = screen_batch(repo, tenant_id, batch_id, rows, inserted, received_at)
+        sanctions = screen_or_defer(repo, tenant_id, batch_id, rows, inserted, received_at,
+                                    max_inline_names=max_inline_names, replayed=bool(stored.get("replayed")))
     except Exception as exc:  # noqa: BLE001
         unfinished.append("sanctions_screening")
         first_error = first_error or exc

@@ -297,7 +297,7 @@ def test_an_internal_4xx_after_storage_is_a_503_naming_the_batch(svc, monkeypatc
         raise RepoError(422, "[AML_VALIDATION] internal payload rejected")
 
     monkeypatch.setattr(ingest if step == "model_scoring" else screening,
-                        "score_and_alert" if step == "model_scoring" else "screen_batch", fail)
+                        "score_and_alert" if step == "model_scoring" else "screen_or_defer", fail)
     r = _post(client, key, [_tx(f"E-{step}", "Cong ty TNHH Banh Mi Ngon")])
     assert r.status_code == 503, r.text
     detail = r.json()["detail"]
