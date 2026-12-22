@@ -51,7 +51,8 @@ MAX_BATCH_ROWS = 5_000
 MAX_HISTORY_ROWS = 15_000  # the scorer accepts at most 20,000 rows per call (batch + history)
 HISTORY_PAGE = 1_000  # <= PostgREST's default row cap
 HISTORY_FETCH_CAP: int | None = None  # rows fetched before stopping; default MAX_HISTORY_FETCH
-MAX_HISTORY_FETCH = 200_000  # one fetch for the whole batch; each account group is then capped on its own
+MAX_HISTORY_FETCH = 200_000  # usable rows kept by one fetch for the whole batch; each group is then capped
+MAX_HISTORY_SCAN_FACTOR = 4  # rows read (usable or not) stop at this multiple of the fetch cap
 SCORER_MAX_ROWS = 20_000  # api.scorer.MAX_ROWS: batch + history rows per scoring call
 MAX_ERRORS = 100
 HISTORY_WINDOW = timedelta(days=7)
@@ -355,11 +356,18 @@ def _windows(times: list[datetime]) -> list[tuple[datetime, datetime]]:
 
 
 def load_history(repo: Repo, tenant_id: str, batch_id: str, accounts: list[str],
-                 times: list[datetime]) -> tuple[list[dict[str, Any]], bool]:
-    """Newest-first, paged history for the batch's accounts; truncated=True if the cap was reached."""
+                 times: list[datetime], usable: Any = None) -> tuple[list[dict[str, Any]], bool]:
+    """Newest-first, paged history for the batch's accounts; truncated=True if a cap was reached.
+
+    Rows for which ``usable(row)`` is false (the model cannot use them) are dropped as they are read
+    and never count toward the cap, so they cannot crowd out usable history. The number of rows read
+    is bounded separately (MAX_HISTORY_SCAN_FACTOR x the cap), and reaching it is reported too.
+    """
     rows: dict[str, dict[str, Any]] = {}
+    seen: set[str] = set()
     truncated = False
     cap = HISTORY_FETCH_CAP if HISTORY_FETCH_CAP is not None else MAX_HISTORY_FETCH
+    scan_cap = cap * MAX_HISTORY_SCAN_FACTOR
     for since, until in sorted(_windows(times), key=lambda w: w[1], reverse=True):  # newest window first
         if truncated:
             break
@@ -371,10 +379,20 @@ def load_history(repo: Repo, tenant_id: str, batch_id: str, accounts: list[str],
                 "p_limit": HISTORY_PAGE,
             }) or []
             for h in page:
-                if len(rows) >= cap and h["external_id"] not in rows:
+                ext = h["external_id"]
+                if ext in seen:  # windows can overlap at their edges
+                    continue
+                if usable is not None and not usable(h):
+                    seen.add(ext)
+                    if len(seen) >= scan_cap:
+                        truncated = True
+                        break
+                    continue
+                if len(rows) >= cap or len(seen) >= scan_cap:
                     truncated = True
                     break
-                rows.setdefault(h["external_id"], h)
+                seen.add(ext)
+                rows[ext] = h
             if truncated or len(page) < HISTORY_PAGE:
                 break
             cursor = (page[-1]["ts"], page[-1]["external_id"])
@@ -411,12 +429,14 @@ def score_and_alert(repo: Repo, tenant_id: str, batch_id: str, rows: list[dict[s
             group_of[r["from_account"]] = gi
             group_of[r["to_account"]] = gi
     all_accounts = sorted(group_of)
-    history, truncated = load_history(repo, tenant_id, batch_id, all_accounts, [_ts(r["ts"]) for r in targets])
+    # Only rows the model can use count toward the caps (fetch cap here, per-group cap below).
+    history, truncated = load_history(
+        repo, tenant_id, batch_id, all_accounts, [_ts(r["ts"]) for r in targets],
+        usable=lambda h: h["external_id"] not in target_ids and _scorable(h) is None,
+    )
     out["history_truncated"] = truncated
     group_hist: list[list[dict[str, Any]]] = [[] for _ in groups]
     for h in history:
-        if h["external_id"] in target_ids or _scorable(h) is not None:
-            continue
         for gi in {group_of.get(h["from_account"]), group_of.get(h["to_account"])} - {None}:
             group_hist[gi].append(h)
     for gi, hist in enumerate(group_hist):

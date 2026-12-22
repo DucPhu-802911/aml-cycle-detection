@@ -401,7 +401,7 @@ def test_the_history_cap_keeps_the_newest_rows_across_windows(svc, monkeypatch):
     old = [_tx(f"W{i:03d}", minutes_ago=(60 - i) * 24 * 60 + 30) for i in range(0, 60, 2)]  # 30 rows over 60 days
     assert _post(client, key, old).status_code == 201
     monkeypatch.setattr(ingest_mod, "HISTORY_PAGE", 4)
-    monkeypatch.setattr(ingest_mod, "HISTORY_FETCH_CAP", 6)
+    monkeypatch.setattr(ingest_mod, "HISTORY_FETCH_CAP", 5)  # 6 usable rows are in reach (target rows never count)
     seen = {}
 
     def fake_score(tx_rows, hist_rows, model, **_):
@@ -652,3 +652,64 @@ def test_a_clean_batch_does_not_read_the_batch_time(svc, monkeypatch):
     calls.clear()
     assert _post(client, key, [_tx("HOT", minutes_ago=5)]).json()["alerts_created"] == 1
     assert calls.count("aml_batch_received_at") == 2
+
+
+def test_rows_the_model_cannot_use_never_crowd_out_usable_history(svc, monkeypatch):
+    client, repo, _, _, key = svc
+    usable = [_tx(f"OK{i}", minutes_ago=600 + i, payment_format="ACH") for i in range(3)]
+    # Newer, on the same accounts, but unusable: an unsupported format, or an amount beyond the model.
+    unusable = [_tx(f"NF{i}", minutes_ago=100 + i, payment_format="Zelle") for i in range(6)]
+    unusable += [_tx(f"BIG{i}", minutes_ago=200 + i, amount="2000000000000000") for i in range(5)]
+    assert _post(client, key, usable + unusable).status_code == 201
+    monkeypatch.setattr(ingest_mod, "HISTORY_PAGE", 4)
+    monkeypatch.setattr(ingest_mod, "HISTORY_FETCH_CAP", 3)
+    monkeypatch.setattr(ingest_mod, "MAX_HISTORY_SCAN_FACTOR", 10)
+    seen, reads = {}, []
+    real_call = repo.call
+
+    def counting_call(fn, args):
+        reads.append(fn)
+        return real_call(fn, args)
+
+    def fake_score(tx_rows, hist_rows, model, **_):
+        seen["hist"] = sorted(r["tx_id"] for r in hist_rows)
+        return {"model": {"version": "t", "threshold": 0.5}, "results": [
+            {"tx_id": r["tx_id"], "flagged": False, "risk_probability": 0.1, "risk_band": "Low",
+             "risk_score": 10.0, "reasons": []} for r in tx_rows]}
+
+    monkeypatch.setattr(repo, "call", counting_call)
+    monkeypatch.setattr(scorer, "score_transactions", fake_score)
+    body = _post(client, key, [_tx("NEW", minutes_ago=1)]).json()
+    assert seen["hist"] == ["OK0", "OK1", "OK2"]
+    assert body["history_rows"] == 3 and not body["history_truncated"]
+    assert reads.count("aml_read_account_history") == 4  # 15 rows (NEW + 14 stored) in pages of 4
+
+
+def test_a_fourth_usable_row_still_reports_the_cap(svc, monkeypatch):
+    client, _, _, _, key = svc
+    rows = [_tx(f"OK{i}", minutes_ago=600 + i) for i in range(4)] + [_tx(f"NF{i}", minutes_ago=100 + i, payment_format="Zelle") for i in range(5)]
+    assert _post(client, key, rows).status_code == 201
+    monkeypatch.setattr(ingest_mod, "HISTORY_PAGE", 4)
+    monkeypatch.setattr(ingest_mod, "HISTORY_FETCH_CAP", 3)
+    seen = {}
+
+    def fake_score(tx_rows, hist_rows, model, **_):
+        seen["hist"] = sorted(r["tx_id"] for r in hist_rows)
+        return {"model": {"version": "t", "threshold": 0.5}, "results": [
+            {"tx_id": r["tx_id"], "flagged": False, "risk_probability": 0.1, "risk_band": "Low",
+             "risk_score": 10.0, "reasons": []} for r in tx_rows]}
+
+    monkeypatch.setattr(scorer, "score_transactions", fake_score)
+    body = _post(client, key, [_tx("NEW", minutes_ago=1)]).json()
+    assert seen["hist"] == ["OK0", "OK1", "OK2"] and body["history_truncated"]  # newest three usable rows
+
+
+def test_the_number_of_rows_read_is_bounded_and_reported(svc, monkeypatch):
+    client, _, _, _, key = svc
+    rows = [_tx(f"OK{i}", minutes_ago=600 + i) for i in range(2)] + [_tx(f"NF{i}", minutes_ago=100 + i, payment_format="Zelle") for i in range(8)]
+    assert _post(client, key, rows).status_code == 201
+    monkeypatch.setattr(ingest_mod, "HISTORY_PAGE", 4)
+    monkeypatch.setattr(ingest_mod, "HISTORY_FETCH_CAP", 3)
+    monkeypatch.setattr(ingest_mod, "MAX_HISTORY_SCAN_FACTOR", 2)  # read at most 6 rows
+    body = _post(client, key, [_tx("NEW", minutes_ago=1)]).json()
+    assert body["history_rows"] == 0 and body["history_truncated"]
