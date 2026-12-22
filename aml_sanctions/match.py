@@ -23,7 +23,8 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any, Iterable
 
-from rapidfuzz import fuzz
+import numpy as np
+from rapidfuzz import fuzz, process
 from rapidfuzz.distance import JaroWinkler
 
 from aml_sanctions.config import (
@@ -39,12 +40,14 @@ from aml_sanctions.normalize import (
     normalize_date_text,
     strip_diacritics,
     tokenize,
+    tokenize_entity_types,
     tokenize_latin,
 )
 
 _YEAR_EXTRACT_RE = re.compile(r"\b(1[89]\d{2}|20\d{2})\b")
 _LOW_QUALITY_SINGLE_TOKEN_PENALTY = 0.08
 _LOW_QUALITY_MULTI_TOKEN_PENALTY = 0.015
+_QUERY_ENTITY_TYPES = ("individual", "entity", "vessel", "aircraft")
 
 
 @dataclass(frozen=True)
@@ -481,16 +484,24 @@ class SanctionsScreener:
         max_tok_df = self._mcfg.blocking.max_token_df
         max_tg_df = self._mcfg.blocking.max_trigram_df
 
-        self._token_index: dict[str, tuple[float, tuple[int, ...]]] = {
-            tok: (3.0 / math.log2(2.0 + len(postings)), tuple(postings))
+        # Blocking index: weight and postings (name indices, ascending, as intp arrays) per token / gram,
+        # plus the entity type of every indexed name as a small code and the normalisation denominators.
+        self._token_postings: dict[str, tuple[float, np.ndarray]] = {
+            tok: (3.0 / math.log2(2.0 + len(postings)), np.asarray(postings, dtype=np.intp))
             for tok, postings in raw_token_index.items()
             if len(postings) <= max_tok_df
         }
-        self._trigram_index: dict[str, tuple[float, tuple[int, ...]]] = {
-            tg: (1.0 / math.log2(2.0 + len(postings)), tuple(postings))
+        self._trigram_postings: dict[str, tuple[float, np.ndarray]] = {
+            tg: (1.0 / math.log2(2.0 + len(postings)), np.asarray(postings, dtype=np.intp))
             for tg, postings in raw_trigram_index.items()
             if len(postings) <= max_tg_df
         }
+        self._type_codes = {t: i for i, t in enumerate(sorted(set(self._name_entity_types)))}
+        self._name_type_arr = np.asarray(
+            [self._type_codes[t] for t in self._name_entity_types], dtype=np.int8
+        )
+        self._denom_arr = np.asarray(self._cand_norm_denom, dtype=np.float64)
+        self._sorted_len_arr = np.asarray([len(n.sorted_name) for n in self._names], dtype=np.float64)
 
     @classmethod
     def from_parquet(
@@ -520,9 +531,17 @@ class SanctionsScreener:
         q_token_variants: list[tuple[list[str], str]],
         target_entity_type: str | None,
     ) -> list[int]:
-        """Pre-filter candidate name indices using exact + token + length-normalised gram blocking."""
+        """Pre-filter candidate name indices using exact + token + length-normalised gram blocking.
+
+        Every candidate's blocking score is the sum, in posting order, of the weights of the query tokens
+        and grams whose postings hold it (exact sorted-name hits start at 100). The sums are formed with
+        ``np.bincount`` over the concatenated postings, which adds in that same order, so each score is
+        bit-identical to accumulating them one by one in a dict. Candidates keep the order in which they
+        first appear in the postings, and the ``max_candidates`` cut keeps the highest normalised scores
+        with ties broken by that order (as ``heapq.nlargest`` does); exact hits are always kept.
+        """
         name_types = self._name_entity_types
-        cand_scores: dict[int, float] = {}
+        exact_order: list[int] = []
         exact_set: set[int] = set()
 
         all_unique_tokens: set[str] = set()
@@ -533,50 +552,62 @@ class SanctionsScreener:
             if exact_hits:
                 for idx in exact_hits:
                     if target_entity_type is None or name_types[idx] == target_entity_type:
-                        cand_scores[idx] = 100.0
+                        if idx not in exact_set:
+                            exact_order.append(idx)
                         exact_set.add(idx)
             all_unique_tokens.update(q_tokens)
             all_unique_grams.update(_extract_trigrams(q_tokens))
 
-        token_index = self._token_index
-        for tok in all_unique_tokens:
-            entry = token_index.get(tok)
-            if entry is None:
-                continue
-            weight, postings = entry
-            if target_entity_type is None:
-                for idx in postings:
-                    cand_scores[idx] = cand_scores.get(idx, 0.0) + weight
-            else:
-                for idx in postings:
-                    if name_types[idx] == target_entity_type:
-                        cand_scores[idx] = cand_scores.get(idx, 0.0) + weight
+        parts: list[np.ndarray] = []
+        weights: list[float] = []
+        lengths: list[int] = []
+        if exact_order:
+            parts.append(np.asarray(exact_order, dtype=np.intp))
+            weights.append(100.0)
+            lengths.append(len(exact_order))
+        for index, keys in ((self._token_postings, all_unique_tokens), (self._trigram_postings, all_unique_grams)):
+            for key in keys:
+                entry = index.get(key)
+                if entry is None:
+                    continue
+                weight, postings = entry
+                parts.append(postings)
+                weights.append(weight)
+                lengths.append(len(postings))
+        if not parts:
+            return []
 
-        trigram_index = self._trigram_index
-        for tg in all_unique_grams:
-            entry = trigram_index.get(tg)
-            if entry is None:
-                continue
-            weight, postings = entry
-            if target_entity_type is None:
-                for idx in postings:
-                    cand_scores[idx] = cand_scores.get(idx, 0.0) + weight
-            else:
-                for idx in postings:
-                    if name_types[idx] == target_entity_type:
-                        cand_scores[idx] = cand_scores.get(idx, 0.0) + weight
+        idx_all = np.concatenate(parts) if len(parts) > 1 else parts[0]
+        w_all = np.repeat(np.asarray(weights, dtype=np.float64), lengths)
+        if target_entity_type is not None:
+            code = self._type_codes.get(target_entity_type)
+            if code is None:
+                return []
+            keep = self._name_type_arr[idx_all] == code
+            idx_all = idx_all[keep]
+            w_all = w_all[keep]
+        if idx_all.size == 0:
+            return []
 
         max_cands = self._mcfg.blocking.max_candidates
-        if len(cand_scores) <= max_cands:
-            return list(cand_scores.keys())
+        scores = np.bincount(idx_all, weights=w_all)
+        present = np.flatnonzero(scores > 0.0)  # every weight is positive, so held == positive sum
+        if present.size <= max_cands:
+            uniq, first_pos = np.unique(idx_all, return_index=True)
+            return uniq[np.argsort(first_pos)].tolist()  # first-appearance order (positions are distinct)
 
-        denoms = self._cand_norm_denom
-        top = heapq.nlargest(
-            max_cands,
-            cand_scores.items(),
-            key=lambda kv: kv[1] / denoms[kv[0]],
-        )
-        selected = [idx for idx, _ in top]
+        # Only candidates whose normalised score reaches the max_cands-th largest can be selected; order
+        # those by (score desc, first appearance) and keep max_cands.
+        norm = scores[present] / self._denom_arr[present]
+        kth = np.partition(norm, present.size - max_cands)[present.size - max_cands]
+        reach = norm >= kth
+        subset = present[reach]
+        marker = np.zeros(scores.size, dtype=bool)
+        marker[subset] = True
+        occ = np.flatnonzero(marker[idx_all])
+        sub_uniq, sub_first = np.unique(idx_all[occ], return_index=True)  # sub_uniq == subset (sorted)
+        order = np.lexsort((occ[sub_first], -norm[reach]))
+        selected = subset[order[:max_cands]].tolist()
         if exact_set:
             selected_set = set(selected)
             for idx in exact_set:
@@ -651,10 +682,12 @@ class SanctionsScreener:
         self,
         name: str,
         target_type: str | None,
+        *,
+        folded: str | None = None,
     ) -> tuple[dict[str, tuple[list[str], str, str]], list[tuple[list[str], str]]]:
-        """Build entity-type-aware normalised query forms."""
+        """Build entity-type-aware normalised query forms (the name is normalised once for all types)."""
         if target_type is not None:
-            q_tokens = tokenize(name, strip_affixes=True, entity_type=target_type)
+            q_tokens = tokenize_entity_types(name, (target_type,), folded=folded)[target_type]
             if not q_tokens:
                 return {}, []
             q_norm = " ".join(q_tokens)
@@ -666,8 +699,9 @@ class SanctionsScreener:
         unique_variants: list[tuple[list[str], str]] = []
         seen_sorted: set[str] = set()
 
-        for etype in ("individual", "entity", "vessel", "aircraft"):
-            toks = tokenize(name, strip_affixes=True, entity_type=etype)
+        by_type = tokenize_entity_types(name, _QUERY_ENTITY_TYPES, folded=folded)
+        for etype in _QUERY_ENTITY_TYPES:
+            toks = by_type[etype]
             if not toks:
                 continue
             q_norm = " ".join(toks)
@@ -678,6 +712,70 @@ class SanctionsScreener:
                 unique_variants.append((toks, q_sorted))
 
         return forms, unique_variants
+
+    def _prefilter_by_length_bound(
+        self,
+        candidate_indices: Iterable[int],
+        query_forms: dict[str, tuple[list[str], str, str]],
+        *,
+        need: float,
+        w_sort: float,
+        w_set: float,
+        w_jw: float,
+    ) -> list[int]:
+        """Drop, in vectorised passes, exactly the candidates the scoring loop's pruning would skip.
+
+        The loop skips a candidate whose entity type has no query form, and a non-exact candidate when
+        ``partial_ub + w_set < need`` or ``partial_ub + w_set * token_set < need``, where ``partial_ub`` is
+        the token-sort plus Jaro-Winkler upper bound from the two sorted-name lengths. Both checks are
+        repeated here with the same float operations in the same order (and the same RapidFuzz
+        ``token_set_ratio``, computed in one ``cdist`` call per entity type), so the candidates dropped are
+        exactly those the loop would skip, and the loop sees the others in their original order. Exact
+        sorted-name matches are never dropped.
+        """
+        if isinstance(candidate_indices, range):
+            cand = np.arange(candidate_indices.start, candidate_indices.stop, candidate_indices.step, dtype=np.intp)
+        else:
+            cand = np.asarray(list(candidate_indices), dtype=np.intp)
+        if cand.size == 0:
+            return []
+        q_len_by_code = np.full(len(self._type_codes), -1.0, dtype=np.float64)
+        for etype, code in self._type_codes.items():
+            form = query_forms.get(etype)
+            if form is not None:
+                q_len_by_code[code] = float(len(form[2]))
+        codes = self._name_type_arr[cand]
+        q_len = q_len_by_code[codes]
+        c_len = self._sorted_len_arr[cand]
+        short = np.minimum(q_len, c_len)
+        long_ = np.maximum(q_len, c_len)
+        with np.errstate(divide="ignore", invalid="ignore"):
+            tsort_ub = 2.0 * short / (short + long_)
+            j_ub = (2.0 + short / long_) / 3.0
+        jw_ub = j_ub + 0.4 * (1.0 - j_ub)
+        partial_ub = w_sort * tsort_ub + w_jw * jw_ub
+        # Only a candidate whose sorted name differs from the query's may be dropped; a different length
+        # proves that, and equal-length candidates (every exact match among them) are left to the loop.
+        differs = q_len != c_len
+        keep = (q_len >= 0.0) & ~(differs & (partial_ub + w_set < need))
+        cand, codes, partial_ub, differs = cand[keep], codes[keep], partial_ub[keep], differs[keep]
+        if cand.size == 0:
+            return []
+
+        names = self._names
+        drop = np.zeros(cand.size, dtype=bool)
+        for etype, code in self._type_codes.items():
+            form = query_forms.get(etype)
+            if form is None:
+                continue
+            pos = np.flatnonzero((codes == code) & differs)
+            if pos.size == 0:
+                continue
+            q_norm = form[1]
+            tset = process.cdist([q_norm], [names[i].norm_name for i in cand[pos].tolist()],
+                                 scorer=fuzz.token_set_ratio, dtype=np.float64)[0] / 100.0
+            drop[pos] = partial_ub[pos] + w_set * tset < need
+        return cand[~drop].tolist()
 
     def _score_candidates(
         self,
@@ -709,6 +807,10 @@ class SanctionsScreener:
         dob_cfg = self._mcfg.dob
         max_dob_bonus = max(0.0, dob_cfg.exact_match_bonus, dob_cfg.year_match_bonus) if dob else 0.0
         need = cutoff - max_dob_bonus
+
+        candidate_indices = self._prefilter_by_length_bound(
+            candidate_indices, query_forms, need=need, w_sort=w_sort, w_set=w_set, w_jw=w_jw
+        )
 
         for idx in candidate_indices:
             cand = names[idx]
@@ -865,12 +967,25 @@ class SanctionsScreener:
         cutoff = self._mcfg.threshold if threshold is None else float(threshold)
         limit = self._mcfg.max_hits if max_hits is None else int(max_hits)
 
-        query_forms, unique_variants = self._prepare_query_forms(name, target_type)
+        q_dates, q_ranges = _parse_dob_parts(dob) if dob else ((), ())
+        return self._screen_prepared(name, target_type, dob, q_dates, q_ranges, cutoff, limit)
+
+    def _screen_prepared(
+        self,
+        name: str,
+        target_type: str | None,
+        dob: str | None,
+        q_dates: tuple[str, ...],
+        q_ranges: tuple[tuple[int, int], ...],
+        cutoff: float,
+        limit: int,
+    ) -> list[Hit]:
+        folded = strip_diacritics(name)
+        query_forms, unique_variants = self._prepare_query_forms(name, target_type, folded=folded)
         if not unique_variants:
             return []
 
-        q_has_diacritics = strip_diacritics(name) != name
-        q_dates, q_ranges = _parse_dob_parts(dob) if dob else ((), ())
+        q_has_diacritics = folded != name
 
         candidate_indices = self._block_candidates(unique_variants, target_type)
         if not candidate_indices:
@@ -887,6 +1002,31 @@ class SanctionsScreener:
             cutoff=cutoff,
             limit=limit,
         )
+
+    def screen_many(
+        self,
+        names: Iterable[str],
+        *,
+        entity_type: str | None = None,
+        dob: str | None = None,
+        threshold: float | None = None,
+        max_hits: int | None = None,
+    ) -> list[list[Hit]]:
+        """Screen many names with the same options; ``result[i]`` equals ``screen(names[i], ...)``.
+
+        Each distinct name is screened once through ``screen`` (a name repeated in ``names`` shares its
+        hits). The per-name work has no batch-level sharing worth the complexity: the blocking index is
+        already precomputed, and normalisation is per name.
+        """
+        done: dict[str, list[Hit]] = {}
+        out: list[list[Hit]] = []
+        for name in names:
+            hits = done.get(name)
+            if hits is None:
+                hits = self.screen(name, entity_type=entity_type, dob=dob, threshold=threshold, max_hits=max_hits)
+                done[name] = hits
+            out.append(list(hits))
+        return out
 
     def brute_force_screen(
         self,
@@ -912,11 +1052,12 @@ class SanctionsScreener:
         cutoff = self._mcfg.threshold if threshold is None else float(threshold)
         limit = self._mcfg.max_hits if max_hits is None else int(max_hits)
 
-        query_forms, unique_variants = self._prepare_query_forms(name, target_type)
+        folded = strip_diacritics(name)
+        query_forms, unique_variants = self._prepare_query_forms(name, target_type, folded=folded)
         if not unique_variants:
             return []
 
-        q_has_diacritics = strip_diacritics(name) != name
+        q_has_diacritics = folded != name
         q_dates, q_ranges = _parse_dob_parts(dob) if dob else ((), ())
 
         if target_type is None:

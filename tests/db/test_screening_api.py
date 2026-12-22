@@ -327,7 +327,8 @@ def test_a_snapshot_without_embedded_manifest_must_match_manifest_json(monkeypat
 
 
 def test_a_5000_distinct_name_batch_screens_within_the_request_budget():
-    """Largest valid batch (MAX_BATCH_ROWS) with no repeated counterparty: about 23 s locally after pruning."""
+    """Largest valid batch (MAX_BATCH_ROWS) with no repeated counterparty, through the batch path the ingest
+    uses. Measured timings: data/sanctions/bench_screening.json (scripts/bench_screening.py)."""
     import random
     import time
 
@@ -339,11 +340,12 @@ def test_a_5000_distinct_name_batch_screens_within_the_request_budget():
     names = list(dict.fromkeys(f"{rng.choice(first)} {rng.choice(mid)} {rng.choice(mid)} {i}" for i in range(5000)))
     assert len(names) == 5000
     started = time.perf_counter()
-    for n in names:
-        screening._screen_cached(s, n)
+    first_pass = screening._screen_names(s, names)
     assert time.perf_counter() - started < 90
     started = time.perf_counter()
-    for n in names:  # the same counterparties in a later batch come from the cache
-        screening._screen_cached(s, n)
+    again = screening._screen_names(s, names)  # the same counterparties in a later batch come from the cache
     assert time.perf_counter() - started < 1
+    assert again == first_pass and set(first_pass) == set(names)
+    for n in names:
+        assert screening._screen_cached(s, n) == first_pass[n]
     screening.reset_screener()

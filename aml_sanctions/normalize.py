@@ -209,7 +209,12 @@ def has_non_latin(text: str) -> bool:
 
 def normalize_basic(text: str) -> str:
     """Normalise text preserving Unicode letters & digits without removing affixes."""
-    cleaned = strip_diacritics(text).lower()
+    return _normalize_basic_folded(strip_diacritics(text))
+
+
+def _normalize_basic_folded(folded: str) -> str:
+    """``normalize_basic`` of text already passed through ``strip_diacritics``."""
+    cleaned = folded.lower()
     cleaned = _APOSTROPHE_RE.sub("", cleaned)
     # Replace non-alphanumeric punctuation/symbols with spaces while keeping all Unicode letters/digits.
     chars = [ch if ch.isalnum() else " " for ch in cleaned]
@@ -355,6 +360,38 @@ def tokenize(
     if strip_affixes:
         return strip_affixes_from_tokens(tokens, entity_type=entity_type)
     return tokens
+
+
+def tokenize_entity_types(
+    text: str,
+    entity_types: tuple[str | None, ...],
+    *,
+    folded: str | None = None,
+) -> dict[str | None, list[str]]:
+    """``tokenize(text, strip_affixes=True, entity_type=t)`` for each ``t``, normalising ``text`` once.
+
+    The entity types differ only in affix stripping (and the surname-comma form for individuals), so the
+    Unicode normalisation is shared. ``folded`` may pass ``strip_diacritics(text)`` already computed by the
+    caller. Results are identical to calling ``tokenize`` per type.
+    """
+    basic_cache: dict[str, str] = {}
+
+    def basic(s: str) -> str:
+        v = basic_cache.get(s)
+        if v is None:
+            v = _normalize_basic_folded(folded) if (s is text and folded is not None) else normalize_basic(s)
+            basic_cache[s] = v
+        return v
+
+    has_comma = "," in text
+    out: dict[str | None, list[str]] = {}
+    for etype in entity_types:
+        if has_comma and (etype or "individual") == "individual":
+            out[etype] = _surname_comma_tokens(text, basic, etype)
+            continue
+        b = basic(text)
+        out[etype] = strip_affixes_from_tokens(b.split(" "), entity_type=etype) if b else []
+    return out
 
 
 def tokenize_latin(

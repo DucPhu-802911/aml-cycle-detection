@@ -58,7 +58,7 @@ Errors:
 - **Model scoring.** Each new row is scored by the frozen transaction model. The features use only this tenant's earlier activity on the same accounts in the prior 7 days, as stored when the batch arrived.
 - **Model alerts.** A flagged row becomes a `tx_model` alert. Alerts are deduplicated, so retries never double them.
 - **Typology sweep** (T4). A scheduled sweep runs the round-trip, fan-out and pass-through detectors over the tenant's stored transactions and raises `typology` alerts.
-- **Sanctions screening.** Each distinct counterparty name in the batch is screened against OFAC SDN and the UN consolidated list (threshold 0.93). A hit becomes a `sanctions` alert with the list, entry id and matched name as evidence, and the list versions used are recorded for every batch, also when nothing matched. A batch of 5,000 distinct names takes about 23 s to screen, so smaller batches answer faster.
+- **Sanctions screening.** Each distinct counterparty name in the batch is screened against OFAC SDN and the UN consolidated list (threshold 0.93). A hit becomes a `sanctions` alert with the list, entry id and matched name as evidence, and the list versions used are recorded for every batch, also when nothing matched. A batch of 5,000 distinct names took about 3.5 s to screen in the committed single-machine benchmark (`data/sanctions/bench_screening.json`), so smaller batches answer faster.
 
 ## 4. Analysts
 Analysts and reviewers sign in with Supabase Auth and use `/api/v1/tenants/{tenant_id}/...`:

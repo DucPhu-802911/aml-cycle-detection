@@ -108,8 +108,10 @@ duplicating rows or alerts.
 ## 7. Limits
 
 - Screening 5,000 distinct counterparty names (the largest batch) runs inside the request;
-  `tests/db/test_screening_api.py` bounds the screening step at < 90 s. One local run took about 23 s; that
-  run is not a committed benchmark. Senders should keep batches small; a background screening job is planned.
+  `tests/db/test_screening_api.py` bounds the screening step at < 90 s. The committed benchmark
+  `data/sanctions/bench_screening.json` (`scripts/bench_screening.py`, 5,000 distinct synthetic names, single
+  machine) measured 3.46 s in total, 0.69 ms mean and 1.21 ms p95 per name (17.65 s for the pre-optimisation code in the same run). Senders should keep batches
+  small; a background screening job is planned.
 - Detection is label-free and was calibrated on synthetic data (HI-Small); its precision there does not
   transfer to a real bank without recalibration.
 - The STR draft is a working document. It is not the State Bank of Vietnam's official form.

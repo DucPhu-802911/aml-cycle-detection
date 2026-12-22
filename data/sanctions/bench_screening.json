@@ -1,0 +1,46 @@
+{
+  "benchmark": "sanctions screening, one ingest batch of distinct counterparty names",
+  "machine_independent": {
+    "names": 5000,
+    "distinct_names": 5000,
+    "seed": 20261222,
+    "listed_variant_share": 0.04,
+    "names_sha256": "ea1f72d17980fecfcca8490e4f004b91ee06896593829b3d900c6239b8eff797",
+    "snapshot_id": "20261221T195518Z_d3c30f684c74",
+    "snapshot_entries": 20643,
+    "indexed_names": 48432,
+    "hits": 233,
+    "screen_many_hits_equal": true,
+    "reference_hits": 233
+  },
+  "machine": {
+    "note": "single machine, wall-clock; numbers move with CPU and load",
+    "python_version": "3.12.10",
+    "implementation": "CPython",
+    "platform": "Windows-11-10.0.26300-SP0",
+    "processor": "Intel64 Family 6 Model 198 Stepping 2, GenuineIntel"
+  },
+  "index_build_seconds": 1.547,
+  "current": {
+    "total_seconds": 3.462,
+    "hits": 233,
+    "names_per_second": 1444.3,
+    "per_name_ms_mean": 0.692,
+    "per_name_ms_p50": 0.63,
+    "per_name_ms_p95": 1.208,
+    "per_name_ms_max": 3.757,
+    "screen_many_total_seconds": 3.617,
+    "screen_many_hits": 233
+  },
+  "reference_before_optimisation": {
+    "total_seconds": 17.653,
+    "hits": 233,
+    "names_per_second": 283.2,
+    "per_name_ms_mean": 3.53,
+    "per_name_ms_p50": 3.199,
+    "per_name_ms_p95": 6.35,
+    "per_name_ms_max": 18.252
+  },
+  "speedup_per_name_loop": 5.1,
+  "speedup_screen_many": 4.88
+}
