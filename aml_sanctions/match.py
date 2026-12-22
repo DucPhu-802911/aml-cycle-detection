@@ -598,16 +598,19 @@ class SanctionsScreener:
 
         # Only candidates whose normalised score reaches the max_cands-th largest can be selected; order
         # those by (score desc, first appearance) and keep max_cands.
-        norm = scores[present] / self._denom_arr[present]
-        kth = np.partition(norm, present.size - max_cands)[present.size - max_cands]
-        reach = norm >= kth
-        subset = present[reach]
-        marker = np.zeros(scores.size, dtype=bool)
-        marker[subset] = True
-        occ = np.flatnonzero(marker[idx_all])
-        sub_uniq, sub_first = np.unique(idx_all[occ], return_index=True)  # sub_uniq == subset (sorted)
-        order = np.lexsort((occ[sub_first], -norm[reach]))
-        selected = subset[order[:max_cands]].tolist()
+        if max_cands <= 0:
+            selected = []  # as heapq.nlargest(0, ...): only the exact matches below are kept
+        else:
+            norm = scores[present] / self._denom_arr[present]
+            kth = np.partition(norm, present.size - max_cands)[present.size - max_cands]
+            reach = norm >= kth
+            subset = present[reach]
+            marker = np.zeros(scores.size, dtype=bool)
+            marker[subset] = True
+            occ = np.flatnonzero(marker[idx_all])
+            sub_uniq, sub_first = np.unique(idx_all[occ], return_index=True)  # sub_uniq == subset (sorted)
+            order = np.lexsort((occ[sub_first], -norm[reach]))
+            selected = subset[order[:max_cands]].tolist()
         if exact_set:
             selected_set = set(selected)
             for idx in exact_set:

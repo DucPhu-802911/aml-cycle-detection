@@ -183,3 +183,21 @@ def test_screen_many_equals_one_screen_per_name(screeners, entries):
         _key(new.screen(nm, entity_type="individual", threshold=LOW_THRESHOLD, dob="1970")) for nm in names]
     with pytest.raises(ValueError):
         new.screen_many(["x"], entity_type="ship")
+
+
+def test_zero_max_candidates_keeps_only_exact_matches_like_the_old_matcher():
+    import copy
+    from aml_sanctions.match import load_entries_parquet, SanctionsScreener
+    from tests.sanctions_reference import match_v1
+
+    entries = load_entries_parquet()
+    new = SanctionsScreener(entries)
+    old = match_v1.SanctionsScreener(entries)
+    for s in (new, old):
+        s._mcfg = copy.deepcopy(s._mcfg)
+        object.__setattr__(s._mcfg.blocking, "max_candidates", 0) if hasattr(s._mcfg.blocking, "__dataclass_fields__") else setattr(s._mcfg.blocking, "max_candidates", 0)
+    name = entries[0]["primary_name"]
+    for q in (name, name.lower(), "Nguyen Van An"):
+        a = [(h.list, h.entry_id, round(h.score, 9)) for h in new.screen(q)]
+        b = [(h.list, h.entry_id, round(h.score, 9)) for h in old.screen(q)]
+        assert a == b
