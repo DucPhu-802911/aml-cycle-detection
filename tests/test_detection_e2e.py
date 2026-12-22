@@ -62,7 +62,9 @@ def test_run_for_tenant_end_to_end_and_idempotent_reruns(pg_db):
     try:
         tenant = _create_tenant(admin, "neoviet_e2e")
         # Anchor transactions 12 hours before now so all ts <= as_of <= now()
-        base = (datetime.now(timezone.utc) - timedelta(hours=12)).replace(microsecond=0)
+        # Noon UTC of the previous day: the day-bucketed typologies (fan-out, pass-through) never straddle midnight,
+        # whatever time the suite runs, and every row is still in the past and inside the 72 h window.
+        base = (datetime.now(timezone.utc) - timedelta(days=1)).replace(hour=12, minute=0, second=0, microsecond=0)
 
         rows = [
             # 2-hop cycle in EUR
