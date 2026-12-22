@@ -79,4 +79,6 @@ jobs:
           cache: npm
           cache-dependency-path: web/package-lock.json
       - run: npm ci
+      - name: Unit and component tests (vitest + Testing Library, jsdom)
+        run: npm test
       - run: npm run build
