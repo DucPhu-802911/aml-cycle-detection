@@ -117,6 +117,48 @@ def test_recorded_versions_come_from_the_snapshot_actually_screened(svc, monkeyp
 
 
 # -- review round 1 --------------------------------------------------------------------------------
+def _bulk_alerts(as_of: str, n: int = 5001) -> list[dict]:
+    evidence = {"list": "UN", "entry_id": "1", "listed_name": "X", "matched_name": "X", "screened_name": "X"}
+    return [{"source": "sanctions", "dedupe_key": f"bulk:{i}", "severity": "high", "score": 1.0, "as_of": as_of,
+             "evidence": evidence} for i in range(n)]
+
+
+def test_a_failure_after_the_first_5000_alerts_rolls_the_whole_commit_back(svc, pg_db):
+    client, admin, key = svc
+    batch = _post(client, key, [_tx("RB1", "Cong ty TNHH Banh Mi Ngon")]).json()["batch_id"]
+    tenant, as_of = admin.execute("select tenant_id, created_at from ingest_batches where id = %s", (batch,)).fetchone()
+    admin.execute("delete from batch_screenings")
+    alerts = _bulk_alerts(as_of.isoformat())
+    alerts[5000]["severity"] = "nope"  # the first alert of the second slice
+    with psycopg.connect(pg_db, autocommit=True) as conn:
+        conn.execute("set role service_role")
+        with pytest.raises(psycopg.Error, match="AML_VALIDATION"):
+            conn.execute("select aml_screen_commit(%s, %s, %s::jsonb, %s::jsonb)",
+                         (tenant, batch, json.dumps(screening.list_versions(1, {})), json.dumps(alerts)))
+    assert admin.execute("select count(*) from alerts").fetchone()[0] == 0
+    assert admin.execute("select count(*) from batch_screenings").fetchone()[0] == 0
+
+
+def test_sanctions_alerts_carry_the_batch_time_and_stay_in_their_tenant(svc, listed_name):
+    from api.aml_service.repo import get_repo
+    client, admin, key = svc
+    repo = get_repo()
+    other = str(repo.call("aml_create_tenant", {"p_name": "other", "p_base_currency": "VND"}))
+    key2 = f"amlk_scr00002_{secrets.token_urlsafe(24)}"
+    repo.call("aml_create_api_key", {"p_tenant_id": other, "p_prefix": "scr00002",
+                                     "p_key_sha256": hashlib.sha256(key2.encode()).hexdigest(), "p_label": "t"})
+    hit = _post(client, key, [_tx("SAME", listed_name)]).json()
+    clean = _post(client, key2, [_tx("SAME", "Cong ty TNHH Banh Mi Ngon")]).json()
+    assert hit["sanctions"]["alerts_created"] >= 1 and clean["sanctions"]["alerts_created"] == 0
+    rows = admin.execute("select a.tenant_id = b.tenant_id, a.as_of = b.created_at from alerts a "
+                         "join ingest_batches b on b.id = (a.evidence->>'batch_id')::uuid where a.source = 'sanctions'").fetchall()
+    assert rows and set(rows) == {(True, True)}
+    assert repo.call("aml_read_alerts", {"p_tenant_id": other, "p_status": None, "p_limit": 50,
+                                         "p_before_created_at": None, "p_before_id": None}) == []
+    # Another tenant's key cannot read the batch's screening either.
+    assert client.get(f"/api/v1/batches/{hit['batch_id']}/screening", headers={"X-API-Key": key2}).status_code == 404
+
+
 def test_more_than_5000_alerts_commit_in_one_transaction_and_a_screened_batch_is_kept(svc, pg_db):
     client, admin, key = svc
     body = _post(client, key, [_tx("M1", "Cong ty TNHH Banh Mi Ngon")]).json()
@@ -124,7 +166,7 @@ def test_more_than_5000_alerts_commit_in_one_transaction_and_a_screened_batch_is
     tenant = str(admin.execute("select tenant_id from ingest_batches where id = %s", (batch,)).fetchone()[0])
     admin.execute("delete from batch_screenings")
     as_of = admin.execute("select created_at from ingest_batches where id = %s", (batch,)).fetchone()[0].isoformat()
-    alerts = [{"source": "sanctions", "dedupe_key": f"bulk:{i}", "severity": "high", "as_of": as_of} for i in range(5001)]
+    alerts = _bulk_alerts(as_of)
     with psycopg.connect(pg_db, autocommit=True) as conn:
         conn.execute("set role service_role")
         versions = json.dumps(screening.list_versions(1, {}))

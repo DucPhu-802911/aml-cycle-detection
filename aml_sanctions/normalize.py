@@ -176,11 +176,12 @@ def strip_diacritics(text: str) -> str:
     Latin characters are NFKD-decomposed so diacritics are stripped cleanly,
     while non-Latin scripts (Arabic, Cyrillic, CJK, Hangul) are NFKC-normalised
     with combining marks (``Mn``) and Arabic tatweel removed so original-script
-    characters remain intact.
+    characters remain intact. The text is composed (NFC) first, so canonically equivalent encodings of a
+    name (Cyrillic ``й`` as one code point or as ``и`` + breve) give the same result.
     """
     if not text:
         return ""
-    folded = text.translate(_SPECIAL_LATIN_TABLE)
+    folded = unicodedata.normalize("NFC", text).translate(_SPECIAL_LATIN_TABLE)
     out: list[str] = []
     for ch in folded:
         if ch == "\u0640":  # Arabic tatweel

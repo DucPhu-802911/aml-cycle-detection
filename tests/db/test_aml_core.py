@@ -180,12 +180,10 @@ def test_client_roles_are_denied_at_runtime(env, role):
             conn.execute("select nextval('case_events_id_seq')")
 
 
-def test_schema_sql_contains_every_migration_verbatim():
-    schema = SCHEMA_SQL_PATH.read_text(encoding="utf-8")
+def test_schema_sql_is_exactly_the_migrations_in_order():
     paths = migration_paths()
     assert paths, MIGRATIONS_DIR
-    for path in paths:
-        assert path.read_text(encoding="utf-8").strip() in schema, path.name
+    assert SCHEMA_SQL_PATH.read_text(encoding="utf-8") == "\n".join(p.read_text(encoding="utf-8") for p in paths)
 
 
 def test_migrations_can_be_re_run_on_a_migrated_database(env):
@@ -305,6 +303,8 @@ def _future(minutes: int) -> str:
     {"ts": "FUTURE_1"}, {"amount": "1e20"}, {"amount": "100000000000000000000.5"}, {"amount": "Infinity"},
     {"amount_received": "Infinity", "currency_received": "USD"}, {"ts": "-infinity"}, {"external_id": {"x": 1}},
     {"counterparty_name": ["Nguyen"]}, {"from_account": 12345}, {"amount": True},
+    {"amount_received": "1e20", "currency_received": "USD"},
+    {"amount_received": "100000000000000000000.5", "currency_received": "USD"},
 ])
 def test_invalid_rows_reject_the_whole_batch(env, bad):
     t = _tenant(env, "neoviet")
@@ -320,6 +320,8 @@ def test_invalid_rows_reject_the_whole_batch(env, bad):
     {"amount": "-1"}, {"amount": "abc"}, {"amount": "1e20"}, {"amount": "Infinity"}, {"amount": "NaN"},
     {"currency": "vnd"}, {"counterparty_country": "VNM"}, {"amount_received": "5"}, {"ts": "-infinity"},
     {"payment_format": {"a": 1}}, {"from_account": ["A1"]},
+    {"amount_received": "1e20", "currency_received": "USD"},
+    {"amount_received": "100000000000000000000.5", "currency_received": "USD"},
 ])
 def test_an_invalid_row_for_a_known_external_id_is_still_rejected(env, bad):
     t = _tenant(env, "neoviet")
@@ -357,6 +359,8 @@ def test_alerts_are_deduplicated_per_tenant(env):
 @pytest.mark.parametrize("bad", [
     {"as_of": "FUTURE_1"}, {"as_of": "nope"}, {"source": "magic"}, {"severity": None}, {"dedupe_key": ""},
     {"score": "NaN"}, {"score": "x"}, {"tx_external_ids": "T1"}, {"reasons": {"a": 1}}, {"evidence": [1]},
+    {"dedupe_key": 12345}, {"dedupe_key": {"k": 1}}, {"dedupe_key": " \t\n"}, {"account": 12345}, {"account": ["A1"]},
+    {"score": {"v": 1}}, {"score": True}, {"tx_external_ids": [1]}, {"tx_external_ids": [None]},
 ])
 def test_invalid_alerts_are_validation_errors(env, bad):
     t = _tenant(env, "neoviet")
@@ -364,6 +368,29 @@ def test_invalid_alerts_are_validation_errors(env, bad):
     with pytest.raises(psycopg.Error, match="AML_VALIDATION") as exc:
         _alert(env, t, "k", **bad)
     assert exc.value.sqlstate == "22023"
+
+
+_EVIDENCE = {"list": "OFAC_SDN", "entry_id": "1001", "listed_name": "HOANG, Minh Quang",
+             "matched_name": "HOANG, Minh Quang", "screened_name": "Hoang Minh Quang"}
+
+
+def test_a_complete_sanctions_alert_is_stored(env):
+    t = _tenant(env, "neoviet")
+    assert _alert(env, t, "s1", source="sanctions", score=1.0, evidence=_EVIDENCE)
+
+
+@pytest.mark.parametrize("over", [
+    {"evidence": None}, {"score": None}, {"score": 1.01}, {"score": -0.1},
+    {"evidence": {**_EVIDENCE, "list": "EU"}}, {"evidence": {**_EVIDENCE, "list": None}},
+    *({"evidence": {k: v for k, v in _EVIDENCE.items() if k != missing}} for missing in _EVIDENCE),
+    *({"evidence": {**_EVIDENCE, k: bad}} for k in ("entry_id", "matched_name") for bad in (" ", 7, None, ["x"])),
+])
+def test_a_sanctions_alert_without_its_evidence_is_rejected(env, over):
+    t = _tenant(env, "neoviet")
+    with pytest.raises(psycopg.Error, match="AML_VALIDATION") as exc:
+        _alert(env, t, "s1", **{"source": "sanctions", "score": 0.95, "evidence": _EVIDENCE, **over})
+    assert exc.value.sqlstate == "22023"
+    assert env.sql.execute("select count(*) from alerts").fetchone()[0] == 0
 
 
 def test_json_null_lists_are_stored_as_empty(env):
@@ -574,6 +601,30 @@ def test_case_events_record_every_step_and_are_append_only(case_env):
         assert exc.value.sqlstate == "55000"
 
 
+def test_the_audit_trail_records_who_did_what_through_return_and_approval(case_env):
+    env, t, analyst, reviewer, case, alerts = case_env
+
+    def step(fn, actor, *args):
+        marks = ", ".join(["%s"] * (len(args) + 4))
+        env.rpc.execute(f"select {fn}({marks})", (t, actor, case, *args, _rev(env, case)))
+
+    step("aml_case_assign", reviewer, analyst)
+    step("aml_case_propose", analyst, "no_action", "Payroll pattern, explained")
+    step("aml_case_review", reviewer, "return", "Need the payroll contract")
+    step("aml_case_propose", analyst, "str_filed", "No contract was provided")
+    step("aml_case_review", reviewer, "approve", "Evidence supports an STR")
+    events = env.rpc.execute("select aml_read_case(%s, %s)", (t, case)).fetchone()[0]["events"]
+    assert [(e["event_type"], e["actor_id"], e["actor_role"]) for e in events] == [
+        ("case_opened", analyst, "analyst"), ("case_assigned", reviewer, "reviewer"),
+        ("decision_proposed", analyst, "analyst"), ("proposal_returned", reviewer, "reviewer"),
+        ("decision_proposed", analyst, "analyst"), ("case_closed", reviewer, "reviewer")]
+    assert sorted(events[0]["payload"]["alert_ids"]) == sorted(alerts)
+    assert [e["payload"] for e in events[1:]] == [
+        {"assignee": analyst}, {"decision": "no_action", "reason": "Payroll pattern, explained"},
+        {"reason": "Need the payroll contract"}, {"decision": "str_filed", "reason": "No contract was provided"},
+        {"decision": "str_filed", "reason": "Evidence supports an STR"}]
+
+
 # -- round 2: point-in-time references, screening trace, tenant disabled while waiting -------------
 def test_alerts_may_only_reference_the_tenants_transactions_up_to_as_of(env):
     a, b = _tenant(env, "a"), _tenant(env, "b")
@@ -622,6 +673,40 @@ def test_every_batch_records_the_list_versions_that_screened_it_even_without_hit
     bad[0]["entry_count"] = "many"
     with pytest.raises(psycopg.Error, match="AML_VALIDATION"):
         env.rpc.execute("select aml_record_screening(%s, %s, %s::jsonb)", (a, batch, json.dumps(bad)))
+
+
+def _record(env, tenant, batch, versions):
+    return env.rpc.execute("select aml_record_screening(%s, %s, %s::jsonb)", (tenant, batch, json.dumps(versions))).fetchone()[0]
+
+
+@pytest.mark.parametrize("over", [
+    {"fetched_at": "FUTURE_1"}, {"fetched_at": "infinity"}, {"fetched_at": "-infinity"}, {"fetched_at": None},
+    {"fetched_at": "2026-12-21T15:16:00+99:00"}, {"version": ""}, {"version": " \t"}, {"version": None},
+    {"version": "x" * 121}, {"version": 7}, {"names_screened": -1}, {"hits": None}, {"list": "EU"},
+])
+def test_an_invalid_list_version_is_never_recorded(env, over):
+    t = _tenant(env, "neoviet")
+    batch = _ingest(env.rpc, t, [_tx("T1")])["batch_id"]
+    bad = _versions()
+    bad[1].update({k: (_future(1) if v == "FUTURE_1" else v) for k, v in over.items()})
+    with pytest.raises(psycopg.Error, match="AML_VALIDATION") as exc:
+        _record(env, t, batch, bad)
+    assert exc.value.sqlstate == "22023"
+    assert env.sql.execute("select count(*) from batch_screenings").fetchone()[0] == 0
+    assert env.sql.execute("select count(*) from sanctions_list_versions").fetchone()[0] == 0
+
+
+@pytest.mark.parametrize("over", [{"names_screened": 3}, {"hits": 1}])
+def test_recording_a_batch_again_with_other_counts_is_a_conflict(env, over):
+    t = _tenant(env, "neoviet")
+    batch = _ingest(env.rpc, t, [_tx("T1")])["batch_id"]
+    _record(env, t, batch, _versions())
+    changed = _versions()
+    changed[0].update(over)
+    with pytest.raises(psycopg.Error, match="AML_CONFLICT") as exc:
+        _record(env, t, batch, changed)
+    assert exc.value.sqlstate == "P0409"
+    assert env.sql.execute("select distinct names_screened, hits from batch_screenings").fetchall() == [(2, 0)]
 
 
 def test_a_tenant_disabled_while_an_ingest_waits_for_the_lock_is_refused(env):

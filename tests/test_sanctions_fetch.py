@@ -234,7 +234,8 @@ def test_fetch_rejects_unlinked_alt_or_add_keys(tmp_path: Path):
             fetch_all(raw_dir=tmp_path, client=client, sleep_fn=lambda _: None)
 
 
-def test_fetch_rejects_alias_and_address_drift_before_replacing(tmp_path: Path):
+@pytest.mark.parametrize("shrunk", ["alt.csv", "add.csv"])
+def test_fetch_rejects_alias_and_address_drift_before_replacing(tmp_path: Path, shrunk: str):
     payloads = _fixture_bytes()
 
     def ok_handler(request: httpx.Request) -> httpx.Response:
@@ -247,10 +248,11 @@ def test_fetch_rejects_alias_and_address_drift_before_replacing(tmp_path: Path):
     with _make_mock_client(ok_handler) as client:
         first_manifest = fetch_all(raw_dir=tmp_path, client=client, sleep_fn=lambda _: None)
 
-    # Drop 4 of 5 rows from alt.csv (80% alias drop while sdn.csv is unchanged)
+    # Keep one row of the aliases or of the addresses while sdn.csv is unchanged
     shrunk_payloads = dict(payloads)
-    alt_lines = payloads["alt.csv"].decode("utf-8").splitlines()
-    shrunk_payloads["alt.csv"] = (alt_lines[0] + "\n").encode("utf-8")
+    lines = payloads[shrunk].decode("utf-8").splitlines()
+    assert len(lines) > 1
+    shrunk_payloads[shrunk] = (lines[0] + "\n").encode("utf-8")
 
     def shrunk_handler(request: httpx.Request) -> httpx.Response:
         path_lower = request.url.path.lower()
@@ -316,3 +318,19 @@ def test_fetch_publishes_versioned_release_atomically(tmp_path: Path, monkeypatc
     resolved_after = fetch_mod.resolve_raw_bundle(tmp_path)
     for fname, expected in payloads.items():
         assert resolved_after[fname].read_bytes() == expected
+
+
+def test_a_un_file_with_a_title_in_its_first_record_is_not_html(tmp_path: Path):
+    """UN records have a legitimate <TITLE> element; only an HTML document is refused."""
+    from aml_sanctions.fetch import _validate_payload
+
+    xml = (b'<?xml version="1.0" encoding="utf-8"?><CONSOLIDATED_LIST dateGenerated="2026-12-20"><INDIVIDUALS>'
+           b"<INDIVIDUAL><DATAID>1</DATAID><FIRST_NAME>A</FIRST_NAME><TITLE><VALUE>Maulavi</VALUE></TITLE>"
+           b"</INDIVIDUAL></INDIVIDUALS><ENTITIES/></CONSOLIDATED_LIST>")
+    assert _validate_payload("consolidated.xml", xml)["xml_individuals"] == 1
+    for html in (b"<!DOCTYPE html><html><head><title>Blocked</title></head></html>",
+                 b"<html><head><title>Blocked</title></head></html>"):
+        with pytest.raises(FetchError, match="HTML"):
+            _validate_payload("consolidated.xml", html)
+    with pytest.raises(FetchError, match="HTML"):
+        _validate_payload("consolidated.xml", xml, content_type="text/html")

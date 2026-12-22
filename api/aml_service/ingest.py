@@ -10,7 +10,7 @@ Contract:
   Timestamps must have whole seconds, because the model's features use one-second resolution; the raw
   text is checked, so a fraction beyond microseconds is rejected rather than truncated. Timestamps
   before 1970-01-01T00:00:00Z are rejected.
-- **Text** never contains NUL (U+0000), which PostgreSQL cannot store.
+- **Text** never contains NUL (U+0000) or an unpaired surrogate, which PostgreSQL cannot store.
 - **Currencies** must be ISO codes with a fixed reference rate in pipeline.config.FX_TO_USD. Any
   other code is rejected, never converted at 1.0 (no silent FX).
 - **Scoring.** The frozen transaction model scores only newly stored rows whose payment_format and
@@ -77,6 +77,7 @@ _FIELDS = (
 )
 _REQUIRED_TEXT = ("external_id", "ts", "from_account", "to_account", "currency")
 _OPTIONAL_TEXT = ("currency_received", "payment_format", "counterparty_name", "counterparty_country")
+_SURROGATE_RE = re.compile("[\ud800-\udfff]")  # json.loads joins valid pairs: any left over is unpaired
 _COUNTRY_RE = re.compile(r"^[A-Z]{2}$")
 # The fraction of the seconds field in an ISO 8601 time (before any UTC offset).
 _TS_FRACTION_RE = re.compile(r"T\d{2}:\d{2}:\d{2}[.,](\d+)")
@@ -191,10 +192,13 @@ def validate_rows(rows: list[dict[str, Any]], now: datetime) -> list[dict[str, A
     for i, r in enumerate(rows):
         extra = set(r) - set(_FIELDS)
         if extra:
-            err(i, ",".join(sorted(extra)), "unknown field")
+            # Escaped, so that an unencodable name can still be reported in the response.
+            err(i, ",".join(sorted(extra)).encode("utf-8", "backslashreplace").decode(), "unknown field")
         for f in _FIELDS:
             if isinstance(r.get(f), str) and "\x00" in r[f]:
                 err(i, f, "must not contain the NUL character")
+            if isinstance(r.get(f), str) and _SURROGATE_RE.search(r[f]):
+                err(i, f, "must not contain an unpaired surrogate")
         text: dict[str, str | None] = {}
         for f in _REQUIRED_TEXT + _OPTIONAL_TEXT:
             v = r.get(f)

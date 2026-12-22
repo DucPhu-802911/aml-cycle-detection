@@ -140,3 +140,47 @@ def test_eval_report_records_snapshot_eval_and_config_sha256s(tmp_path: Path):
     assert report["snapshot"]["parquet_sha256"] == _sha(DEFAULT_PARQUET_PATH)
     assert report["eval_set"]["pairs_sha256"] == _sha(pairs_file)
     assert report["config"]["config_sha256"] == _sha(DEFAULT_CONFIG_PATH)
+
+
+def _mini_pairs(tmp_path: Path) -> Path:
+    rows = [{"id": f"{split}-1", "split": split, "query": q, "entity_type": "individual", "dob": None, "is_match": True,
+             "category": "diacritics_vn", "expected_list": "OFAC_SDN", "expected_entry_id": eid}
+            for split, q, eid in (("dev", "Hoàng Minh Quang", "57035"), ("test", "Nguyễn Quang Việt", "57058"))]
+    f = tmp_path / "pairs.jsonl"
+    f.write_text("\n".join(json.dumps(r) for r in rows) + "\n", encoding="utf-8")
+    return f
+
+
+def test_dev_only_never_screens_a_test_query(tmp_path: Path, monkeypatch):
+    seen = []
+    real = eval_sanctions.SanctionsScreener.screen
+    monkeypatch.setattr(eval_sanctions.SanctionsScreener, "screen",
+                        lambda self, name, **kw: (seen.append(name), real(self, name, **kw))[1])
+    report = eval_sanctions.run_evaluation(pairs_path=_mini_pairs(tmp_path), report_path=None, latency_rounds=1, dev_only=True)
+    assert set(seen) == {"Hoàng Minh Quang"}
+    assert set(report["splits"]) == {"dev"} and report["latency_ms"]["measured_calls"] == 1
+
+
+def test_a_snapshot_that_does_not_match_its_manifest_is_not_evaluated(tmp_path: Path):
+    import shutil
+
+    parquet = tmp_path / "entries.parquet"
+    shutil.copyfile(DEFAULT_PARQUET_PATH, parquet)
+    (tmp_path / "manifest.json").write_text(json.dumps({"snapshot_id": "other", "parquet_sha256": "0" * 64}), encoding="utf-8")
+    with pytest.raises(ValueError, match="manifest"):
+        eval_sanctions.run_evaluation(pairs_path=_mini_pairs(tmp_path), parquet_path=parquet, report_path=None, latency_rounds=1)
+
+
+def test_an_input_that_changes_while_measuring_stops_the_evaluation(tmp_path: Path, monkeypatch):
+    pairs = _mini_pairs(tmp_path)
+    real = eval_sanctions.evaluate_at_threshold
+
+    def edit_then_evaluate(*args, **kwargs):
+        pairs.write_text(pairs.read_text(encoding="utf-8") + "\n", encoding="utf-8")
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(eval_sanctions, "evaluate_at_threshold", edit_then_evaluate)
+    report = tmp_path / "report.json"
+    with pytest.raises(RuntimeError, match="changed"):
+        eval_sanctions.run_evaluation(pairs_path=pairs, report_path=report, latency_rounds=1)
+    assert not report.exists()

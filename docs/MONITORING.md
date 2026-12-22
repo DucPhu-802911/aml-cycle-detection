@@ -69,7 +69,7 @@ failure does not skip detection but fails the workflow at the end.
 
 | Part | Code | Notes |
 |---|---|---|
-| Schema and RPCs | `supabase/migrations/20261221_aml_core.sql` … `20261228_aml_deferred_screening.sql` | Eight migrations; `supabase/schema.sql` is their concatenation (checked by a parity test). |
+| Schema and RPCs | `supabase/migrations/20261221_aml_core.sql` … `20261229_aml_evidence_checks.sql` | Nine migrations; `supabase/schema.sql` is their concatenation (checked by a parity test). |
 | Ingest API | `api/aml_service/ingest.py`, `routes.py` | API-key auth (prefix + SHA-256, never the key itself), JSON and CSV. |
 | Screening | `api/aml_service/screening.py`, `aml_sanctions/` | Committed snapshot (20,643 entries), threshold 0.93 from `config/sanctions.yml`. |
 | Background screening | `api/aml_service/screening_worker.py`, `scripts/run_screening.py` | Large batches queued by the ingest; run hourly before detection. |
@@ -123,9 +123,9 @@ failure does not skip detection but fails the workflow at the end.
 
 ## 6. Operations
 
-- **Supabase project:** `aml-monitoring`. The maintainer applied the five migrations on 2026-12-21/22 with the
-  Supabase CLI and checked them there (32 `aml_*` functions, RLS on every public table). This is not
-  verifiable from the repository; re-check after any new migration.
+- **Supabase project:** `aml-monitoring`. All nine migrations are applied (the last on 2026-12-23) with the
+  Supabase CLI; the source of the 37 live `aml_*` functions was compared with the repository and matches. This
+  is not verifiable from the repository; re-check after any new migration.
 - **API on Render** needs `AML_SUPABASE_URL`, `AML_SUPABASE_SERVICE_ROLE_KEY` and `AML_SUPABASE_ANON_KEY`;
   the web build needs `VITE_AML_SUPABASE_URL` and `VITE_AML_SUPABASE_ANON_KEY` (see `web/.env.example`).
 - **Schedules.** GitHub starts scheduled workflows hours late on this repository (the hourly detection ran three
@@ -138,9 +138,11 @@ failure does not skip detection but fails the workflow at the end.
 - **Hourly detection** runs only when the repository secrets `AML_SUPABASE_URL` and
   `AML_SUPABASE_SERVICE_ROLE_KEY` exist; otherwise the workflow skips with a notice. It screens queued
   batches (`scripts/run_screening.py`) before the detection sweep.
-- **Migration `20261228_aml_deferred_screening.sql`** must be applied to the live project before this code
-  is deployed: the ingest calls `aml_read_screening_status` on replays and `aml_defer_screening` for large
+- **Migration `20261228_aml_deferred_screening.sql`** (applied) is required by this code: the ingest calls `aml_read_screening_status` on replays and `aml_defer_screening` for large
   batches.
+- **Migration `20261229_aml_evidence_checks.sql`** only tightens input checks in `aml_upsert_alerts` and
+  `aml_record_screening`. The API and workers already send what it requires, so it could be applied independently of a
+  deploy (applied).
 - **Sanctions refresh:** `.github/workflows/sanctions_refresh.yml` rebuilds the snapshot daily and refuses
   a list whose size drifts more than 20%.
 - **Tests:** `pytest` runs everything; the PostgreSQL tests (`tests/db`, `tests/test_detection_e2e.py`) need
@@ -156,6 +158,8 @@ failure does not skip detection but fails the workflow at the end.
   code in the same run); `tests/db/test_screening_api.py` bounds a 5,000-name screening step at < 90 s.
 - Only batches queued by the ingest are picked up by the worker. A batch whose inline screening failed (503)
   is completed by replaying the request, as before; nothing sweeps batches that were never replayed.
+- The ingest API takes no bank codes. Each account gets its own placeholder bank, so the model's `is_same_bank`
+  is always 0 and `bank_pair_cnt_24h` counts one account pair only. The effect on scores has not been measured.
 - Detection is label-free and was calibrated on synthetic data (HI-Small); its precision there does not
   transfer to a real bank without recalibration.
 - The STR draft is a working document. It is not the State Bank of Vietnam's official form.

@@ -11,6 +11,11 @@
     "indexed_names": 48432,
     "hits": 233,
     "screen_many_hits_equal": true,
+    "config": {
+      "threshold": 0.93,
+      "max_hits": 10,
+      "max_candidates": 600
+    },
     "reference_hits": 233
   },
   "machine": {

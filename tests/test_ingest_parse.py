@@ -1,6 +1,7 @@
 """Unit tests for api.aml_service.ingest.parse_json_payload (no database)."""
 from __future__ import annotations
 
+import json
 from decimal import Decimal
 
 import pytest
@@ -169,3 +170,21 @@ def test_scorer_windows_use_utc_and_only_the_hour_is_local():
     tuples, _, _ = scorer.validate_and_prepare([row("T", "2026-10-25 01:10:00", False)], [])
     ids, X = compute_features_from_rows(tuples)
     assert dict(zip(FEATURE_NAMES, X[0]))["hour_of_day"] == 1
+
+
+@pytest.mark.parametrize("field", ["external_id", "from_account", "counterparty_name"])
+def test_an_unpaired_surrogate_is_422_not_a_database_error(field):
+    """JSON may escape half a character ("\\ud800"); PostgreSQL cannot store it."""
+    rows = parse_json_payload(json.dumps([_row(**{field: "x\ud800"})]).encode())
+    errs = _errors(rows)
+    assert [e["field"] for e in errs] == [field] and "surrogate" in errs[0]["message"]
+
+
+def test_an_unknown_field_name_never_breaks_the_error_response():
+    errs = _errors([_row(**{"bad\ud800": 1})])
+    json.dumps(errs, ensure_ascii=False).encode("utf-8")  # as the JSON response encodes it
+
+
+def test_a_surrogate_pair_is_an_ordinary_character():
+    raw = json.dumps([_row(counterparty_name="Shop \U0001F600")]).encode()
+    assert validate_rows(parse_json_payload(raw), _NOW)[0]["counterparty_name"] == "Shop \U0001F600"

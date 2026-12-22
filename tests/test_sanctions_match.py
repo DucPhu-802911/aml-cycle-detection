@@ -466,3 +466,49 @@ def test_blocking_recall_on_short_token_early_edits_and_vs_brute_force():
 def test_the_build_time_denominator_list_is_not_kept(fixture_screener: SanctionsScreener):
     assert not hasattr(fixture_screener, "_cand_norm_denom")
     assert len(fixture_screener._denom_arr) > 0
+
+
+def _dob_screener() -> SanctionsScreener:
+    return SanctionsScreener([{
+        "list": "UN", "entry_id": "112379", "entity_type": "individual", "primary_name": "Primary Person Example",
+        "aliases": ["Other Alias Sample"], "alias_dobs": ["1979; 1982-05-01"], "alias_qualities": ["good"],
+        "dob": "1973-09-28", "nationality": None, "address_countries": [], "programs": [],
+    }])
+
+
+@pytest.mark.parametrize("dob, shown, reason, by_alias", [
+    ("1973-09-28", "1973-09-28", "dob_exact_match", False),  # the entry's own date matched
+    ("1982-05-01", "1979; 1982-05-01", "dob_exact_match", True),  # the alias's date matched
+    ("1979", "1979; 1982-05-01", "dob_year_match", True),
+    (None, "1979; 1982-05-01", None, False),
+])
+def test_an_alias_hit_shows_the_date_of_birth_that_matched(dob, shown, reason, by_alias):
+    hit = _dob_screener().screen("Other Alias Sample", dob=dob)[0]
+    assert hit.dob == shown
+    assert reason is None or reason in hit.reasons
+    assert ("alias_dob_match" in hit.reasons) is by_alias
+
+
+def test_an_exact_entry_date_is_not_credited_to_an_alias_year():
+    s = SanctionsScreener([{
+        "list": "UN", "entry_id": "1", "entity_type": "individual", "primary_name": "Primary Person Example",
+        "aliases": ["Other Alias Sample"], "alias_dobs": ["1973"], "alias_qualities": ["good"],
+        "dob": "1973-09-28", "nationality": None, "address_countries": [], "programs": [],
+    }])
+    hit = s.screen("Other Alias Sample", dob="1973-09-28")[0]
+    assert "dob_exact_match" in hit.reasons and "alias_dob_match" not in hit.reasons and hit.dob == "1973-09-28"
+
+
+def test_the_default_screener_honours_the_config_env_like_from_parquet(tmp_path, monkeypatch):
+    from aml_sanctions.config import DEFAULT_CONFIG_PATH
+
+    custom = tmp_path / "sanctions.yml"
+    text = DEFAULT_CONFIG_PATH.read_text(encoding="utf-8")
+    assert "  threshold: 0.93" in text
+    custom.write_text(text.replace("  threshold: 0.93", "  threshold: 0.99"), encoding="utf-8")
+    default = get_default_screener()
+    assert default.config.matching.threshold == 0.93
+    monkeypatch.setenv("AML_SANCTIONS_CONFIG", str(custom))
+    assert get_default_screener().config.matching.threshold == 0.99
+    monkeypatch.delenv("AML_SANCTIONS_CONFIG")
+    assert get_default_screener() is default  # one cached screener per configuration

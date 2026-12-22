@@ -28,11 +28,11 @@ from rapidfuzz import fuzz, process
 from rapidfuzz.distance import JaroWinkler
 
 from aml_sanctions.config import (
-    DEFAULT_CONFIG_PATH,
     DEFAULT_PARQUET_PATH,
     VALID_ENTITY_TYPES,
     MatchingConfig,
     SanctionsConfig,
+    default_config_path,
     load_config,
 )
 from aml_sanctions.normalize import (
@@ -664,7 +664,8 @@ class SanctionsScreener:
     ) -> tuple[float, str | None, bool]:
         """Score DOB using both entry DOBs and per-alias DOBs when present.
 
-        Returns ``(adjustment, reason, used_alias_dob)``.
+        Returns ``(adjustment, reason, used_alias_dob)``; the alias is credited only when its own date
+        gives the full adjustment (not when the entry's date matched better).
         """
         if cand.is_alias and (cand.alias_dob_dates or cand.alias_dob_year_ranges):
             combined_dates = cand.alias_dob_dates + rec.dob_dates
@@ -675,7 +676,7 @@ class SanctionsScreener:
             alias_only_adj, _ = self._score_dob_against(
                 q_dates, q_ranges, cand.alias_dob_dates, cand.alias_dob_year_ranges
             )
-            return adj, reason, alias_only_adj > 0.0
+            return adj, reason, alias_only_adj > 0.0 and alias_only_adj >= adj
 
         adj, reason = self._score_dob_against(
             q_dates, q_ranges, rec.dob_dates, rec.dob_year_ranges
@@ -920,6 +921,9 @@ class SanctionsScreener:
             reasons.append(f"token_set={tset:.3f}")
             reasons.append(f"jaro_winkler={jw:.3f}")
 
+            # Show the date that matched: the entry's own when it did, otherwise the alias's (if any).
+            entry_dob_matched = not used_alias_dob and dob_reason in ("dob_exact_match", "dob_year_match")
+
             best_by_entry[cand.entry_idx] = Hit(
                 list=rec.list,
                 entry_id=rec.entry_id,
@@ -929,7 +933,7 @@ class SanctionsScreener:
                 is_alias=cand.is_alias,
                 score=final_score,
                 reasons=tuple(reasons),
-                dob=cand.alias_dob or rec.dob,
+                dob=rec.dob if entry_dob_matched else (cand.alias_dob or rec.dob),
                 nationality=rec.nationality,
                 programs=rec.programs,
                 alias_quality=cand.alias_quality or None,
@@ -1084,14 +1088,22 @@ class SanctionsScreener:
 
 
 @lru_cache(maxsize=4)
+def _cached_screener(parquet_path: str, config_path: str) -> SanctionsScreener:
+    return SanctionsScreener.from_parquet(parquet_path, config_path=config_path)
+
+
 def get_default_screener(
     parquet_path: str | None = None,
     config_path: str | None = None,
 ) -> SanctionsScreener:
-    """Return a cached ``SanctionsScreener`` for the committed snapshot."""
-    p_path = Path(parquet_path) if parquet_path else DEFAULT_PARQUET_PATH
-    c_path = Path(config_path) if config_path else DEFAULT_CONFIG_PATH
-    return SanctionsScreener.from_parquet(p_path, config_path=c_path)
+    """Return a cached ``SanctionsScreener`` for the committed snapshot.
+
+    Without ``config_path`` the configuration is the one ``load_config()`` uses (``AML_SANCTIONS_CONFIG``,
+    else ``config/sanctions.yml``), as for ``SanctionsScreener.from_parquet``.
+    """
+    return _cached_screener(
+        str(parquet_path or DEFAULT_PARQUET_PATH), str(config_path or default_config_path())
+    )
 
 
 def screen(

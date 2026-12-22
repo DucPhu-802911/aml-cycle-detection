@@ -75,7 +75,8 @@ figures are on the 2026-12-21 OFAC SDN + UN snapshot; latency figures are single
 ### English
 - Built OFAC SDN + UN consolidated-list screening over **20,643** entries with a daily refresh that refuses
   >20% list-size drift; on a held-out test split: query precision **1.00**, recall **0.92**, FPR **0.00**
-  at a threshold tuned only on dev. Every screened batch records the list versions used.
+  at a threshold tuned only on dev (ten of the 100 test queries also appear in unit tests;
+  recall without them is 0.905). Every screened batch records the list versions used.
 - Cut screening latency from p95 **11.01 ms** to **5.16 ms** per name with sound upper-bound pruning that
   only skips candidates unable to reach the threshold (same dev and test metrics).
 - Implemented case management with a database-enforced four-eyes rule (the reviewer differs from the
@@ -84,7 +85,8 @@ figures are on the 2026-12-21 OFAC SDN + UN snapshot; latency figures are single
 ### Tiếng Việt
 - Xây dựng sàng lọc danh sách cấm vận OFAC SDN + UN với **20.643** thực thể, cập nhật hằng ngày và từ chối
   khi kích thước danh sách lệch quá 20%; trên tập test tách riêng: precision **1,00**, recall **0,92**,
-  FPR **0,00** với ngưỡng chỉ chọn trên tập dev. Mỗi lô ghi lại phiên bản danh sách đã dùng.
+  FPR **0,00** với ngưỡng chỉ chọn trên tập dev (10 trong 100 câu test cũng có trong unit test;
+  bỏ chúng ra thì recall là 0,905). Mỗi lô ghi lại phiên bản danh sách đã dùng.
 - Giảm độ trễ sàng lọc p95 từ **11,01 ms** xuống **5,16 ms** mỗi tên bằng cắt tỉa cận trên không làm đổi kết quả.
 - Xây dựng quản lý hồ sơ với nguyên tắc bốn mắt do CSDL bắt buộc, dòng thời gian chỉ ghi thêm và xuất bản
   nháp STR cho cán bộ tuân thủ.

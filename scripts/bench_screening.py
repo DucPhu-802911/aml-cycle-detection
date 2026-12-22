@@ -5,7 +5,8 @@ snapshot, the way ``api/aml_service/screening.py`` screens a 5,000-row ingest ba
 names, and writes ``data/sanctions/bench_screening.json``.
 
 The names are generated from a fixed seed: Vietnamese individuals and companies, Western individuals and
-companies, and a small share of typo/word-order variants of listed primary names (picked by sorted
+companies, and a small share of typo/word-order variants of listed primary names (some are only
+upper-cased, so already upper-case listed names can appear unchanged; picked by sorted
 ``(list, entry_id)``), so a run screens the same names and finds the same hits on any machine for a given
 snapshot. Timings are wall-clock on one machine; the JSON records which fields are machine-independent.
 
@@ -172,6 +173,11 @@ def main(argv: list[str] | None = None) -> int:
             "indexed_names": screener.indexed_name_count,
             "hits": hits,
             "screen_many_hits_equal": many_hits == hits,
+            "config": {
+                "threshold": screener.config.matching.threshold,
+                "max_hits": screener.config.matching.max_hits,
+                "max_candidates": screener.config.matching.blocking.max_candidates,
+            },
         },
         "machine": {
             "note": "single machine, wall-clock; numbers move with CPU and load",

@@ -71,13 +71,15 @@ class SanctionsConfig:
     config_path: Path
 
 
+def default_config_path() -> Path:
+    """The configuration used when none is given: ``AML_SANCTIONS_CONFIG``, else ``config/sanctions.yml``."""
+    env_path = os.environ.get("AML_SANCTIONS_CONFIG")
+    return Path(env_path) if env_path else DEFAULT_CONFIG_PATH
+
+
 def load_config(path: str | Path | None = None) -> SanctionsConfig:
     """Load and validate ``config/sanctions.yml``."""
-    if path is None:
-        env_path = os.environ.get("AML_SANCTIONS_CONFIG")
-        cfg_path = Path(env_path) if env_path else DEFAULT_CONFIG_PATH
-    else:
-        cfg_path = Path(path)
+    cfg_path = default_config_path() if path is None else Path(path)
 
     if not cfg_path.exists():
         raise FileNotFoundError(f"Sanctions config not found: {cfg_path}")

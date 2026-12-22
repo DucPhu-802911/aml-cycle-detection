@@ -39,7 +39,7 @@ Breakdown by entity type in the committed snapshot:
 
 ## 2. Normalisation Rules (`aml_sanctions/normalize.py`)
 
-1. **Special Latin folding + script-aware Unicode normalisation:** Vietnamese `đ`/`Đ` maps to `d` (alongside `ð`, `ł`, `ø`, `ß`, `æ`, `œ`, `þ`), Latin characters are NFKD-decomposed with combining marks (`Mn`) stripped, while non-Latin scripts (Arabic, Cyrillic, CJK, Hangul) are preserved under NFKC with combining marks and Arabic tatweel removed so all 385 UN original-script aliases remain searchable. A dedicated ASCII Latin key is exposed via `normalize_latin()`.
+1. **Special Latin folding + script-aware Unicode normalisation:** Vietnamese `đ`/`Đ` maps to `d` (alongside `ð`, `ł`, `ø`, `ß`, `æ`, `œ`, `þ`), text is composed (NFC) first so equivalent encodings of a name give one key, Latin characters are NFKD-decomposed with combining marks (`Mn`) stripped, while non-Latin scripts (Arabic, Cyrillic, CJK, Hangul) are preserved under NFKC with combining marks and Arabic tatweel removed so all 385 UN original-script aliases remain searchable. A dedicated ASCII Latin key is exposed via `normalize_latin()`.
 2. **Case & punctuation:** Lowercase, drop in-word apostrophes (`'`, `’`, `‘`, `` ` ``, `ʼ`), replace remaining non-alphanumeric punctuation with spaces, and collapse whitespace.
 3. **Entity-type-aware affix stripping (matching only):**
    - `individual`: strips unambiguous personal honorifics (`mr`, `mrs`, `ms`, `miss`, `dr`, `prof`, `sir`, `madam`, `sheikh`, `shaikh`, `shaykh`, `haji`, `hajji`) **only**; never strips corporate suffixes (preserving personal name tokens such as Tuareg `Ag`, Vietnamese `Sa`/`Cơ`/`Cô`, and initials like `S. A.`).
@@ -79,7 +79,7 @@ hits = screen("Đỗ Phi Khánh", entity_type="individual", dob="1980-03-04")
 [`data/sanctions/eval_pairs.jsonl`](../data/sanctions/eval_pairs.jsonl) contains **200 labelled queries** split cleanly 50/50:
 
 - **`dev` (100 queries, 61 unique source entities):** 50 positives + 50 negatives. Used exclusively (`--dev-only`) to select the operating threshold.
-- **`test` (100 queries, 64 unique source entities):** 50 positives + 50 negatives. Never used for tuning.
+- **`test` (100 queries, 64 unique source entities):** 50 positives + 50 negatives. The threshold was never tuned on it, but it is not fully independent of development: ten of its queries (`test-001`, `004`, `009`, `040`–`044`, `058`, `096`) also appear in the unit tests, some as regression cases for matcher fixes. Without them the held-out result is recall 38/42 = 0.905 and 0/48 false positives, against 46/50 = 0.920 and 0/50 with them (re-run on the committed snapshot, 2026-12-23).
 - **Leakage guarantee:** Source entities are partitioned strictly between `dev` and `test` **before** generating both positive queries and hard negatives (including `dob_mismatch_negative` and dual-listed `acceptable_matches`). Every hard negative records `source_list` and `source_entry_id`, and `scripts/eval_sanctions.py` automatically asserts zero entity overlap and zero query overlap on every run.
 - **Immutable provenance:** [`data/sanctions/eval_report.json`](../data/sanctions/eval_report.json) records SHA-256 digests binding the results to the exact snapshot (`parquet_sha256: 200a54f43b36...`, `entries_content_sha256: d3c30f684c74...`), evaluation set (`pairs_sha256: 35afb44e31dd...`), and config (`config_sha256: c8c753beb78a...`).
 
@@ -101,7 +101,7 @@ Evaluation reports **query-level** precision/recall/F1/FPR alongside **hit-level
 - **`dev` FP (1/50):** `dev-085` (`"Ngân hàng Liên doanh Việt - Thái"` vs `OFAC_SDN:34538 "NGAN HANG LIEN DOANH VIET- NGA"`, score `0.9352`) — 5 of 6 tokens identical with a 25-char shared prefix.
 - **`dev` FNs (3/50):** `dev-026` (`"Olimzhon Sadikov"`, omitted patronymic, `0.8367`), `dev-027` (`"Maksim Viktorov"`, omitted patronymic + translit, `0.8921`), `dev-047` (`"Dmitry Abakumov"`, 2-char translit vs `Dmytro`, `0.8990`).
 - **Held-out `test` FNs (4/50):** 3 are `omitted_middle` Russian patronymic omissions (`test-025` `"Nikolay Yezersky"` `0.8548`, `test-026` `"Ivan Vakhromeyev"` `0.8167`, `test-027` `"Ekaterina Potanina"` `0.8953`), reflecting the deliberate `token_set` subset guard that prevents single-token false positives; the fourth is the alias `test-028` `"Abou Abdallah al Faransi"` (`UN:6908483`), which scores `0.92`, just under the cutoff. All 5/5 unlisted transliterations, 8/8 typos (including `S.A. DE C.V.` and short-token edits), 2/2 original-script queries, and 5/5 DOB-mismatch negatives succeeded on `test`.
-- **Extra alerts on `test` positives (4 unexplained after the round-2 rebuild; per-query detail in `data/sanctions/eval_report.json`; the round-1 analysis follows):** `test-009` (`"TERIBERKA"`, flagged `ambiguous: true`) returns both `OFAC_SDN:37058` (IMO 8931748) and `OFAC_SDN:37136` (IMO 9081291) because both sanctioned vessels share the identical name; `test-033` (`"Korea Daesong Trading Corporation"`) also returns the near-homonym `KOREA TAESONG TRADING COMPANY` (`OFAC_SDN:12219` & `UN:6908559`, score `0.9484`). The remaining 15 extra hits on `test` are verified dual-listed OFAC+UN entries of the exact same entity.
+- **Extra alerts on `test` positives (3 unexplained; per-query detail in `data/sanctions/eval_report.json`):** `test-009` (`"TERIBERKA"`, flagged `ambiguous: true`) returns both `OFAC_SDN:37058` (IMO 8931748) and `OFAC_SDN:37136` (IMO 9081291) because both sanctioned vessels share the identical name; `test-033` (`"Korea Daesong Trading Corporation"`) also returns the near-homonym `KOREA TAESONG TRADING COMPANY` (`OFAC_SDN:12219` & `UN:6908559`, score `0.9484`). The remaining 15 extra hits on `test` are verified dual-listed OFAC+UN entries of the exact same entity.
 
 ### 4.3 Threshold Sweep
 
@@ -156,9 +156,14 @@ wall-clock; both screeners timed in the same run on the same names (233 hits eac
 
 | 5,000 distinct names | Current | Before (frozen copy) |
 |---|---:|---:|
-| Total | 3.46 s | 17.65 s |
+| Total, one `screen` call per name | 3.46 s | 17.65 s |
+| Total, `screen_many` (what the ingest calls) | 3.62 s | — |
 | Per name, mean | 0.69 ms | 3.53 ms |
 | Per name, p95 | 1.21 ms | 6.35 ms |
+
+These are matcher times only: request parsing, storage, model scoring and the alert commit are not included.
+Some upper-cased variants equal the listed name, because most listed names are already upper case. The JSON
+records the threshold, `max_hits` and `max_candidates` used.
 
 `tests/db/test_screening_api.py` screens 5,000 distinct names through the same batch path and asserts the
 step stays under 90 s (a generous bound for slower hosts).
