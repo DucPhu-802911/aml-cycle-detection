@@ -21,7 +21,7 @@ psycopg = pytest.importorskip("psycopg")
 
 TABLES = (
     "tenants", "tenant_members", "api_keys", "ingest_batches", "transactions", "alerts", "cases",
-    "case_alerts", "case_events", "sanctions_list_versions", "batch_screenings", "aml_detection_runs",
+    "case_alerts", "case_events", "sanctions_list_versions", "batch_screenings", "aml_detection_runs", "batch_screening_queue",
 )
 ENTRY_POINTS = (
     "aml_resolve_api_key(text)",
@@ -49,6 +49,11 @@ ENTRY_POINTS = (
     "aml_my_memberships(uuid)",
     "aml_read_cases(uuid, text, integer, timestamptz, uuid)",
     "aml_read_transactions(uuid, text[])",
+    "aml_defer_screening(uuid, uuid, integer)",
+    "aml_claim_pending_screening(integer, integer, text)",
+    "aml_record_screening_failure(uuid, uuid, text)",
+    "aml_read_batch_names(uuid, uuid, text, integer)",
+    "aml_read_screening_status(uuid, uuid)",
 )
 HELPERS = (
     "aml_reject_mutation()",
