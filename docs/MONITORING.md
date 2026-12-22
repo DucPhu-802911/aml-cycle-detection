@@ -152,6 +152,8 @@ failure does not skip detection but fails the workflow at the end.
   code in the same run); `tests/db/test_screening_api.py` bounds a 5,000-name screening step at < 90 s.
 - Only batches queued by the ingest are picked up by the worker. A batch whose inline screening failed (503)
   is completed by replaying the request, as before; nothing sweeps batches that were never replayed.
+- The ingest API takes no bank codes. Each account gets its own placeholder bank, so the model's `is_same_bank`
+  is always 0 and `bank_pair_cnt_24h` counts one account pair only. The effect on scores has not been measured.
 - Detection is label-free and was calibrated on synthetic data (HI-Small); its precision there does not
   transfer to a real bank without recalibration.
 - The STR draft is a working document. It is not the State Bank of Vietnam's official form.
