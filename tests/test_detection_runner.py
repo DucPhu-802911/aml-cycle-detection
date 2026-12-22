@@ -28,6 +28,8 @@ class FakeRepo:
         self.runs: list[dict[str, Any]] = []
         self.calls: list[tuple[str, dict[str, Any]]] = []
         self.fail_on_upsert_tenant: str | None = None
+        self.fail_on_upsert_call: int | None = None  # 1-based: this aml_upsert_alerts call fails
+        self.upsert_calls = 0
 
     def add_tenant(self, tenant_id: str | None = None, *, active: bool = True) -> str:
         tid = tenant_id or str(uuid.uuid4())
@@ -92,7 +94,8 @@ class FakeRepo:
             return rows[:limit]
         if fn == "aml_upsert_alerts":
             tid = args["p_tenant_id"]
-            if tid == self.fail_on_upsert_tenant:
+            self.upsert_calls += 1
+            if tid == self.fail_on_upsert_tenant or self.upsert_calls == self.fail_on_upsert_call:
                 raise RepoError(503, "simulated upsert failure")
             created: list[str] = []
             existing = 0
@@ -170,6 +173,27 @@ def test_run_all_tenants_records_error_without_stopping_other_tenants():
     assert summaries[1]["status"] == "ok"
     assert summaries[1]["alerts_created"] == 1
     assert [r["p_status"] for r in repo.runs] == ["error", "ok"]
+
+
+def test_a_failing_second_alert_chunk_logs_the_alerts_already_created(monkeypatch):
+    from aml_detection import runner
+
+    monkeypatch.setattr(runner, "ALERT_UPSERT_CHUNK", 2)
+    repo = FakeRepo()
+    t = repo.add_tenant()
+    base = datetime(2026, 12, 1, 0, 0, tzinfo=timezone.utc)
+    for i in range(3):  # three separate 2-hop cycles: chunks of 2 and 1
+        repo.add_tx(t, f"P{i}", f"A{i}", f"B{i}", base + timedelta(minutes=i))
+        repo.add_tx(t, f"Q{i}", f"B{i}", f"A{i}", base + timedelta(hours=1, minutes=i))
+    repo.fail_on_upsert_call = 2
+    as_of = base + timedelta(hours=2)
+    with pytest.raises(RepoError):
+        run_for_tenant(repo, t, as_of=as_of, since_hours=24)
+    (run,) = repo.runs
+    assert (run["p_status"], run["p_detections"], run["p_alerts_created"]) == ("error", 3, 2) and len(repo.alerts) == 2
+    # The next sweep adds only what is missing.
+    again = run_for_tenant(repo, t, as_of=as_of, since_hours=24)
+    assert (again["alerts_created"], again["alerts_existing"]) == (1, 2)
 
 
 def test_repo_error_tag_mapping_and_cli_smoke(monkeypatch, capsys):
