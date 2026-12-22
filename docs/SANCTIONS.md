@@ -137,10 +137,32 @@ threshold, and the re-run gives the same dev and test metrics as above. Single m
 | p99 latency | 6.36 | 12.27 | < 50 ms |
 | Max latency | 9.09 | 13.64 | < 50 ms |
 
+The table above is the eval-set measurement before the blocking speed-up below; it is kept as published.
+
+### 4.5 Batch Throughput (5,000 Distinct Names)
+
 Screening inside ingest (`api/aml_service/screening.py`) screens each distinct counterparty once per batch
-and caches results per snapshot. Worst case: `tests/db/test_screening_api.py` screens 5,000 distinct names (no entity type) and asserts the
-step stays under 90 s; one local run took about 23 s (not a committed benchmark), so very large batches should be
-split by the sender; moving large-batch screening to a background job is tracked as a follow-up.
+with `SanctionsScreener.screen_many` and caches results per snapshot. Candidate blocking sums the token and
+gram postings with NumPy (`np.bincount`, which adds in the same order as the former per-candidate dict, so
+every blocking score is bit-identical), each name is normalised once for all entity types, and the scoring
+loop's own pruning checks run vectorised before it. Results are unchanged:
+`tests/test_sanctions_screen_equivalence.py` compares hits, query forms and the ordered candidate list with
+a frozen copy of the previous code (`tests/sanctions_reference/`) on every eval query, listed names and
+their variants, and random unlisted names, and the eval re-run gives identical dev and test metrics.
+
+`scripts/bench_screening.py` screens 5,000 distinct synthetic names (fixed seed; 4% are typo or word-order
+variants of listed names) and writes `data/sanctions/bench_screening.json`. Single machine, one run,
+wall-clock; both screeners timed in the same run on the same names (233 hits each):
+
+| 5,000 distinct names | Current | Before (frozen copy) |
+|---|---:|---:|
+| Total | 3.46 s | 17.65 s |
+| Per name, mean | 0.69 ms | 3.53 ms |
+| Per name, p95 | 1.21 ms | 6.35 ms |
+
+`tests/db/test_screening_api.py` screens 5,000 distinct names through the same batch path and asserts the
+step stays under 90 s (a generous bound for slower hosts). Very large batches should still be split by the
+sender; moving large-batch screening to a background job is tracked as a follow-up.
 
 ---
 

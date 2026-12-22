@@ -105,10 +105,17 @@ def list_versions(names_screened: int, hits_by_list: dict[str, int], manifest: d
 _CACHE_MAX = 100_000
 
 
+def _cache_for(s):
+    """The cache of snapshot `s`, read together with the screener under the lock: a snapshot swap between
+    two unlocked reads could otherwise hand snapshot B's cache to a caller holding snapshot A."""
+    with _lock:
+        return _state.get("cache") if _state.get("screener") is s else None
+
+
 def _screen_cached(s, name: str):
     """Results of one snapshot for a name: counterparties repeat across batches. The cache belongs to the
     snapshot it was filled with and is replaced together with it."""
-    cache = _state.get("cache") if _state.get("screener") is s else None
+    cache = _cache_for(s)
     if cache is None:
         return s.screen(name)
     hit = cache.get(name)
@@ -118,6 +125,32 @@ def _screen_cached(s, name: str):
             cache.clear()
         cache[name] = hit
     return hit
+
+
+def _screen_names(s, names) -> dict[str, tuple]:
+    """Hits for each distinct name, with the snapshot's cache: names already cached are not screened again,
+    the rest are screened together with ``screen_many`` (identical to one ``screen`` call per name)."""
+    names = list(dict.fromkeys(names))
+    many = getattr(s, "screen_many", None) or (lambda ns: [s.screen(n) for n in ns])
+    cache = _cache_for(s)
+    if cache is None:
+        return {name: tuple(hits) for name, hits in zip(names, many(names))}
+    out: dict[str, tuple] = {}
+    missing: list[str] = []
+    for name in names:
+        hit = cache.get(name)
+        if hit is None:
+            missing.append(name)
+        else:
+            out[name] = hit
+    if missing:
+        for name, hits in zip(missing, many(missing)):
+            hit = tuple(hits)
+            if len(cache) >= _CACHE_MAX:
+                cache.clear()
+            cache[name] = hit
+            out[name] = hit
+    return out
 
 
 def _recorded(repo: Repo, tenant_id: str, batch_id: str) -> dict[str, Any] | None:
@@ -139,7 +172,7 @@ def screen_batch(repo: Repo, tenant_id: str, batch_id: str, rows: list[dict[str,
     targets = [r for r in rows if r["external_id"] in inserted and r.get("counterparty_name")]
     s, manifest = snapshot()
     # Screen each distinct name once (a batch often repeats counterparties), then fan hits out to rows.
-    hits_by_name = {name: _screen_cached(s, name) for name in {r["counterparty_name"] for r in targets}}
+    hits_by_name = _screen_names(s, (r["counterparty_name"] for r in targets))
     alerts, hits_by_list = [], {}
     for r in targets:
         for h in hits_by_name[r["counterparty_name"]]:

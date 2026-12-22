@@ -327,7 +327,8 @@ def test_a_snapshot_without_embedded_manifest_must_match_manifest_json(monkeypat
 
 
 def test_a_5000_distinct_name_batch_screens_within_the_request_budget():
-    """Largest valid batch (MAX_BATCH_ROWS) with no repeated counterparty: about 23 s locally after pruning."""
+    """Largest valid batch (MAX_BATCH_ROWS) with no repeated counterparty, through the batch path the ingest
+    uses. Measured timings: data/sanctions/bench_screening.json (scripts/bench_screening.py)."""
     import random
     import time
 
@@ -339,11 +340,33 @@ def test_a_5000_distinct_name_batch_screens_within_the_request_budget():
     names = list(dict.fromkeys(f"{rng.choice(first)} {rng.choice(mid)} {rng.choice(mid)} {i}" for i in range(5000)))
     assert len(names) == 5000
     started = time.perf_counter()
-    for n in names:
-        screening._screen_cached(s, n)
+    first_pass = screening._screen_names(s, names)
     assert time.perf_counter() - started < 90
     started = time.perf_counter()
-    for n in names:  # the same counterparties in a later batch come from the cache
-        screening._screen_cached(s, n)
+    again = screening._screen_names(s, names)  # the same counterparties in a later batch come from the cache
     assert time.perf_counter() - started < 1
+    assert again == first_pass and set(first_pass) == set(names)
+    for n in names:
+        assert screening._screen_cached(s, n) == first_pass[n]
     screening.reset_screener()
+
+
+def test_a_snapshot_swap_never_puts_one_snapshots_results_in_anothers_cache(monkeypatch):
+    """The screener and its cache are read together: results of snapshot A never land in snapshot B's cache."""
+    screening.reset_screener()
+    s_a, _ = screening.snapshot()
+
+    class Other:
+        def screen(self, name):
+            return ()
+
+    try:
+        with screening._lock:  # a refresh replaces the snapshot after the caller picked up `s_a`
+            screening._state.update(screener=Other(), cache={})
+        cache_b = screening._state["cache"]
+        screening._screen_cached(s_a, "Cong ty TNHH Banh Mi Ngon")
+        screening._screen_names(s_a, ["Nguyen Van An"])
+        assert cache_b == {}
+        assert screening._cache_for(s_a) is None
+    finally:
+        screening.reset_screener()
