@@ -128,6 +128,13 @@ failure does not skip detection but fails the workflow at the end.
   verifiable from the repository; re-check after any new migration.
 - **API on Render** needs `AML_SUPABASE_URL`, `AML_SUPABASE_SERVICE_ROLE_KEY` and `AML_SUPABASE_ANON_KEY`;
   the web build needs `VITE_AML_SUPABASE_URL` and `VITE_AML_SUPABASE_ANON_KEY` (see `web/.env.example`).
+- **Schedules.** GitHub starts scheduled workflows hours late on this repository (the hourly detection ran three
+  times in the first 18 hours of 2026-12-22 UTC). Supabase `pg_cron` therefore starts `detection.yml` every hour
+  and `sanctions_refresh.yml` daily at 03:00 UTC ([`ops/aml_schedules.sql`](../ops/aml_schedules.sql)), using a
+  fine-grained GitHub token (this repository, Actions read/write) kept in Supabase Vault as
+  `github_aml_dispatch_token`. The GitHub schedules stay as a backstop; both jobs are safe to repeat. When the
+  token expires, replace it with `vault.update_secret`. Failures show in `cron.job_run_details` and
+  `net._http_response` (204 or 200 means GitHub accepted the start).
 - **Hourly detection** runs only when the repository secrets `AML_SUPABASE_URL` and
   `AML_SUPABASE_SERVICE_ROLE_KEY` exist; otherwise the workflow skips with a notice. It screens queued
   batches (`scripts/run_screening.py`) before the detection sweep.
