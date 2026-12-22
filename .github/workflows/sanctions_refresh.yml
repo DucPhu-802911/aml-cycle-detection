@@ -23,6 +23,8 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref }}  # newest commit, also for a queued run
 
       - name: Set up Python 3.12
         uses: actions/setup-python@v5
@@ -91,6 +93,8 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref }}  # newest commit, also for a queued run
 
       - name: Download verified snapshot artifact
         uses: actions/download-artifact@v4
