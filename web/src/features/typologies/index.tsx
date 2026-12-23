@@ -47,6 +47,7 @@ import {
   Page,
   SnapshotNote,
   Stat,
+  UnpublishedNote,
 } from '@/components/shared'
 
 const TYPOLOGY_LABEL: Record<TypologyCode, string> = {
@@ -231,7 +232,7 @@ function Body({ d }: { d: TypologiesResponse }) {
 
 type Filter = 'ALL' | 'FAN_OUT' | 'PASS_THROUGH'
 
-function AlertTable({ alerts }: { alerts: TypologyAlertRow[] }) {
+export function AlertTable({ alerts }: { alerts: TypologyAlertRow[] }) {
   const [filter, setFilter] = useState<Filter>('ALL')
   const rows = alerts.filter((a) => filter === 'ALL' || a.typology === filter)
   const count = (t: Filter) => (t === 'ALL' ? alerts.length : alerts.filter((a) => a.typology === t).length)
@@ -270,7 +271,7 @@ function AlertTable({ alerts }: { alerts: TypologyAlertRow[] }) {
               <TableRow key={a.alert_id}>
                 <TableCell className='font-mono text-sm'>{a.alert_id}</TableCell>
                 <TableCell><Badge variant='secondary'>{TYPOLOGY_LABEL[a.typology] ?? a.typology}</Badge></TableCell>
-                <TableCell><AccountLink id={a.account} /></TableCell>
+                <TableCell><AccountLink id={a.account} published={a.account_published === true} /></TableCell>
                 <TableCell className='text-xs whitespace-nowrap tabular-nums' title={`${a.start_ts} → ${a.end_ts}`}>{a.day}</TableCell>
                 <TableCell className='text-end tabular-nums'>{a.in_peers} → {a.out_peers}</TableCell>
                 <TableCell className='text-end tabular-nums'>{fmtInt(a.tx_count)}</TableCell>
@@ -280,6 +281,7 @@ function AlertTable({ alerts }: { alerts: TypologyAlertRow[] }) {
             ))}
           </TableBody>
         </Table>
+        {rows.some((a) => !a.account_published) && <UnpublishedNote />}
       </CardContent>
     </Card>
   )

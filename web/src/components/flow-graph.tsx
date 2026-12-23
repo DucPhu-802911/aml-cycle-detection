@@ -6,6 +6,8 @@ export type GraphNode = {
   label: string
   sublabel?: string
   focus?: boolean
+  /** false: a click on this node does nothing */
+  clickable?: boolean
 }
 
 export type GraphEdge = {
@@ -196,8 +198,8 @@ export function FlowGraph({
           <g
             key={n.id}
             transform={`translate(${p.x},${p.y})`}
-            className={cn(onNodeClick && 'cursor-pointer')}
-            onClick={() => onNodeClick?.(n.id)}
+            className={cn(onNodeClick && n.clickable !== false && 'cursor-pointer')}
+            onClick={() => n.clickable !== false && onNodeClick?.(n.id)}
           >
             <circle
               r={R_NODE}

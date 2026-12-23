@@ -251,6 +251,11 @@ def account_detail(account: str, w: float) -> dict | None:
                   "laundering": int(e["laundering"] or 0),
                   "in_cycle": any(t in cycle_tx for t in e["tx_ids"])}
     nodes = sorted({n for k in net for n in k})
+    # Only accounts that appear in a cycle have a profile; counterparties outside that set must not be linked.
+    published = {r["account"] for r in db.query(
+        "SELECT account FROM accounts WHERE list_contains(?, account)", [nodes])}
+    for t in tx:
+        t["counterparty_published"] = (t["dst"] if t["direction"] == "out" else t["src"]) in published
     summary = {
         "transactions": len(tx), "cycles": len(cycles), "cycles_3hop": sum(c["hops"] == 3 for c in cycles),
         "max_risk": max((c[primary_col] for c in cycles), default=None),
@@ -260,7 +265,7 @@ def account_detail(account: str, w: float) -> dict | None:
         "laundering_transactions": sum(int(t["label"]) for t in tx),
     }
     return {"account": info[0], "summary": summary, "cycles": cycles, "transactions": tx[:500],
-            "network": {"nodes": [{"id": n, "focus": n == account} for n in nodes], "edges": list(net.values())},
+            "network": {"nodes": [{"id": n, "focus": n == account, "published": n in published} for n in nodes], "edges": list(net.values())},
             "cycle_ids": keys}
 
 
@@ -332,14 +337,16 @@ def typologies(typology: str | None = None, limit: int = 150) -> dict:
     if typology in ("FAN_OUT", "PASS_THROUGH"):
         alerts = db.query("""
             SELECT alert_id, typology, account, day, in_peers, out_peers, tx_count,
-                   amount_usd, start_ts, end_ts, laundering_tx, is_laundering, precision_tx
+                   amount_usd, start_ts, end_ts, laundering_tx, is_laundering, precision_tx,
+                   account IN (SELECT a.account FROM accounts a) AS account_published
             FROM typology_alerts WHERE typology = ?
             ORDER BY laundering_tx DESC, tx_count DESC, day LIMIT ?
         """, [typology, limit])
     else:
         alerts = db.query("""
             SELECT alert_id, typology, account, day, in_peers, out_peers, tx_count,
-                   amount_usd, start_ts, end_ts, laundering_tx, is_laundering, precision_tx
+                   amount_usd, start_ts, end_ts, laundering_tx, is_laundering, precision_tx,
+                   account IN (SELECT a.account FROM accounts a) AS account_published
             FROM typology_alerts
             ORDER BY laundering_tx DESC, tx_count DESC, day LIMIT ?
         """, [limit])

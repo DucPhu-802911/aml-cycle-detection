@@ -6,6 +6,7 @@ import {
   CheckCircle2,
   CircleDashed,
   Loader2,
+  SearchX,
 } from 'lucide-react'
 import { apiUrl } from '@/lib/api'
 import { cn } from '@/lib/utils'
@@ -188,7 +189,23 @@ export function Loading({ label = 'Loading…' }: { label?: string }) {
   )
 }
 
-export function ErrorBox({ error }: { error: unknown }) {
+export function ErrorBox({
+  error,
+  notFound = 'Nothing was found at this address.',
+}: {
+  error: unknown
+  /** What to say when the API answers 404: the item does not exist, so waiting will not help. */
+  notFound?: ReactNode
+}) {
+  if ((error as { status?: number } | null)?.status === 404) {
+    return (
+      <div className='rounded-md border border-dashed p-6 text-sm text-muted-foreground'>
+        <SearchX className='mb-2 size-4' />
+        <span className='font-medium text-foreground'>Not found.</span>{' '}
+        {notFound}
+      </div>
+    )
+  }
   return (
     <div className='rounded-md border border-dashed p-6 text-sm text-muted-foreground'>
       <AlertTriangle className='mb-2 size-4 text-status-critical' />
@@ -258,8 +275,26 @@ export function CycleLink({ id }: { id: string }) {
   )
 }
 
-export function AccountLink({ id, short }: { id: string; short?: boolean }) {
+export function AccountLink({
+  id,
+  short,
+  published = true,
+}: {
+  id: string
+  short?: boolean
+  /** false: the account has no profile page, so it is shown as text instead of a dead link */
+  published?: boolean
+}) {
   const i = id.indexOf('_')
+  if (!published)
+    return (
+      <span
+        className='font-mono text-xs text-muted-foreground'
+        title={`${id} · profile not published`}
+      >
+        {short ? id.slice(i + 1) : id}
+      </span>
+    )
   return (
     <Link
       to='/accounts/$accountId'
@@ -269,6 +304,16 @@ export function AccountLink({ id, short }: { id: string; short?: boolean }) {
     >
       {short ? id.slice(i + 1) : id}
     </Link>
+  )
+}
+
+/** Explains the unlinked accounts next to a table that uses <AccountLink published>. */
+export function UnpublishedNote() {
+  return (
+    <p className='mt-2 text-xs text-muted-foreground'>
+      Accounts without a link: profile not published (only accounts that appear
+      in a round trip have one).
+    </p>
   )
 }
 
