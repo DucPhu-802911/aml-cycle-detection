@@ -62,14 +62,15 @@ Concurrency and failures: two workers never hold the same batch (locked rows are
 lease is not claimable). A worker that dies leaves a lease that expires; the next run takes the batch over
 (`attempts` counts claims). If a stale worker still commits, the first commit wins and the late one reports
 the recorded screening (`aml_screen_commit` is idempotent per batch). A failed batch records `last_error`
-and keeps its lease until it expires, so it is retried by a later run, not in a loop; the screening step's
+and keeps its lease until it expires, so it is retried by a later run, not in a loop (hourly, then once a day after
+5 attempts; it is never dropped); the screening step's
 failure does not skip detection but fails the workflow at the end.
 
 ## 2. Components
 
 | Part | Code | Notes |
 |---|---|---|
-| Schema and RPCs | `supabase/migrations/20261221_aml_core.sql` … `20261229_aml_evidence_checks.sql` | Nine migrations; `supabase/schema.sql` is their concatenation (checked by a parity test). |
+| Schema and RPCs | `supabase/migrations/20261221_aml_core.sql` … `20270101_aml_job_health.sql` | Thirteen migrations; `supabase/schema.sql` is their concatenation (checked by a parity test). |
 | Ingest API | `api/aml_service/ingest.py`, `routes.py` | API-key auth (prefix + SHA-256, never the key itself), JSON and CSV. |
 | Screening | `api/aml_service/screening.py`, `aml_sanctions/` | Committed snapshot (20,643 entries), threshold 0.93 from `config/sanctions.yml`. |
 | Background screening | `api/aml_service/screening_worker.py`, `scripts/run_screening.py` | Large batches queued by the ingest; run hourly before detection. |
@@ -87,7 +88,7 @@ failure does not skip detection but fails the workflow at the end.
   the request body. Cross-tenant reads return 404, non-members 403.
 - **Four-eyes:** a case closes only through `aml_case_review` by a reviewer or admin who is not the proposer.
   The database enforces it; the web UI only mirrors the rule and fails closed.
-- **Audit:** `case_events` and `aml_detection_runs` are append-only (UPDATE, DELETE and
+- **Audit:** `case_events`, `aml_alert_events` and `aml_detection_runs` are append-only (UPDATE, DELETE and
   TRUNCATE raise); `batch_screenings` records which list versions screened each batch. Assign, notes,
   propose and review on an existing case carry `expected_revision`; a stale one is a 409.
 - **Errors:** database errors are tagged (`[AML_VALIDATION]` 422, `[AML_CONFLICT]` 409, `[AML_FORBIDDEN]` 403,
@@ -120,6 +121,7 @@ failure does not skip detection but fails the workflow at the end.
 | POST | `/transactions` | `X-API-Key` (or `Authorization: Bearer <key>`) + `Idempotency-Key` | Ingest up to 5,000 JSON rows; body ≤ 5 MiB = 5,242,880 bytes (413); 60 requests / 60 s per key in each API process, counted in memory (429 with `Retry-After`) |
 | POST | `/transactions/csv` | same | Same rules, CSV body |
 | GET | `/batches/{batch_id}/screening` | `X-API-Key` | The batch's sanctions screening: recorded result, or `pending` while a large batch is queued |
+| GET | `/health/jobs` | none | Whether the scheduled jobs start: `ok`, `warning` (200) or `failing` (503), with the reasons; no tenant data |
 | GET | `/me` | Bearer | The caller's tenant memberships and roles |
 | GET | `/tenants/{tenant_id}/alerts` | Bearer (member) | Keyset-paged alerts, status filter |
 | GET / POST | `/tenants/{tenant_id}/cases` | Bearer (member) | List cases; open a case from alerts |
@@ -130,7 +132,7 @@ failure does not skip detection but fails the workflow at the end.
 
 ## 6. Operations
 
-- **Supabase project:** `aml-monitoring`. All nine migrations are applied (the last on 2026-12-23) with the
+- **Supabase project:** `aml-monitoring`. The first nine migrations (up to `20261229`) are applied (the last on 2026-12-23) with the
   Supabase CLI; the source of the 37 live `aml_*` functions was compared with the repository and matches. This
   is not verifiable from the repository; re-check after any new migration.
 - **API on Render** needs `AML_SUPABASE_URL`, `AML_SUPABASE_SERVICE_ROLE_KEY` and `AML_SUPABASE_ANON_KEY`;
@@ -140,8 +142,19 @@ failure does not skip detection but fails the workflow at the end.
   and `sanctions_refresh.yml` daily at 03:00 UTC ([`ops/aml_schedules.sql`](../ops/aml_schedules.sql)), using a
   fine-grained GitHub token (this repository, Actions read/write) kept in Supabase Vault as
   `github_aml_dispatch_token`. The GitHub schedules stay as a backstop; both jobs are safe to repeat. When the
-  token expires, replace it with `vault.update_secret`. Failures show in `cron.job_run_details` and
-  `net._http_response` (204 or 200 means GitHub accepted the start).
+  token expires, replace it with `vault.update_secret`.
+- **Job health.** `pg_net` is asynchronous, so `cron.job_run_details` says "succeeded" even when GitHub refuses the
+  start. Every request is therefore recorded in `aml_workflow_dispatches`, and the job `aml-dispatch-check` (every
+  15 minutes) copies GitHub's answer there. `GET /api/v1/health/jobs` and the last step of the hourly workflow
+  (`scripts/check_job_health.py`, which turns the run red so GitHub notifies the owner) report a refused or missing
+  answer, a schedule that stopped, batches that failed screening 5 times, and, when GitHub sends it, a token expiry
+  less than 14 days away. After the token expires, the workflow still runs from GitHub's own, late schedule.
+- **Retention.** `aml-dispatch-check` deletes `cron.job_run_details` after 30 days and dispatch records after 90.
+  `aml_detection_runs`, `aml_alert_events` and `case_events` are audit records and are never deleted (about 8,800
+  small detection-run rows per tenant and year).
+- **Migrations `20261230` to `20270101`** must be applied before the code that needs them is deployed or merged (the
+  hourly workflow runs from `main`): detection calls `aml_late_transaction_days` and `aml_read_job_health`. Then
+  re-run `ops/aml_schedules.sql`.
 - **Hourly detection** runs only when the repository secrets `AML_SUPABASE_URL` and
   `AML_SUPABASE_SERVICE_ROLE_KEY` exist; otherwise the workflow skips with a notice. It screens queued
   batches (`scripts/run_screening.py`) before the detection sweep.
