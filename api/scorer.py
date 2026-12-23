@@ -18,6 +18,7 @@ import json
 import math
 import os
 from pathlib import Path
+import re
 import threading
 import time
 from typing import Any
@@ -26,7 +27,7 @@ from zoneinfo import ZoneInfo
 from fastapi import HTTPException
 
 from pipeline.config import FX_TO_USD, SUPPORTED_CURRENCIES
-from pipeline.tx_features import compute_features_from_rows
+from pipeline.tx_features import PAYMENT_FORMATS, compute_features_from_rows
 from pipeline.tx_scoring import LightGBMNumpyModel, risk_band_from_score
 
 MAX_UPLOAD_BYTES = 5 * 1024 * 1024  # 5 MB
@@ -34,6 +35,7 @@ MAX_ROWS = 20_000
 MAX_ERRORS_REPORTED = 100
 MAX_STR_LEN = 128
 MAX_AMOUNT = 1e15
+_SURROGATE_RE = re.compile("[\ud800-\udfff]")  # json.loads joins valid pairs: any left over is unpaired
 
 _TS_FORMATS = (
     "%Y-%m-%d %H:%M:%S.%f",
@@ -169,7 +171,7 @@ def _parse_timestamp(raw: Any) -> datetime | None:
         if dt.tzinfo is not None:
             dt = dt.astimezone(timezone.utc).replace(tzinfo=None)
         return dt
-    except ValueError:
+    except (ValueError, OverflowError):  # OverflowError: the UTC offset moves it outside years 1-9999
         return None
 
 
@@ -181,7 +183,7 @@ def _parse_pos_float(raw: Any) -> float | None:
         return None
     try:
         v = float(s)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):  # OverflowError: a JSON integer beyond the double range
         return None
     if not math.isfinite(v) or v <= 0.0 or v > MAX_AMOUNT:
         return None
@@ -204,9 +206,12 @@ def _clean_str(raw: Any) -> tuple[str | None, str | None]:
         return None, "required field is empty"
     if len(s) > MAX_STR_LEN:
         return None, f"exceeds max length ({MAX_STR_LEN})"
+    if _SURROGATE_RE.search(s):
+        return None, "must not contain an unpaired surrogate"
     return s, None
 
 
+_FORMAT_BY_LOWER = {f.lower(): f for f in PAYMENT_FORMATS}
 _SUPPORTED_CURRENCIES_MSG = ", ".join(SUPPORTED_CURRENCIES)
 
 
@@ -218,6 +223,18 @@ def _validate_currency(raw: Any) -> tuple[str | None, str | None]:
     if cur not in FX_TO_USD:
         return None, f"unsupported currency {cur!r}; supported currencies: {_SUPPORTED_CURRENCIES_MSG}"
     return cur, None
+
+
+def _validate_format(raw: Any) -> tuple[str | None, str | None]:
+    """The canonical payment format; the model has no category for any other, so it is never scored as "other"."""
+    fmt, err = _clean_str(raw)
+    if err:
+        return None, err
+    assert fmt is not None
+    canonical = _FORMAT_BY_LOWER.get(fmt.lower())
+    if canonical is None:
+        return None, f"unsupported payment format {fmt!r}; supported formats: {', '.join(PAYMENT_FORMATS)}"
+    return canonical, None
 
 
 def _normalize_bank_account(bank: str, acc: str) -> str:
@@ -280,7 +297,9 @@ def parse_json_bytes(raw_bytes: bytes) -> tuple[list[dict[str, Any]], list[dict[
     """Parse JSON body as either [...] or {'transactions': [...], 'history': [...]}."""
     try:
         body = json.loads(raw_bytes.decode("utf-8"))
-    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+    except RecursionError as exc:
+        raise HTTPException(status_code=400, detail="Invalid JSON payload: nested too deeply.") from exc
+    except ValueError as exc:  # not UTF-8, not JSON, or an integer over Python's digit limit
         raise HTTPException(status_code=400, detail=f"Invalid JSON payload: {exc}") from exc
 
     if isinstance(body, list):
@@ -398,9 +417,14 @@ def validate_and_prepare(
                 add_err(idx, section, "payment_currency", err)
                 row_ok = False
 
-            fmt, err = _clean_str(r.get("payment_format"))
+            fmt, err = _validate_format(r.get("payment_format"))
             if err:
                 add_err(idx, section, "payment_format", err)
+                row_ok = False
+
+            tx_id_raw = r.get("tx_id")
+            if isinstance(tx_id_raw, str) and _SURROGATE_RE.search(tx_id_raw):
+                add_err(idx, section, "tx_id", "must not contain an unpaired surrogate")
                 row_ok = False
 
             raw_recv = r.get("amount_received")
@@ -450,7 +474,6 @@ def validate_and_prepare(
             if is_hist:
                 hist_count += 1
             else:
-                tx_id_raw = r.get("tx_id")
                 tx_id = str(tx_id_raw).strip()[:MAX_STR_LEN] if tx_id_raw not in (None, "") else None
                 target_meta.append({
                     "internal_row_id": row_id,

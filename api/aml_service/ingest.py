@@ -111,6 +111,8 @@ def parse_json_payload(raw: bytes) -> list[dict[str, Any]]:
         data = json.loads(raw.decode("utf-8"), parse_float=Decimal, parse_constant=_reject_constant)
     except (UnicodeDecodeError, ValueError) as exc:  # JSONDecodeError, and int strings over the digit limit
         raise IngestError(422, f"Body is not valid UTF-8 JSON: {exc}") from exc
+    except RecursionError as exc:
+        raise IngestError(422, "Body is not valid JSON: nested too deeply.") from exc
     if isinstance(data, dict):
         data = data.get("transactions")
     if not isinstance(data, list) or not all(isinstance(r, dict) for r in data):

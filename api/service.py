@@ -103,7 +103,7 @@ def sensitivity() -> list[dict]:
 
 SORTS = {
     "risk_score_pit", "risk_score_batch", "start_ts", "end_ts", "duration_h",
-    "amount_out", "amount_usd", "hops", "account_cycles_pit", "account_cycles_batch", "max_gap_h",
+    "amount_usd", "hops", "account_cycles_pit", "account_cycles_batch", "max_gap_h",
 }
 
 
@@ -118,8 +118,8 @@ def _cycle_filters(f: dict) -> tuple[str, list]:
         where.append("list_contains(payment_formats, ?)"); params.append(f["payment_format"])
     if f.get("currency"):
         where.append("currency_out = ?"); params.append(f["currency"])
-    if f.get("min_amount") is not None:
-        where.append("amount_out >= ?"); params.append(float(f["min_amount"]))
+    if f.get("min_amount_usd") is not None:  # amounts are in 15 currencies: only their USD value compares
+        where.append("amount_usd >= ?"); params.append(float(f["min_amount_usd"]))
     if f.get("day"):
         where.append("start_day = ?"); params.append(f["day"])
     if f.get("laundering") in ("true", "false"):
@@ -133,8 +133,6 @@ def _cycle_filters(f: dict) -> tuple[str, list]:
 def list_cycles(f: dict, page: int, page_size: int, sort: str, order: str) -> dict:
     where, params = _cycle_filters(f)
     default_sort = score_column(DEFAULT_SCORE_MODE)
-    if sort == "risk_score":
-        sort = default_sort
     sort = sort if sort in SORTS else default_sort
     order = "ASC" if order == "asc" else "DESC"
     total = db.scalar(f"SELECT count(*) FROM cycles WHERE {where}", params)

@@ -16,7 +16,7 @@ import {
   usePagedApi,
 } from '@/lib/api'
 import { getAccountCycles, getRiskScore } from '@/lib/risk'
-import { currencyShort, fmtAmount, fmtHours, fmtInt } from '@/lib/format'
+import { currencyShort, fmtAmount, fmtHours, fmtInt, fmtUsd } from '@/lib/format'
 import { cn } from '@/lib/utils'
 import { useAppStore } from '@/stores/app-store'
 import { Badge } from '@/components/ui/badge'
@@ -81,7 +81,7 @@ export function Cycles() {
     min_score: v(minScore),
     payment_format: v(format),
     currency: v(currency),
-    min_amount: amt || undefined,
+    min_amount_usd: Number(amt) > 0 ? amt : undefined,
     day: v(day),
     laundering: v(labelF),
     q: q || undefined,
@@ -132,7 +132,7 @@ export function Cycles() {
             <Filter value={day} onChange={set(setDay)} label='Start day' options={(facets?.days ?? []).map((c) => [c, c])} />
             <Filter value={labelF} onChange={set(setLabelF)} label='Ground truth' options={[['true', 'Laundering'], ['false', 'Normal']]} />
             <Input
-              placeholder='Min amount out'
+              placeholder='Min amount (USD)'
               type='number'
               value={minAmount}
               onChange={(e) => { setMinAmount(e.target.value); setPage(1) }}
@@ -168,7 +168,7 @@ export function Cycles() {
                     <TableHead>Path (account · bank)</TableHead>
                     <SortHead col='start_ts' label='Start' {...{ sort, order, toggleSort }} />
                     <SortHead col='duration_h' label='Duration' {...{ sort, order, toggleSort }} />
-                    <SortHead col='amount_out' label='Amount out' {...{ sort, order, toggleSort }} />
+                    <SortHead col='amount_usd' label='Amount out (by USD)' {...{ sort, order, toggleSort }} />
                     <TableHead>Returned</TableHead>
                     <TableHead>Format</TableHead>
                     <SortHead col='account_cycles_pit' label='Acct cycles (7d)' {...{ sort, order, toggleSort }} />
@@ -200,7 +200,12 @@ export function Cycles() {
                       </TableCell>
                       <TableCell className='text-xs whitespace-nowrap tabular-nums'>{r.start_ts}</TableCell>
                       <TableCell className='tabular-nums'>{fmtHours(r.duration_h)}</TableCell>
-                      <TableCell className='text-end whitespace-nowrap tabular-nums'>{fmtAmount(r.amount_out, r.currency_out)}</TableCell>
+                      <TableCell className='text-end whitespace-nowrap tabular-nums'>
+                        {fmtAmount(r.amount_out, r.currency_out)}
+                        {r.amount_usd !== undefined && r.currency_out !== 'US Dollar' && (
+                          <div className='text-xs text-muted-foreground'>≈ {fmtUsd(r.amount_usd)}</div>
+                        )}
+                      </TableCell>
                       <TableCell className='tabular-nums'>
                         {r.return_ratio === null ? (
                           <span className='text-xs text-muted-foreground'>{currencyShort(r.currency_back)}</span>

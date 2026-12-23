@@ -7,6 +7,7 @@ import io
 import os
 from contextlib import asynccontextmanager
 from datetime import date, datetime
+from typing import Literal
 
 from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
@@ -40,6 +41,9 @@ app.add_middleware(
     allow_methods=["GET", "POST", "OPTIONS"], allow_headers=["*"],
 )
 
+# service.SORTS; Literal makes an unknown value a 422 and documents the choices in OpenAPI.
+CycleSort = Literal["risk_score_pit", "risk_score_batch", "start_ts", "end_ts", "duration_h", "amount_usd", "hops",
+                    "account_cycles_pit", "account_cycles_batch", "max_gap_h"]
 Window = Query(24, ge=1, le=72, description="Max hours between two consecutive steps")
 
 
@@ -58,30 +62,32 @@ def sensitivity():
     return service.sensitivity()
 
 
-def _filters(window, hops, min_score, score_mode, payment_format, currency, min_amount, day, laundering, q):
+def _filters(window, hops, min_score, score_mode, payment_format, currency, min_amount_usd, day, laundering, q):
     return {"window": window, "hops": hops, "min_score": min_score, "score_mode": score_mode,
-            "payment_format": payment_format, "currency": currency, "min_amount": min_amount,
+            "payment_format": payment_format, "currency": currency, "min_amount_usd": min_amount_usd,
             "day": day, "laundering": laundering, "q": q}
 
 
 @app.get("/api/cycles")
 def cycles(window: float = Window, hops: int | None = Query(None, ge=2, le=3),
-           min_score: int | None = None, score_mode: str = Query("pit", pattern="^(pit|batch)$"),
+           min_score: int | None = Query(None, ge=0, le=100), score_mode: str = Query("pit", pattern="^(pit|batch)$"),
            payment_format: str | None = None, currency: str | None = None,
-           min_amount: float | None = None, day: str | None = None, laundering: str | None = None,
-           q: str | None = None, page: int = Query(1, ge=1), page_size: int = Query(20, ge=1, le=200),
-           sort: str = "risk_score_pit", order: str = "desc"):
-    f = _filters(window, hops, min_score, score_mode, payment_format, currency, min_amount, day, laundering, q)
+           min_amount_usd: float | None = Query(None, ge=0), day: date | None = None,
+           laundering: Literal["true", "false"] | None = None,
+           q: str | None = None, page: int = Query(1, ge=1, le=1_000_000), page_size: int = Query(20, ge=1, le=200),
+           sort: CycleSort = "risk_score_pit", order: Literal["asc", "desc"] = "desc"):
+    f = _filters(window, hops, min_score, score_mode, payment_format, currency, min_amount_usd, day, laundering, q)
     return service.list_cycles(f, page, page_size, sort, order)
 
 
 @app.get("/api/cycles/export.csv")
 def cycles_csv(window: float = Window, hops: int | None = Query(None, ge=2, le=3),
-               min_score: int | None = None, score_mode: str = Query("pit", pattern="^(pit|batch)$"),
+               min_score: int | None = Query(None, ge=0, le=100), score_mode: str = Query("pit", pattern="^(pit|batch)$"),
                payment_format: str | None = None, currency: str | None = None,
-               min_amount: float | None = None, day: str | None = None, laundering: str | None = None,
-               q: str | None = None, sort: str = "risk_score_pit", order: str = "desc"):
-    f = _filters(window, hops, min_score, score_mode, payment_format, currency, min_amount, day, laundering, q)
+               min_amount_usd: float | None = Query(None, ge=0), day: date | None = None,
+               laundering: Literal["true", "false"] | None = None,
+               q: str | None = None, sort: CycleSort = "risk_score_pit", order: Literal["asc", "desc"] = "desc"):
+    f = _filters(window, hops, min_score, score_mode, payment_format, currency, min_amount_usd, day, laundering, q)
     data = service.list_cycles(f, 1, 100_000, sort, order)["rows"]
     buf = io.StringIO()
     if data:
@@ -140,7 +146,7 @@ def patterns():
 
 
 @app.get("/api/typologies")
-def typologies(typology: str | None = None, limit: int = Query(150, ge=1, le=500)):
+def typologies(typology: Literal["FAN_OUT", "PASS_THROUGH"] | None = None, limit: int = Query(150, ge=1, le=500)):
     return service.typologies(typology, limit)
 
 

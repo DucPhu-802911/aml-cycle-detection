@@ -565,3 +565,29 @@ def test_score_accepts_vnd_and_converts_using_shared_fx_rate(monkeypatch):
             "TX-1003": 0.008091,
             "TX-1004": 9e-06,
         }
+
+
+_ROW = ('{"timestamp":"%s","from_bank":"010","from_account":"%s","to_bank":"020","to_account":"B1","tx_id":"%s",'
+        '"amount_paid":%s,"payment_currency":"US Dollar","payment_format":"%s"}')
+
+
+@pytest.mark.parametrize("body, status", [
+    ("[" * 100_000, 400),
+    ("[" + _ROW % ("2022-09-09 10:00", "A1", "T", "1" + "0" * 5000, "ACH") + "]", 400),  # over Python's int digit limit
+    ("[" + _ROW % ("2022-09-09 10:00", "A1", "T", "1" + "0" * 400, "ACH") + "]", 422),  # an int beyond any double
+    ("[" + _ROW % ("2022-09-09 10:00", "A1", "T", "1" + "0" * 39, "ACH") + "]", 422),  # beyond INT128
+    ("[" + _ROW % ("2022-09-09 10:00", "\\ud800", "T", "5", "ACH") + "]", 422),
+    ("[" + _ROW % ("2022-09-09 10:00", "A1", "\\ud800", "5", "ACH") + "]", 422),
+    ("[" + _ROW % ("0001-01-01T00:00:00+10:00", "A1", "T", "5", "ACH") + "]", 422),
+    ("[" + _ROW % ("2022-09-09 10:00", "A1", "T", "5", "Banana") + "]", 422),
+])
+def test_bad_input_is_a_client_error_never_a_500(score_client, body, status):
+    client, _ = score_client
+    r = client.post("/api/score", content=body, headers={"Content-Type": "application/json"})
+    assert r.status_code == status and r.json()["detail"]
+
+
+def test_payment_format_is_case_insensitive(score_client):
+    client, _ = score_client
+    a, b = (client.post("/api/score", json=[_sample_tx(fmt=f)]).json()["results"][0] for f in ("ACH", "ach"))
+    assert a == b and b["payment_format"] == "ACH"
