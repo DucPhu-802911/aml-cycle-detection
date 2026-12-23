@@ -93,6 +93,17 @@ describe('session cache rules', () => {
     expect(monitoringKeys(qc)).toHaveLength(4)
   })
 
+  it('a reload keeps the tenant choice: the idle query without a user is not another user', () => {
+    const qc = new QueryClient()
+    const storage = memoryStorage()
+    storage.setItem(USER_STORAGE_KEY, 'u1')
+    storage.setItem(TENANT_STORAGE_KEY, 'tB')
+    // Before the session is known the page mounts its `me` query for user null (disabled, no data).
+    qc.getQueryCache().build(qc, { queryKey: meQueryKey(null) })
+    expect(applySessionUser(qc, storage, 'u1')).toBe(false)
+    expect(storage.getItem(TENANT_STORAGE_KEY)).toBe('tB')
+  })
+
   it('sign-out cleans up locally even when the network sign-out fails, without rejecting', async () => {
     const qc = new QueryClient()
     const storage = memoryStorage()

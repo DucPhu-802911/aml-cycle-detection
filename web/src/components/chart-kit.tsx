@@ -23,6 +23,7 @@ type TooltipProps = {
   rows: Row[]
   pct?: boolean
   labelPrefix?: string
+  labelSuffix?: string
   format?: (key: string, v: number) => string
 }
 
@@ -34,6 +35,7 @@ export function ChartTooltip({
   rows,
   pct,
   labelPrefix = '',
+  labelSuffix = '',
   format,
 }: TooltipProps) {
   if (!active || !payload?.length) return null
@@ -43,6 +45,7 @@ export function ChartTooltip({
       <div className='mb-1 font-semibold'>
         {labelPrefix}
         {label}
+        {labelSuffix}
       </div>
       {rows.map(([k, l, c]) =>
         p[k] === undefined ? null : (

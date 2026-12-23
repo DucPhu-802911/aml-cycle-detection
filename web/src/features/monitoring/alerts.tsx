@@ -20,7 +20,6 @@ import {
   shouldRetryMonitoringQuery,
 } from '@/lib/monitoring-api'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
-import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Checkbox } from '@/components/ui/checkbox'
@@ -44,12 +43,13 @@ import {
 } from '@/components/ui/table'
 import { Loading } from '@/components/shared'
 import {
+  AlertReasons,
   AlertStatusBadge,
   SeverityBadge,
   SourceBadge,
 } from './components/badges'
 import { MonitoringShell } from './components/monitoring-shell'
-import { formatReason, formatScore, formatUtcTimestamp } from './format'
+import { formatScore, formatUtcTimestamp } from './format'
 import { useMonitoring } from './use-monitoring'
 
 type StatusFilter = MonitoringAlertStatus | 'all'
@@ -354,7 +354,6 @@ function AlertsBody() {
                     {alerts.map((a) => {
                       const selectable = a.status === 'open'
                       const checked = selectable && selectedIds.has(a.id)
-                      const reasons = Array.isArray(a.reasons) ? a.reasons : []
                       return (
                         <TableRow
                           key={a.id}
@@ -385,30 +384,8 @@ function AlertsBody() {
                           <TableCell className='text-xs whitespace-nowrap text-muted-foreground tabular-nums'>
                             {formatUtcTimestamp(a.as_of)}
                           </TableCell>
-                          <TableCell className='max-w-sm'>
-                            {reasons.length > 0 ? (
-                              <div className='flex flex-wrap gap-1'>
-                                {reasons.slice(0, 4).map((r, idx) => (
-                                  <Badge
-                                    key={idx}
-                                    variant='secondary'
-                                    className='max-w-60 truncate text-[11px] font-normal'
-                                    title={formatReason(r)}
-                                  >
-                                    {formatReason(r)}
-                                  </Badge>
-                                ))}
-                                {reasons.length > 4 && (
-                                  <span className='text-[11px] text-muted-foreground'>
-                                    +{reasons.length - 4} more
-                                  </span>
-                                )}
-                              </div>
-                            ) : (
-                              <span className='text-xs text-muted-foreground'>
-                                –
-                              </span>
-                            )}
+                          <TableCell>
+                            <AlertReasons alert={a} max={4} />
                           </TableCell>
                           <TableCell>
                             <AlertStatusBadge status={a.status} />

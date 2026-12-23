@@ -7,12 +7,16 @@ import {
   createRouter,
 } from '@tanstack/react-router'
 import { cleanup, render, screen } from '@testing-library/react'
-import { afterEach, describe, expect, it } from 'vitest'
+import userEvent from '@testing-library/user-event'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { type TypologyAlertRow } from '@/lib/api'
 import { AlertTable } from '@/features/typologies'
 import { ErrorBox } from './shared'
 
-afterEach(cleanup)
+afterEach(() => {
+  cleanup()
+  vi.unstubAllGlobals()
+})
 
 async function renderInRouter(ui: ReactNode) {
   const router = createRouter({
@@ -55,5 +59,33 @@ describe('typology alert accounts', () => {
     expect(screen.getAllByRole('link').map((a) => a.textContent)).toEqual(['1_A'])
     expect(screen.getByTitle('2_B · profile not published')).toBeTruthy()
     expect(document.body.textContent).toMatch(/profile not published/)
+  })
+})
+
+describe('typology alert list', () => {
+  const answer = (body: object) => vi.fn(() => Promise.resolve(new Response(JSON.stringify(body))))
+  const totals = { FAN_OUT: 3, PASS_THROUGH: 1 }
+
+  it('says how many alerts exist and loads the rest', async () => {
+    const fetchMock = answer({ offset: 1, alerts: [alert('2_B', true), alert('3_C', true)] })
+    vi.stubGlobal('fetch', fetchMock)
+    await renderInRouter(<AlertTable alerts={[alert('1_A', true)]} totals={totals} />)
+    expect(document.body.textContent).toContain('showing 1 of 4')
+    await userEvent.click(screen.getByRole('button', { name: /^Fan-out/ }))
+    expect(document.body.textContent).toContain('showing 1 of 3')
+    await userEvent.click(screen.getByRole('button', { name: 'Show 2 more' }))
+    expect(String((fetchMock.mock.calls as unknown[][])[0][0])).toContain(
+      '/api/typologies?typology=FAN_OUT&limit=150&offset=1'
+    )
+    expect(document.body.textContent).toContain('showing 3 of 3')
+    expect(screen.queryByRole('button', { name: /more$/ })).toBeNull()
+  })
+
+  it('does not repeat rows when an older API ignores the offset', async () => {
+    vi.stubGlobal('fetch', answer({ alerts: [alert('1_A', true)] }))
+    await renderInRouter(<AlertTable alerts={[alert('1_A', true)]} totals={totals} />)
+    await userEvent.click(screen.getByRole('button', { name: 'Show 3 more' }))
+    expect(screen.getByRole('alert').textContent).toMatch(/could not be loaded/)
+    expect(screen.getAllByRole('link')).toHaveLength(1)
   })
 })

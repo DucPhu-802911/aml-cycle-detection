@@ -1,4 +1,4 @@
-import { useQuery, keepPreviousData } from '@tanstack/react-query'
+import { useQuery } from '@tanstack/react-query'
 
 /**
  * Base URL of the FastAPI service. Empty in dev (Vite proxies /api).
@@ -71,6 +71,24 @@ export function apiUrl(path: string) {
   return `${API_URL}${path}`
 }
 
+/** GET a path of the API as JSON (for lists that load more pages). */
+export const fetchApi = <T>(path: string) => getJson<T>(apiUrl(path))
+
+/** An answer that waiting cannot change (404, 422): neither retried nor polled. */
+function isFinal(e: Error | null) {
+  const s = (e as { status?: number } | null)?.status
+  return s !== undefined && s >= 400 && s < 500 && s !== 408 && s !== 429
+}
+
+/** Retries cover a server that wakes up; once they fail, the page asks again until the API is back. */
+export const livePolicy = {
+  staleTime: 5 * 60_000,
+  retry: (n: number, e: Error) => !isFinal(e) && n < 4,
+  retryDelay: 4000,
+  refetchInterval: (q: { state: { status: string; error: Error | null } }) =>
+    q.state.status === 'error' && !isFinal(q.state.error) ? 10_000 : false,
+} as const
+
 export function useApi<T>(path: string | null) {
   const snap = path ? SNAPSHOTS[path] : undefined
   const snapshot = useQuery<T>({
@@ -84,14 +102,14 @@ export function useApi<T>(path: string | null) {
     queryKey: ['api', path],
     queryFn: () => getJson<T>(apiUrl(path!)),
     enabled: !!path,
-    staleTime: 5 * 60_000,
-    retry: (n, e) => (e as { status?: number }).status !== 404 && n < 4,
-    retryDelay: 4000,
+    ...livePolicy,
     // keep the previous result while a slider changes; else fall back to the static snapshot
     placeholderData: ((prev: T | undefined) => prev ?? snapshot.data) as never,
   })
-  const usingSnapshot = !!snap && live.isPlaceholderData && !!snapshot.data
-  return { ...live, usingSnapshot }
+  // The snapshot also stays while the API answers with errors.
+  const usingSnapshot =
+    !!snapshot.data && (live.isPlaceholderData || live.data === undefined)
+  return { ...live, data: live.data ?? snapshot.data, usingSnapshot }
 }
 
 export function usePagedApi<T>(path: string) {
@@ -103,15 +121,21 @@ export function usePagedApi<T>(path: string) {
     staleTime: Infinity,
     retry: false,
   })
-  return useQuery<T, Error, T>({
+  const live = useQuery<T, Error, T>({
     queryKey: ['api', path],
     queryFn: () => getJson<T>(apiUrl(path)),
-    staleTime: 5 * 60_000,
-    retry: 4,
-    retryDelay: 4000,
-    placeholderData: ((prev: T | undefined) =>
-      (snap ? snapshot.data : undefined) ?? keepPreviousData(prev)) as never,
+    ...livePolicy,
+    placeholderData: ((prev: T | undefined) => snapshot.data ?? prev) as never,
   })
+  const usingSnapshot =
+    !!snapshot.data && (live.isPlaceholderData || live.data === undefined)
+  return {
+    ...live,
+    data: live.data ?? snapshot.data,
+    usingSnapshot,
+    /** `data` still answers the previous path: its rows and total must not be shown as this one's. */
+    isPrevious: live.isPlaceholderData && !usingSnapshot,
+  }
 }
 
 /* ---------- API types ---------- */
@@ -171,6 +195,8 @@ export type Overview = {
     batch_p200: number
     pit_p200: number
     random_base: number
+    /** cases the precision covers: 200, or all of them when there are fewer (older API: absent) */
+    top_k?: number
     usd_flagged: number
     usd_laundering: number
   }
@@ -215,7 +241,10 @@ export type TypologyAlertRow = {
 
 export type TypologiesResponse = {
   summary: TypologySummaryRow[]
+  /** one page of alerts; `alerts` of each summary row is the full count */
   alerts: TypologyAlertRow[]
+  /** absent: an older API that cannot page */
+  offset?: number
   params: {
     fan_out_min_peers: number
     pass_through_min_in: number
@@ -308,6 +337,8 @@ export type AccountBrief = {
   max_risk: number | null
   max_risk_pit?: number | null
   max_risk_batch?: number | null
+  /** search only: accounts that match in all (older API: absent) */
+  total_matches?: number
 }
 
 export type NetEdge = {
@@ -389,8 +420,11 @@ export type SimPoolRow = {
   ach: number
   h3: number
   fast: number
+  /** first transfer of the case; cases share transfers, so do not add this up */
   usd: number
   laund: number
+  /** labelled transactions of the case, as positions in `sim_tx_usd` */
+  tx?: number[]
 }
 
 export type Alerts = {
@@ -407,6 +441,7 @@ export type Alerts = {
   bands: ScoreBand[]
   bands_pit?: ScoreBand[]
   sim_pool?: SimPoolRow[]
+  sim_tx_usd?: number[]
   scoring: { key?: string; rule: string; points: number }[]
 }
 

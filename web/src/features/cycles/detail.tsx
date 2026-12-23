@@ -11,6 +11,7 @@ import {
   shortAccount,
   splitAccount,
 } from '@/lib/format'
+import { useLastSearch } from '@/lib/list-search'
 import { cn } from '@/lib/utils'
 import { useAppStore } from '@/stores/app-store'
 import { Badge } from '@/components/ui/badge'
@@ -41,17 +42,19 @@ import {
   Loading,
   Page,
   RiskBadge,
+  SnapshotNote,
   Stat,
 } from '@/components/shared'
 
 export function CycleDetail({ cycleId }: { cycleId: string }) {
+  const list = useLastSearch((s) => s.cycles)
   const q = useApi<Detail>(`/api/cycles/${cycleId}`)
   return (
     <Page
       title={
         <span className='flex items-center gap-3'>
           <Button variant='ghost' size='icon' asChild>
-            <Link to='/cycles' aria-label='Back to cycles'>
+            <Link to='/cycles' search={list} aria-label='Back to cycles'>
               <ArrowLeft className='size-5' />
             </Link>
           </Button>
@@ -65,6 +68,7 @@ export function CycleDetail({ cycleId }: { cycleId: string }) {
         </>
       }
     >
+      <SnapshotNote show={q.usingSnapshot} />
       {!q.data && q.isLoading && <Loading />}
       {!q.data && q.isError && (
         <ErrorBox
@@ -250,11 +254,11 @@ function Body({ d }: { d: Detail }) {
                   <TableCell className='text-xs whitespace-nowrap tabular-nums'>{s.ts}</TableCell>
                   <TableCell>
                     <AccountLink id={s.src} />
-                    <div className='text-xs text-muted-foreground'>{s.src_entity} · {s.src_bank}</div>
+                    <div className='min-w-28 text-xs whitespace-normal text-muted-foreground'>{s.src_entity} · {s.src_bank}</div>
                   </TableCell>
                   <TableCell>
                     <AccountLink id={s.dst} />
-                    <div className='text-xs text-muted-foreground'>{s.dst_entity} · {s.dst_bank}</div>
+                    <div className='min-w-28 text-xs whitespace-normal text-muted-foreground'>{s.dst_entity} · {s.dst_bank}</div>
                   </TableCell>
                   <TableCell className='text-end whitespace-nowrap tabular-nums'>{fmtAmount(s.amount_paid, s.currency_paid)}</TableCell>
                   <TableCell className='text-end whitespace-nowrap tabular-nums'>{fmtAmount(s.amount_received, s.currency_received)}</TableCell>

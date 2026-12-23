@@ -1,5 +1,6 @@
 import {
   type AlertSeverity,
+  type MonitoringAlert,
   type AlertSource,
   type CaseDecision,
   type CaseStatus,
@@ -8,6 +9,7 @@ import {
 } from '@/lib/monitoring-api'
 import { cn } from '@/lib/utils'
 import { Badge } from '@/components/ui/badge'
+import { formatReason, sanctionsMatch } from '../format'
 
 const SOURCE_LABELS: Record<AlertSource, string> = {
   tx_model: 'TX model',
@@ -118,5 +120,58 @@ export function RoleBadge({ role }: { role: TenantRole | string }) {
     >
       {role}
     </Badge>
+  )
+}
+
+/** Why an alert was raised, in full: long reasons wrap. Sanctions alerts start with the listed name. */
+export function AlertReasons({
+  alert,
+  max = Infinity,
+}: {
+  alert: Pick<MonitoringAlert, 'source' | 'evidence' | 'reasons'>
+  max?: number
+}) {
+  const reasons = Array.isArray(alert.reasons)
+    ? alert.reasons.map(formatReason)
+    : []
+  const match = sanctionsMatch(alert)
+  if (!reasons.length && !match) {
+    return <span className='text-xs text-muted-foreground'>–</span>
+  }
+  const hidden = reasons.slice(max)
+  return (
+    <div className='max-w-sm min-w-56 space-y-1 text-xs whitespace-normal'>
+      {match && (
+        <div>
+          <div className='font-medium'>{match.listed}</div>
+          {match.screened && (
+            <div className='text-muted-foreground'>
+              Screened name: {match.screened}
+            </div>
+          )}
+        </div>
+      )}
+      {reasons.length > 0 && (
+        <div className='flex flex-wrap items-center gap-1'>
+          {reasons.slice(0, max).map((r, idx) => (
+            <Badge
+              key={idx}
+              variant='secondary'
+              className='max-w-full shrink justify-start text-start text-[11px] font-normal whitespace-normal'
+            >
+              {r}
+            </Badge>
+          ))}
+          {hidden.length > 0 && (
+            <span
+              className='text-[11px] text-muted-foreground'
+              title={hidden.join('\n')}
+            >
+              +{hidden.length} more
+            </span>
+          )}
+        </div>
+      )}
+    </div>
   )
 }
