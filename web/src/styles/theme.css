@@ -103,10 +103,10 @@
 
 /* ---- Data-viz roles (validated reference palette; color follows the entity) ---- */
 :root {
-  --viz-method: #257de0;     /* cycle rule (slot 1, blue) */
+  --viz-method: #1f73d2;     /* cycle rule (slot 1, blue) */
   --viz-baseline: #f47230;   /* amount baseline (slot 2, orange) */
   --viz-aux: #00b894;        /* secondary series (slot 3, aqua) */
-  --viz-laundering: #ec4647; /* ground-truth laundering (slot 8, red) */
+  --viz-laundering: #d63536; /* ground-truth laundering (slot 8, red) */
   --viz-grid: #e7e7e7;
   --viz-axis: #c2c2c2;
   --viz-ink-2: #666666;
