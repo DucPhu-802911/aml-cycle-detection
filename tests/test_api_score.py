@@ -148,8 +148,8 @@ def test_score_csv_raw_and_ibm_duplicate_account_header_and_multipart(score_clie
     )
     assert r2.status_code == 200, r2.text
     body = r2.json()
-    assert body["summary"]["history_rows"] == 2
-    assert body["summary"]["scored_rows"] == 4
+    assert body["summary"]["history_rows"] == 18
+    assert body["summary"]["scored_rows"] == 5
 
 
 def test_score_strict_validation_returns_per_row_errors(score_client):
@@ -290,8 +290,15 @@ def test_real_model_artifact_size_and_live_scoring_endpoint(monkeypatch):
         resp = client.post("/api/score", files={"file": ("tpl.csv", tpl.content, "text/csv")})
         assert resp.status_code == 200, resp.text
         scored = resp.json()
-        assert scored["summary"]["scored_rows"] == 4
-        assert scored["summary"]["history_rows"] == 2
+        assert scored["summary"]["scored_rows"] == 5
+        assert scored["summary"]["history_rows"] == 18
+        # The sample shows what an alert looks like: the pass-through row, and only that one.
+        assert scored["summary"]["flagged_alerts"] == 1
+        assert scored["results"][0]["tx_id"] == "TX-1005"
+        # "Try sample CSV" on the web page sends its own copy of the template.
+        page = (REPO_ROOT / "web/src/features/score/index.tsx").read_text(encoding="utf-8")
+        block = page.split("const TEMPLATE_CSV = [", 1)[1].split("].join", 1)[0]
+        assert re.findall(r"^  '(.*)',\r?$", block, re.M) == tpl.text.splitlines()
         assert all(len(r["reasons"]) >= 1 for r in scored["results"])
 
 
@@ -560,6 +567,7 @@ def test_score_accepts_vnd_and_converts_using_shared_fx_rate(monkeypatch):
         assert r_tpl.status_code == 200
         by_id = {r["tx_id"]: r["risk_probability"] for r in r_tpl.json()["results"]}
         assert by_id == {
+            "TX-1005": 0.354064,
             "TX-1002": 0.051472,
             "TX-1001": 0.009911,
             "TX-1003": 0.008091,
