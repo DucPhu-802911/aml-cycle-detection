@@ -62,22 +62,22 @@ def overview(w: float) -> dict:
     patterns = db.query("""
         SELECT pt AS pattern_type, count(*) AS cycles
         FROM (SELECT unnest(pattern_types) AS pt FROM cycles WHERE max_gap_h <= ? AND is_laundering)
-        GROUP BY 1 ORDER BY 2 DESC
+        GROUP BY 1 ORDER BY 2 DESC, 1
     """, [w])
     featured = db.scalar("""
         SELECT cycle_id FROM cycles
         WHERE max_gap_h <= ? AND hops = 3 AND is_laundering
-        ORDER BY risk_score_pit DESC, risk_score_batch DESC, duration_h ASC
+        ORDER BY risk_score_pit DESC, risk_score_batch DESC, duration_h ASC, cycle_id
         LIMIT 1
     """, [w]) or db.scalar(
-        "SELECT cycle_id FROM cycles WHERE max_gap_h <= ? ORDER BY risk_score_pit DESC LIMIT 1", [w]
+        "SELECT cycle_id FROM cycles WHERE max_gap_h <= ? ORDER BY risk_score_pit DESC, cycle_id LIMIT 1", [w]
     )
     typology_rows = db.query("SELECT * FROM typology_summary")
     pit_holdout = db.query("""
-        WITH c AS (SELECT is_laundering, risk_score_batch, risk_score_pit, start_ts, end_ts, amount_usd
+        WITH c AS (SELECT cycle_id, is_laundering, risk_score_batch, risk_score_pit, end_ts
                    FROM cycles WHERE max_gap_h <= ? AND start_day <> ?),
-        rb AS (SELECT is_laundering, row_number() OVER (ORDER BY risk_score_batch DESC, start_ts) AS k FROM c),
-        rp AS (SELECT is_laundering, row_number() OVER (ORDER BY risk_score_pit DESC, end_ts) AS k FROM c)
+        rb AS (SELECT is_laundering, row_number() OVER (ORDER BY risk_score_batch DESC, end_ts, cycle_id) AS k FROM c),
+        rp AS (SELECT is_laundering, row_number() OVER (ORDER BY risk_score_pit DESC, end_ts, cycle_id) AS k FROM c)
         SELECT
             (SELECT avg(is_laundering::INT) FROM rb WHERE k <= 200) AS batch_p200,
             (SELECT avg(is_laundering::INT) FROM rp WHERE k <= 200) AS pit_p200,
@@ -152,7 +152,7 @@ def cycle_facets() -> dict:
         "payment_formats": [r["f"] for r in db.query(
             "SELECT DISTINCT unnest(payment_formats) AS f FROM cycles ORDER BY 1")],
         "currencies": [r["c"] for r in db.query(
-            "SELECT currency_out AS c, count(*) n FROM cycles GROUP BY 1 ORDER BY 2 DESC")],
+            "SELECT currency_out AS c, count(*) n FROM cycles GROUP BY 1 ORDER BY 2 DESC, 1")],
         "days": [r["d"] for r in db.query("SELECT DISTINCT start_day AS d FROM cycles ORDER BY 1")],
     }
 
@@ -175,7 +175,7 @@ def cycle_detail(cycle_id: str) -> dict | None:
     related = db.query("""
         SELECT cycle_id, hops, start_ts, end_ts, risk_score_pit, risk_score_batch, is_laundering, max_gap_h
         FROM cycles WHERE cycle_id <> ? AND len(list_intersect(path, ?)) > 0
-        ORDER BY end_ts LIMIT 50
+        ORDER BY end_ts, cycle_id LIMIT 50
     """, [cycle_id, c["path"]])
     return {"cycle": c, "steps": steps, "related": related}
 
@@ -190,7 +190,7 @@ def search_accounts(q: str, limit: int = 20) -> list[dict]:
                (SELECT max(risk_score_batch) FROM cycles c WHERE list_contains(c.path, a.account) AND c.max_gap_h <= 24) AS max_risk_batch
         FROM accounts a
         WHERE a.account ILIKE ? OR a.entity_name ILIKE ? OR a.bank_name ILIKE ?
-        ORDER BY max_risk_pit DESC NULLS LAST, cycles_24h DESC LIMIT ?
+        ORDER BY max_risk_pit DESC NULLS LAST, cycles_24h DESC, a.account LIMIT ?
     """, [f"%{q}%"] * 3 + [limit])
 
 
@@ -207,7 +207,7 @@ def top_accounts(limit: int = 12) -> list[dict]:
                max(risk_score_pit) AS max_risk_pit,
                max(risk_score_batch) AS max_risk_batch
         FROM x JOIN accounts a USING (account) GROUP BY ALL
-        ORDER BY cycles_24h DESC, max_risk_pit DESC LIMIT ?
+        ORDER BY cycles_24h DESC, max_risk_pit DESC, x.account LIMIT ?
     """, [limit])
 
 
@@ -220,12 +220,12 @@ def account_detail(account: str, w: float) -> dict | None:
         SELECT cycle_id, hops, path, start_ts, end_ts, duration_h, max_gap_h, amount_out, currency_out,
                amount_usd, account_cycles_pit, account_cycles_batch,
                risk_score_pit, risk_score_batch, is_laundering, pattern_types
-        FROM cycles WHERE list_contains(path, ?) AND max_gap_h <= ? ORDER BY end_ts
+        FROM cycles WHERE list_contains(path, ?) AND max_gap_h <= ? ORDER BY end_ts, cycle_id
     """, [account, w])
     tx = db.query("""
         SELECT tx_id::VARCHAR AS tx_id, ts, src, dst, amount_paid, currency_paid, payment_format, label,
                CASE WHEN src = ? THEN 'out' ELSE 'in' END AS direction
-        FROM account_transactions WHERE src = ? OR dst = ? ORDER BY ts
+        FROM account_transactions WHERE src = ? OR dst = ? ORDER BY ts, account_transactions.tx_id
     """, [account] * 3)
     keys = [c["cycle_id"] for c in cycles]
     in_cycle = db.query("""
@@ -268,22 +268,26 @@ def account_detail(account: str, w: float) -> dict | None:
 
 
 def alert_queue(w: float, limit: int) -> dict:
+    """`rows` is the union of the top `limit` by each score, so the UI can show either queue in full."""
     rows = db.query("""
         SELECT cycle_id, hops, origin, path, start_ts, end_ts, start_day, duration_h, amount_out, currency_out,
                amount_usd, payment_formats, account_cycles_pit, account_cycles_batch,
                pts_repeat_pit, pts_repeat_batch, pts_ach, pts_three_hops, pts_fast,
                risk_score_pit, risk_score_batch, is_laundering
-        FROM cycles WHERE max_gap_h <= ? ORDER BY risk_score_pit DESC, risk_score_batch DESC, end_ts LIMIT ?
-    """, [w, limit])
+        FROM cycles WHERE max_gap_h <= ?
+        QUALIFY row_number() OVER (ORDER BY risk_score_pit DESC, risk_score_batch DESC, end_ts, cycle_id) <= ?
+             OR row_number() OVER (ORDER BY risk_score_batch DESC, risk_score_pit DESC, end_ts, cycle_id) <= ?
+        ORDER BY risk_score_pit DESC, risk_score_batch DESC, end_ts, cycle_id
+    """, [w, limit, limit])
     dev_day = db.META["params"]["dev_day"]
     # Precision curves on the 17 hold-out days: BOTH whole-period batch AND point-in-time trailing 7d (closed cycles)
     curve = db.query("""
         WITH rb AS (
-          SELECT is_laundering, row_number() OVER (ORDER BY risk_score_batch DESC, start_ts) AS k
+          SELECT is_laundering, row_number() OVER (ORDER BY risk_score_batch DESC, end_ts, cycle_id) AS k
           FROM cycles WHERE max_gap_h <= ? AND start_day <> ?
         ),
         rp AS (
-          SELECT is_laundering, row_number() OVER (ORDER BY risk_score_pit DESC, end_ts) AS k
+          SELECT is_laundering, row_number() OVER (ORDER BY risk_score_pit DESC, end_ts, cycle_id) AS k
           FROM cycles WHERE max_gap_h <= ? AND start_day <> ?
         ),
         cb AS (
@@ -319,11 +323,11 @@ def alert_queue(w: float, limit: int) -> dict:
                round(amount_usd, 2) AS usd,
                is_laundering::INT AS laund
         FROM cycles WHERE max_gap_h <= ? AND start_day <> ?
-        ORDER BY end_ts
+        ORDER BY end_ts, cycle_id
     """, [w, dev_day])
     total = db.scalar("SELECT count(*) FROM cycles WHERE max_gap_h <= ?", [w])
     return {
-        "total": total, "rows": rows, "precision_curve": curve,
+        "total": total, "limit": limit, "rows": rows, "precision_curve": curve,
         "bands": bands, "bands_pit": bands_pit, "sim_pool": sim_pool,
         "scoring": scoring_rules_metadata("pit"),
         "scoring_batch": scoring_rules_metadata("batch"),
@@ -338,7 +342,7 @@ def typologies(typology: str | None = None, limit: int = 150) -> dict:
                    amount_usd, start_ts, end_ts, laundering_tx, is_laundering, precision_tx,
                    account IN (SELECT a.account FROM accounts a) AS account_published
             FROM typology_alerts WHERE typology = ?
-            ORDER BY laundering_tx DESC, tx_count DESC, day LIMIT ?
+            ORDER BY laundering_tx DESC, tx_count DESC, day, alert_id LIMIT ?
         """, [typology, limit])
     else:
         alerts = db.query("""
@@ -346,7 +350,7 @@ def typologies(typology: str | None = None, limit: int = 150) -> dict:
                    amount_usd, start_ts, end_ts, laundering_tx, is_laundering, precision_tx,
                    account IN (SELECT a.account FROM accounts a) AS account_published
             FROM typology_alerts
-            ORDER BY laundering_tx DESC, tx_count DESC, day LIMIT ?
+            ORDER BY laundering_tx DESC, tx_count DESC, day, alert_id LIMIT ?
         """, [limit])
     return {
         "summary": summary,

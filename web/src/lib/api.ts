@@ -395,6 +395,8 @@ export type SimPoolRow = {
 
 export type Alerts = {
   total: number
+  /** queue length; `rows` is the union of the top `limit` by each score */
+  limit?: number
   rows: AlertRow[]
   precision_curve: {
     k: number
