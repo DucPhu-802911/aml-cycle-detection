@@ -105,6 +105,13 @@ failure does not skip detection but fails the workflow at the end.
 - Detection reads the window `[as_of − since_hours, as_of]` restricted to rows received by `as_of`; `as_of`
   defaults to the database clock (`aml_db_now()`), never the job host's clock.
 - Alerts are upserted on a dedupe key, so re-running detection over overlapping windows creates no duplicates.
+- **Escalation.** A fan-out or pass-through alert is one per account and day. While it is still open, a later run
+  that finds a higher severity replaces its severity, transactions, reasons, evidence and `as_of`; the replaced
+  values go to the append-only `aml_alert_events`. Alerts in a case or closed never change.
+- **Late rows.** Rows received since the tenant's last successful run whose `ts` is too old for the trailing window
+  to hold their whole pattern (older than `since_hours` minus two step gaps) are swept in their own window around
+  each such UTC day (`aml_late_transaction_days`). One run sweeps at most 62 days, newest first; the rest is counted
+  in `details.late_days_skipped` and printed as a workflow warning. Load a longer backfill in parts, one hourly run apart.
 
 ## 5. API (prefix `/api/v1`)
 

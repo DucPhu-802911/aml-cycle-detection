@@ -396,3 +396,52 @@ def test_escalation_never_waits_for_an_alert_being_put_into_a_case(pg_db):
         analyst.close()
         repo.close()
         admin.close()
+
+
+def test_late_and_backfilled_transactions_are_swept_once(pg_db, monkeypatch):
+    from aml_detection import runner
+
+    admin = psycopg.connect(pg_db, autocommit=True)
+    repo = PsycopgRepo(pg_db)
+    try:
+        tenant = _create_tenant(admin, "late_rows")
+        cfg = DetectionConfig(local_tz="Asia/Ho_Chi_Minh")
+        now = datetime.now(timezone.utc)
+        noon = (now - timedelta(days=20)).replace(hour=12, minute=0, second=0, microsecond=0)
+        edge = (now - timedelta(hours=60)).replace(microsecond=0)
+
+        def sweep():
+            return run_for_tenant(repo, tenant, since_hours=72, config=cfg)
+
+        def age_everything(hours):
+            """As if everything so far had happened `hours` earlier (rows 2 h more: past the 1 h overlap)."""
+            admin.execute("alter table aml_detection_runs disable trigger user")
+            admin.execute("update aml_detection_runs set as_of = as_of - make_interval(hours => %s), "
+                          "window_until = window_until - make_interval(hours => %s), window_since = window_since - make_interval(hours => %s)",
+                          (hours,) * 3)
+            admin.execute("alter table aml_detection_runs enable trigger user")
+            admin.execute("update transactions set received_at = greatest(ts, received_at - make_interval(hours => %s))", (hours + 2,))
+
+        # First legs were received in time, 20 days and 80 hours ago; the sweep has long passed them.
+        _ingest(repo, tenant, [_tx("OLD_1", "A", "B", noon), _tx("EDGE_1", "C", "D", edge - timedelta(hours=20))])
+        assert sweep()["late_days_swept"] == 2
+        age_everything(5)
+        assert sweep()["late_days_swept"] == 0
+
+        # The legs that close both cycles arrive now. The second is inside 72 h, but its partner is not.
+        _ingest(repo, tenant, [_tx("OLD_2", "B", "A", noon + timedelta(hours=20)), _tx("EDGE_2", "D", "C", edge)])
+        run = sweep()
+        assert (run["alerts_created"], run["late_days_skipped"]) == (2, 0)
+        got = {tuple(sorted(r[0])) for r in admin.execute("select tx_external_ids from alerts").fetchall()}
+        assert got == {("OLD_1", "OLD_2"), ("EDGE_1", "EDGE_2")}
+        age_everything(5)
+        assert (sweep()["late_days_swept"], sweep()["alerts_created"]) == (0, 0)
+
+        # A backfill longer than one run sweeps says so.
+        monkeypatch.setattr(runner, "MAX_LATE_DAYS", 2)
+        _ingest(repo, tenant, [_tx(f"BF_{i}", "X", f"Y{i}", noon - timedelta(days=i)) for i in range(5)])
+        run = sweep()
+        assert (run["late_days_swept"], run["late_days_skipped"]) == (2, 3)
+    finally:
+        repo.close()
+        admin.close()

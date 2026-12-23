@@ -4,6 +4,9 @@ Point-in-time invariant:
   ``as_of`` is captured once at run start (UTC). Only transactions with
   ``window_since <= ts <= as_of`` AND ``received_at <= as_of`` are read, and every alert
   carries ``as_of`` as its point-in-time timestamp.
+
+Late rows: transactions received since the last successful run whose ``ts`` is too old for the trailing window
+to hold everything they can form a pattern with are swept in a window of their own around each such day.
 """
 from __future__ import annotations
 
@@ -17,6 +20,7 @@ from .repo import Repo
 
 WINDOW_PAGE_SIZE = 1000  # <= PostgREST's 1000-row cap and RPC limit
 ALERT_UPSERT_CHUNK = 500  # well within aml_upsert_alerts's 5000-alert limit
+MAX_LATE_DAYS = 62  # late days swept per run (newest first); more are reported as late_days_skipped
 
 
 def _ensure_utc(dt: datetime) -> datetime:
@@ -131,15 +135,46 @@ def run_for_tenant(
 
         result = detect_all(rows, cfg)
         rows_skipped = result.stats.rows_skipped
-        detections = result.total_detections
 
-        alert_payloads = build_alerts(
-            result,
-            as_of=as_of_utc,
-            window_since=window_since,
-            window_until=window_until,
-            config=cfg,
+        # By dedupe key: windows overlap, and the fullest view of an account's day is the one to store.
+        by_key: dict[str, dict[str, Any]] = {}
+
+        def collect(found: Any, since: datetime, until: datetime) -> None:
+            for alert in build_alerts(found, as_of=as_of_utc, window_since=since, window_until=until, config=cfg):
+                seen = by_key.get(alert["dedupe_key"])
+                if seen is None or len(alert["tx_external_ids"]) > len(seen["tx_external_ids"]):
+                    by_key[alert["dedupe_key"]] = alert
+
+        collect(result, window_since, window_until)
+
+        # A 3-hop cycle reaches two step gaps away from any of its rows, and a local calendar day up to 24 h.
+        context = timedelta(hours=max(2 * cfg.window_hours, 24))
+        late_days = (
+            repo.call(
+                "aml_late_transaction_days",
+                {
+                    "p_tenant_id": tid,
+                    "p_received_by": as_of_utc,
+                    "p_older_than": window_since + context,
+                    "p_first_run_since": window_since,
+                    "p_limit": MAX_LATE_DAYS,
+                },
+            )
+            or []
         )
+        late_rows_read = 0
+        for late in late_days:
+            day = late["day_start"]
+            day = _ensure_utc(day if isinstance(day, datetime) else datetime.fromisoformat(str(day).replace("Z", "+00:00")))
+            since, until = day - context, min(day + timedelta(days=1) + context, as_of_utc)
+            late_rows = read_tenant_window(
+                repo, tenant_id=tid, window_since=since, window_until=until, received_by=as_of_utc
+            )
+            late_rows_read += len(late_rows)
+            collect(detect_all(late_rows, cfg), since, until)
+        late_days_skipped = int(late_days[0]["total_days"]) - len(late_days) if late_days else 0
+        alert_payloads = list(by_key.values())
+        detections = len(alert_payloads)
 
         created_ids: list[str] = []
         for i in range(0, len(alert_payloads), ALERT_UPSERT_CHUNK):
@@ -155,16 +190,22 @@ def run_for_tenant(
             alerts_created = len(created_ids)
 
         detections_by_typology = {
-            "cycles_2hop": sum(1 for c in result.cycles if c.hops == 2),
-            "cycles_3hop": sum(1 for c in result.cycles if c.hops == 3),
-            "fan_out": len(result.fan_out),
-            "pass_through": len(result.pass_through),
+            name: sum(1 for a in alert_payloads if a["evidence"]["typology"] == typology)
+            for name, typology in (
+                ("cycles_2hop", "ROUND_TRIP_2HOP"),
+                ("cycles_3hop", "ROUND_TRIP_3HOP"),
+                ("fan_out", "FAN_OUT"),
+                ("pass_through", "PASS_THROUGH"),
+            )
         }
         details = {
             **result.stats.to_dict(),
             "detections_by_typology": detections_by_typology,
             "alerts_existing": alerts_existing,
             "alerts_escalated": alerts_escalated,
+            "late_days_swept": len(late_days),
+            "late_days_skipped": late_days_skipped,
+            "late_rows_read": late_rows_read,
             "thresholds": {
                 "window_hours": cfg.window_hours,
                 "fan_out_min_peers": cfg.fan_out_min_peers,
@@ -206,6 +247,8 @@ def run_for_tenant(
             "alerts_created": alerts_created,
             "alerts_existing": alerts_existing,
             "alerts_escalated": alerts_escalated,
+            "late_days_swept": len(late_days),
+            "late_days_skipped": late_days_skipped,
             "alert_ids": created_ids,
             "status": "ok",
             "elapsed_ms": round(result.stats.elapsed_ms, 2),

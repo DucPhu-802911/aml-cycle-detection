@@ -55,6 +55,7 @@ ENTRY_POINTS = (
     "aml_record_screening_failure(uuid, uuid, text)",
     "aml_read_batch_names(uuid, uuid, text, integer)",
     "aml_read_screening_status(uuid, uuid)",
+    "aml_late_transaction_days(uuid, timestamptz, timestamptz, timestamptz, integer)",
 )
 HELPERS = (
     "aml_reject_mutation()",

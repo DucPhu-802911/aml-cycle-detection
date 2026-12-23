@@ -112,6 +112,10 @@ def main(argv: list[str] | None = None) -> int:
         "runs": summaries,
     }
     print(json.dumps(output, indent=2, default=str))
+    for s in summaries:
+        if s.get("late_days_skipped"):
+            print(f"::warning::tenant {s['tenant_id']}: {s['late_days_skipped']} older days of late transactions were "
+                  "not swept (too many in one run); see docs/MONITORING.md section 4.")
     return 1 if had_error else 0
 
 
