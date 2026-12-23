@@ -172,6 +172,17 @@ def test_score_strict_validation_returns_per_row_errors(score_client):
     assert (3, "payment_format") in err_pairs
 
 
+def test_score_csv_says_which_columns_are_missing(score_client):
+    client, _ = score_client
+    body = "timestamp,from_bank,from_account,amount_paid\n2022-09-09 10:00,010,A1,5\n2022-09-09 11:00,010,A1,6\n"
+    resp = client.post("/api/score", content=body, headers={"Content-Type": "text/csv"})
+    assert resp.status_code == 422
+    detail = resp.json()["detail"]
+    missing = ["to_bank", "to_account", "payment_currency", "payment_format"]
+    assert detail["message"] == f"The CSV header lacks 4 required column(s): {', '.join(missing)}."
+    assert [(e["row"], e["field"], e["message"]) for e in detail["errors"]] == [(0, f, "column missing") for f in missing]
+
+
 def test_score_enforces_5mb_and_20k_row_limits(score_client):
     client, _ = score_client
     # 1. > 5 MB payload -> 413

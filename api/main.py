@@ -109,8 +109,9 @@ def cycle(cycle_id: str):
 
 
 @app.get("/api/accounts/search")
-def account_search(q: str = Query(..., min_length=2)):
-    return service.search_accounts(q)
+def account_search(q: str = Query(..., min_length=2), limit: int = Query(20, ge=1, le=200),
+                   offset: int = Query(0, ge=0, le=1_000_000)):
+    return service.search_accounts(q, limit, offset)
 
 
 @app.get("/api/accounts/top")
@@ -142,8 +143,9 @@ def patterns():
 
 
 @app.get("/api/typologies")
-def typologies(typology: Literal["FAN_OUT", "PASS_THROUGH"] | None = None, limit: int = Query(150, ge=1, le=500)):
-    return service.typologies(typology, limit)
+def typologies(typology: Literal["FAN_OUT", "PASS_THROUGH"] | None = None, limit: int = Query(150, ge=1, le=500),
+               offset: int = Query(0, ge=0, le=1_000_000)):
+    return service.typologies(typology, limit, offset)
 
 
 @app.get("/api/model/eval")
@@ -259,7 +261,7 @@ async def score_endpoint(request: Request):
                 if len(raw_hist) > remaining:
                     raise HTTPException(status_code=413, detail="Combined CSV files exceed 5 MB limit.")
                 if raw_hist.strip():
-                    hist_rows = scorer.parse_csv_bytes(raw_hist)
+                    hist_rows = scorer.parse_csv_bytes(raw_hist, "history")
             tx_rows = scorer.parse_csv_bytes(raw_main)
         finally:
             await form.close()

@@ -245,7 +245,7 @@ def _normalize_bank_account(bank: str, acc: str) -> str:
     return f"{b}_{acc}"
 
 
-def parse_csv_bytes(raw_bytes: bytes) -> list[dict[str, Any]]:
+def parse_csv_bytes(raw_bytes: bytes, section: str = "transactions") -> list[dict[str, Any]]:
     """Parse UTF-8 CSV bytes into raw row dicts, handling IBM AML duplicate 'Account' header."""
     try:
         text = raw_bytes.decode("utf-8-sig")
@@ -273,6 +273,18 @@ def parse_csv_bytes(raw_bytes: bytes) -> list[dict[str, Any]]:
             headers.append("from_account" if account_seen == 1 else "to_account")
         else:
             headers.append(_FIELD_ALIASES.get(nk, nk))
+
+    # Say which column is absent once, not as an empty value on every row (row 0 = the header).
+    missing = [f for f in _REQUIRED_FIELDS if f not in headers]
+    if missing:
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "message": f"The CSV header lacks {len(missing)} required column(s): {', '.join(missing)}.",
+                "total_errors": len(missing),
+                "errors": [{"row": 0, "section": section, "field": f, "message": "column missing"} for f in missing],
+            },
+        )
 
     rows: list[dict[str, Any]] = []
     try:
