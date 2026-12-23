@@ -305,12 +305,12 @@ def alert_queue(w: float, limit: int) -> dict:
     bands = db.query(f"""
         SELECT CASE WHEN risk_score_batch >= {BAND_HIGH} THEN 'High' WHEN risk_score_batch >= {BAND_MEDIUM} THEN 'Medium' ELSE 'Low' END AS band,
                count(*) AS cycles, avg(is_laundering::INT) AS precision
-        FROM cycles WHERE max_gap_h <= ? GROUP BY 1
+        FROM cycles WHERE max_gap_h <= ? GROUP BY 1 ORDER BY 1
     """, [w])
     bands_pit = db.query(f"""
         SELECT CASE WHEN risk_score_pit >= {BAND_HIGH} THEN 'High' WHEN risk_score_pit >= {BAND_MEDIUM} THEN 'Medium' ELSE 'Low' END AS band,
                count(*) AS cycles, avg(is_laundering::INT) AS precision
-        FROM cycles WHERE max_gap_h <= ? GROUP BY 1
+        FROM cycles WHERE max_gap_h <= ? GROUP BY 1 ORDER BY 1
     """, [w])
     # Compact simulation pool (hold-out days) so the UI What-If Simulator recomputes custom weights & USD impact instantaneously
     sim_pool = db.query(f"""
@@ -372,8 +372,8 @@ def pipeline_info() -> dict:
         "typology_counts": m.get("typology_counts", {}),
         "runtime": m["runtime"], "params": m["params"],
         "generated_at": m["generated_at"], "benchmark": db.BENCHMARK,
-        "dbt_models": [
-            {"layer": "Silver", "name": "stg_cycle_edges", "tests": 7, "desc": "Cleaned 2-3 hop edges + simulator USD FX rates"},
+        "dbt_models": [  # test counts are checked against dbt/ by tests/test_research_api.py
+            {"layer": "Silver", "name": "stg_cycle_edges", "tests": 11, "desc": "Cleaned 2-3 hop edges + simulator USD FX rates"},
             {"layer": "Silver", "name": "stg_accounts", "tests": 3, "desc": "Account directory & transaction degrees"},
             {"layer": "Silver", "name": "stg_typology_alerts", "tests": 6, "desc": "Fan-Out & Gather-Scatter Pass-Through alerts"},
             {"layer": "Gold", "name": "mart_cycles", "tests": 12, "desc": "Cycle features + batch & point-in-time (7d closed-cycle end_ts <= t) risk scores (incl. singular PIT integrity test)"},

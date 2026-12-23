@@ -1,6 +1,8 @@
 """The read-only research API on the committed processed data."""
 from __future__ import annotations
 
+import re
+
 from fastapi.testclient import TestClient
 import pytest
 
@@ -86,4 +88,20 @@ def test_ties_have_one_fixed_order(client):
     t = client.get("/api/accounts/top").json()
     assert t == sorted(t, key=lambda r: (-r["cycles_24h"], -r["max_risk_pit"], r["account"]))
     q = client.get("/api/alerts").json()["rows"]
+    assert [b["band"] for b in client.get("/api/alerts").json()["bands"]] == ["High", "Low", "Medium"]
     assert q == sorted(q, key=lambda r: (-r["risk_score_pit"], -r["risk_score_batch"], r["end_ts"], r["cycle_id"]))
+
+
+def test_dbt_test_counts_match_the_dbt_project(client):
+    from pathlib import Path
+
+    import yaml
+
+    dbt = Path(__file__).resolve().parent.parent / "dbt"
+    counts = {}
+    for m in yaml.safe_load((dbt / "models" / "schema.yml").read_text(encoding="utf-8"))["models"]:
+        counts[m["name"]] = len(m.get("tests", [])) + sum(len(c.get("tests", [])) for c in m.get("columns", []))
+    for singular in (dbt / "tests").glob("*.sql"):
+        counts[re.findall(r"FROM \{\{ ref\('(\w+)'\)", singular.read_text(encoding="utf-8"))[-1]] += 1  # the model it checks
+    assert {m["name"]: m["tests"] for m in client.get("/api/pipeline").json()["dbt_models"]} == counts
+    assert sum(counts.values()) == 38
