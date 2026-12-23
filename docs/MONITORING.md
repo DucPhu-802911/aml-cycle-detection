@@ -130,6 +130,10 @@ failure does not skip detection but fails the workflow at the end.
 | POST | `…/cases/{case_id}/review` | Bearer (reviewer/admin, not the proposer) | Approve (close) or return |
 | GET | `…/cases/{case_id}/str-draft?format=json\|md` | Bearer (member) | STR draft for the compliance officer |
 
+Calls are limited to 240 per minute and address before any key or token is looked up. From a browser, only the web app's
+origin may call `/api/v1` (`AML_V1_CORS_ORIGINS`, comma-separated; the default is the production site and local
+development). Server-to-server calls send no `Origin` and are not affected.
+
 ## 6. Operations
 
 - **Supabase project:** `aml-monitoring`. The first nine migrations (up to `20261229`) are applied (the last on 2026-12-23) with the

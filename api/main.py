@@ -4,18 +4,17 @@
 """
 import csv
 import io
-import os
 from contextlib import asynccontextmanager
 from datetime import date, datetime
 from typing import Literal
 
 from fastapi import FastAPI, HTTPException, Query, Request
-from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import JSONResponse, Response, StreamingResponse
 
 from . import db, scorer, service
 from .client_ip import client_ip
+from .http_headers import CorsByPath, SecurityHeaders
 
 
 @asynccontextmanager
@@ -35,11 +34,8 @@ from .aml_service.cases import router as _cases_router  # noqa: E402
 
 app.include_router(_cases_router)
 app.add_middleware(GZipMiddleware, minimum_size=1000)
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=os.environ.get("CORS_ORIGINS", "*").split(","),
-    allow_methods=["GET", "POST", "OPTIONS"], allow_headers=["*"],
-)
+app.add_middleware(CorsByPath)
+app.add_middleware(SecurityHeaders)
 
 # service.SORTS; Literal makes an unknown value a 422 and documents the choices in OpenAPI.
 CycleSort = Literal["risk_score_pit", "risk_score_batch", "start_ts", "end_ts", "duration_h", "amount_usd", "hops",
