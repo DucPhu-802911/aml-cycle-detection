@@ -1,4 +1,4 @@
-import { type ReactNode, useEffect, useState } from 'react'
+import { type ReactNode, useEffect, useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
 import {
@@ -50,6 +50,12 @@ export function Page({
   actions?: ReactNode
   children: ReactNode
 }) {
+  // The tab title follows the heading, whose text can change (a case page shows its id once loaded).
+  const heading = useRef<HTMLHeadingElement>(null)
+  useEffect(() => {
+    const text = heading.current?.textContent?.trim()
+    if (text) document.title = `${text} · RoundTrip AML`
+  })
   return (
     <>
       <Header fixed>
@@ -70,7 +76,7 @@ export function Page({
       <Main>
         <div className='mb-6 flex flex-wrap items-end justify-between gap-4'>
           <div className='space-y-1'>
-            <h1 className='text-2xl font-bold tracking-tight'>{title}</h1>
+            <h1 ref={heading} className='text-2xl font-bold tracking-tight'>{title}</h1>
             {description && (
               <p className='max-w-3xl text-sm text-muted-foreground'>
                 {description}

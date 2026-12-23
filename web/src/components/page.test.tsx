@@ -26,3 +26,11 @@ it('header actions and the window slider wrap on a narrow screen', () => {
   expect(slider.classList.contains('flex-wrap')).toBe(true)
   expect(slider.parentElement!.classList.contains('flex-wrap')).toBe(true)
 })
+
+it('the tab title follows the page heading', () => {
+  const { unmount } = page(<span>Cycle <b>C3-00601</b></span>)
+  expect(document.title).toBe('Cycle C3-00601 · RoundTrip AML')
+  unmount()
+  page('Alert queue')
+  expect(document.title).toBe('Alert queue · RoundTrip AML')
+})
