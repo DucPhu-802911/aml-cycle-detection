@@ -22,6 +22,7 @@ psycopg = pytest.importorskip("psycopg")
 TABLES = (
     "tenants", "tenant_members", "api_keys", "ingest_batches", "transactions", "alerts", "cases",
     "case_alerts", "case_events", "sanctions_list_versions", "batch_screenings", "aml_detection_runs", "batch_screening_queue",
+    "aml_alert_events",
 )
 ENTRY_POINTS = (
     "aml_resolve_api_key(text)",

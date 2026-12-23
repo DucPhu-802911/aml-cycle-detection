@@ -117,6 +117,7 @@ def run_for_tenant(
     detections = 0
     alerts_created = 0
     alerts_existing = 0
+    alerts_escalated = 0  # existing open alerts whose severity rose
 
     try:
         rows = read_tenant_window(
@@ -149,6 +150,7 @@ def run_for_tenant(
             ) or {}
             created_ids.extend(str(aid) for aid in (res.get("created") or []))
             alerts_existing += int(res.get("existing") or 0)
+            alerts_escalated += len(res.get("escalated") or [])
             # Each chunk commits on its own: keep the counters true even if a later chunk fails.
             alerts_created = len(created_ids)
 
@@ -162,6 +164,7 @@ def run_for_tenant(
             **result.stats.to_dict(),
             "detections_by_typology": detections_by_typology,
             "alerts_existing": alerts_existing,
+            "alerts_escalated": alerts_escalated,
             "thresholds": {
                 "window_hours": cfg.window_hours,
                 "fan_out_min_peers": cfg.fan_out_min_peers,
@@ -202,6 +205,7 @@ def run_for_tenant(
             "detections_by_typology": detections_by_typology,
             "alerts_created": alerts_created,
             "alerts_existing": alerts_existing,
+            "alerts_escalated": alerts_escalated,
             "alert_ids": created_ids,
             "status": "ok",
             "elapsed_ms": round(result.stats.elapsed_ms, 2),
