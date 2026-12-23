@@ -135,6 +135,7 @@ function Body({ d }: { d: OverviewT }) {
               ]}
             />
             <DailyChart d={d} />
+            <QuietDaysNote d={d} />
           </CardContent>
         </Card>
         <Card className='lg:col-span-3'>
@@ -221,7 +222,7 @@ function Body({ d }: { d: OverviewT }) {
 }
 
 /** HR / exec "first 30 seconds": three numbers that matter and where to click next. */
-function ExecutiveSummary({ d }: { d: OverviewT }) {
+export function ExecutiveSummary({ d }: { d: OverviewT }) {
   const m = d.metrics
   const rt = d.typologies?.find((t) => t.typology === 'ROUND_TRIP')
   const all = d.typologies?.find((t) => t.typology === 'COMBINED')
@@ -243,7 +244,7 @@ function ExecutiveSummary({ d }: { d: OverviewT }) {
         text: (
           <>
             <b>{fmtX(all.recall / Math.max(rt.recall, 1e-9))} the recall</b>{' '}
-            with the multi-typology ensemble ({fmtPct(rt.recall)} →{' '}
+            with the multi-typology ensemble at the 24 h window ({fmtPct(rt.recall)} →{' '}
             {fmtPct(all.recall)}) at {fmtPct(all.precision)} precision —{' '}
             {fmtUsd(all.amount_usd_laundering)} laundering flagged.
           </>
@@ -359,9 +360,23 @@ function Answer({ d }: { d: OverviewT }) {
   )
 }
 
+/** Days with almost no traffic would only stretch the axis; the note keeps the bars and the total consistent. */
+const MIN_CHART_TX = 1000
+
+export function QuietDaysNote({ d }: { d: Pick<OverviewT, 'daily'> }) {
+  const quiet = d.daily.filter((x) => x.transactions <= MIN_CHART_TX)
+  if (!quiet.length) return null
+  const cycles = quiet.reduce((n, x) => n + x.cycles, 0)
+  return (
+    <p className='text-xs text-muted-foreground'>
+      Not drawn: {quiet.length} days with {fmtInt(MIN_CHART_TX)} or fewer transactions ({fmtInt(cycles)} cycles).
+    </p>
+  )
+}
+
 function DailyChart({ d }: { d: OverviewT }) {
   const data = d.daily
-    .filter((x) => x.transactions > 1000)
+    .filter((x) => x.transactions > MIN_CHART_TX)
     .map((x) => ({
       day: x.day.slice(5),
       other: x.cycles - x.laundering_cycles,
