@@ -520,10 +520,12 @@ def score_transactions(
     hist_rows: list[dict[str, Any]] | None,
     model: LightGBMNumpyModel,
     local_tz: ZoneInfo | None = None,
+    exclude_reasons: frozenset[str] = frozenset(),
 ) -> dict[str, Any]:
     """Compute leak-free features in an isolated in-memory DuckDB and score with frozen model.
 
     `local_tz`: timestamps are UTC and hour_of_day is taken in this zone (see validate_and_prepare).
+    `exclude_reasons`: reason codes the caller has no real input for (see LightGBMNumpyModel.explain_row).
     """
     t0 = time.perf_counter()
     tuples, target_meta, hist_count = validate_and_prepare(tx_rows, hist_rows, local_tz)
@@ -553,7 +555,7 @@ def score_transactions(
         else:
             low_n += 1
 
-        reasons = model.explain_row(X_target[i], contrib[i], top_k=3)
+        reasons = model.explain_row(X_target[i], contrib[i], top_k=3, exclude=exclude_reasons)
         results.append({
             "row_index": meta["row_index"],
             "tx_id": meta["tx_id"],

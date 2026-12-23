@@ -62,7 +62,7 @@ flowchart LR
   E --> F[React · shadcn/ui<br/>Simulator · SAR · Graphs]
 ```
 
-The heavy PySpark job never runs per request. The serving layer reads ~3 MB of Parquet into in-memory DuckDB, responding in <100 ms inside a 512 MB free instance.
+The heavy PySpark job never runs per request. The serving layer reads ~3 MB of Parquet into in-memory DuckDB inside a 512 MB free instance. Measured on a laptop without network time, the read endpoints take about 2–30 ms and the window sweep (`/api/sensitivity`) about 85 ms; the free Render instance is slower (0.8–1.0 s for the sweep, network included).
 
 ## Engineering Decisions Worth Discussing
 
@@ -148,6 +148,7 @@ pytest -q tests
 
 - **Data & profiling:** [IBM Transactions for Anti Money Laundering](https://www.kaggle.com/datasets/ealtman2019/ibm-transactions-for-anti-money-laundering-aml), HI-Small subset (Altman et al., NeurIPS 2023), licence CDLA-Sharing-1.0. Raw files are not redistributed; only small analytical tables are committed. See [docs/DATA_PROFILE.md](docs/DATA_PROFILE.md) for the raw dataset profile (including the 10-day active window vs 8-day simulator drain-out tail) and artifact audit.
 - **Synthetic simulator:** Labels are complete, which real banks never have; absolute precision/recall rates do not transfer 1:1 to production banking data.
+- **Monitoring API without bank codes:** `/api/v1` receives no bank codes, so the model's bank features are placeholders there ([details](docs/MODEL_CARD.md)); the dashboard and `POST /api/score` use real ones.
 - **Honest detection limits:** See [docs/EVALUATION.md](docs/EVALUATION.md) for full metrics and 60%/40% chronological time splits. Against the 54 labeled `CYCLE` attempts in `HI-Small_Patterns.txt` (31 of which span 4–12 hops), exact transaction-set match precision is **0.43%** at 24 h (6/54 recall, F1 0.83%) and **0.47%** at 72 h (20/54 recall, F1 0.93%); most laundering cycles detected come from accounts reused across other typologies. Even with three typologies combined (14.2% clean recall), rules serve as a high-precision prioritisation layer rather than a stand-alone detector.
 
 ## License

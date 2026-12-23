@@ -30,6 +30,9 @@ Body: `{"transactions": [...]}`, 1 to 5,000 rows, at most 5 MB.
 
 One invalid row rejects the whole batch (422, with per-row errors). Nothing is stored.
 
+There is no field for bank codes. The model then treats every account as its own bank, so bank-related features carry
+no information and no bank-corridor reason is given (`docs/MODEL_CARD.md`, limitation 4).
+
 Response (201 when new, 200 when replayed):
 
 | Field | Meaning |

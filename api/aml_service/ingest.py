@@ -479,6 +479,7 @@ def score_and_alert(repo: Repo, tenant_id: str, batch_id: str, rows: list[dict[s
             [_scorer_row(h, history=True) for h in call_hist.values()],
             model,
             local_tz=tz,
+            exclude_reasons=frozenset({"BANK_CORRIDOR"}),  # the banks are placeholders (_scorer_row)
         )
         out["model"] = {"version": result["model"]["version"], "threshold": result["model"]["threshold"]}
         results.extend(result["results"])

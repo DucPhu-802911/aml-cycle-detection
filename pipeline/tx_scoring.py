@@ -306,14 +306,20 @@ class LightGBMNumpyModel:
         x_row: np.ndarray,
         contrib_row: np.ndarray,
         top_k: int = 3,
+        exclude: frozenset[str] = frozenset(),
     ) -> list[dict[str, Any]]:
-        """Convert per-feature Saabas contributions into plain-language compliance reasons."""
+        """Convert per-feature Saabas contributions into plain-language compliance reasons.
+
+        `exclude`: reason codes whose inputs the caller does not have, so stating them would be untrue.
+        """
         fmap = {name: float(x_row[i]) for i, name in enumerate(self.feature_names)}
         group_scores: dict[str, float] = {}
         group_labels: dict[str, str] = {}
 
         for i, fname in enumerate(self.feature_names):
             code, label = FEATURE_TO_REASON_GROUP.get(fname, (fname.upper(), fname))
+            if code in exclude:
+                continue
             group_scores[code] = group_scores.get(code, 0.0) + float(contrib_row[i])
             group_labels[code] = label
 
