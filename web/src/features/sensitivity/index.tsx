@@ -80,8 +80,7 @@ function Charts({ rows, w }: { rows: WindowMetrics[]; w: number }) {
                 <YAxis tickFormatter={(v) => fmtPct(v, 0)} {...axisProps} />
                 <ReferenceLine x={w} stroke='var(--foreground)' strokeOpacity={0.3} />
                 <Tooltip
-                  content={<ChartTooltip pct labelPrefix='≤ ' rows={[['precision', 'Cycle rule', 'var(--viz-method)'], ['baseline', 'Baseline', 'var(--viz-baseline)']]} />}
-                  labelFormatter={(v) => `${v} h`}
+                  content={<ChartTooltip pct labelPrefix='≤ ' labelSuffix=' h' rows={[['precision', 'Cycle rule', 'var(--viz-method)'], ['baseline', 'Baseline', 'var(--viz-baseline)']]} />}
                 />
                 <Line isAnimationActive={false} dataKey='precision' stroke='var(--viz-method)' strokeWidth={2} dot={false} activeDot={{ r: 5 }}
                   label={(p: { index?: number; x?: number | string; y?: number | string }) => p.index === data.length - 1 ? <text x={Number(p.x ?? 0) + 6} y={Number(p.y ?? 0)} dy={4} className='fill-foreground text-[11px]'>{fmtPct(last.precision)}</text> : <g />} />
@@ -103,7 +102,7 @@ function Charts({ rows, w }: { rows: WindowMetrics[]; w: number }) {
                 <XAxis dataKey='h' type='number' domain={[1, 72]} ticks={[1, 12, 24, 36, 48, 60, 72]} unit=' h' {...axisProps} />
                 <YAxis tickFormatter={(v) => fmtPct(v, 0)} {...axisProps} />
                 <ReferenceLine x={w} stroke='var(--foreground)' strokeOpacity={0.3} />
-                <Tooltip content={<ChartTooltip pct labelPrefix='≤ ' rows={[['recall', 'Recall', 'var(--viz-method)']]} />} />
+                <Tooltip content={<ChartTooltip pct labelPrefix='≤ ' labelSuffix=' h' rows={[['recall', 'Recall', 'var(--viz-method)']]} />} />
                 <Line isAnimationActive={false} dataKey='recall' stroke='var(--viz-method)' strokeWidth={2} dot={false} activeDot={{ r: 5 }} />
               </LineChart>
             </ResponsiveContainer>

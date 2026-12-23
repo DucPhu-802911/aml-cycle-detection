@@ -216,7 +216,7 @@ export function ErrorBox({
     <div className='rounded-md border border-dashed p-6 text-sm text-muted-foreground'>
       <AlertTriangle className='mb-2 size-4 text-status-critical' />
       Could not load data ({String((error as Error)?.message ?? error)}). The
-      free API server may still be waking up — try again in a few seconds.
+      free API server may still be waking up — this page keeps trying by itself.
     </div>
   )
 }
@@ -281,6 +281,18 @@ export function CycleLink({ id }: { id: string }) {
   )
 }
 
+/** bank_number; a tight table may break it after the bank, nowhere else. */
+function AccountKey({ id }: { id: string }) {
+  const i = id.indexOf('_') + 1
+  return (
+    <span className='whitespace-normal'>
+      {id.slice(0, i)}
+      <wbr />
+      {id.slice(i)}
+    </span>
+  )
+}
+
 export function AccountLink({
   id,
   short,
@@ -298,7 +310,7 @@ export function AccountLink({
         className='font-mono text-xs text-muted-foreground'
         title={`${id} · profile not published`}
       >
-        {short ? id.slice(i + 1) : id}
+        {short ? id.slice(i + 1) : <AccountKey id={id} />}
       </span>
     )
   return (
@@ -308,8 +320,19 @@ export function AccountLink({
       className='font-mono text-xs hover:underline'
       title={id}
     >
-      {short ? id.slice(i + 1) : id}
+      {short ? id.slice(i + 1) : <AccountKey id={id} />}
     </Link>
+  )
+}
+
+/** "2022-09-04 12:53" may break between date and time in a tight table, never inside either. */
+export function DateTime({ value }: { value: string }) {
+  const [date, time] = value.split(' ')
+  return (
+    <span className='whitespace-normal'>
+      <span className='whitespace-nowrap'>{date}</span>{' '}
+      <span className='whitespace-nowrap'>{time}</span>
+    </span>
   )
 }
 
@@ -341,17 +364,19 @@ export function WindowSlider({
       <span className='text-sm whitespace-nowrap text-muted-foreground'>
         Max gap between steps
       </span>
-      <input
-        type='range'
-        min={min}
-        max={max}
-        step={1}
-        value={value}
-        onChange={(e) => onChange(Number(e.target.value))}
-        className='w-40 accent-[var(--viz-method)] md:w-56'
-        aria-label='Detection window in hours'
-      />
-      <span className='w-12 text-sm font-semibold tabular-nums'>{value} h</span>
+      <span className='flex items-center gap-3'>
+        <input
+          type='range'
+          min={min}
+          max={max}
+          step={1}
+          value={value}
+          onChange={(e) => onChange(Number(e.target.value))}
+          className='w-40 accent-[var(--viz-method)] md:w-56'
+          aria-label='Detection window in hours'
+        />
+        <span className='w-12 text-sm font-semibold tabular-nums'>{value} h</span>
+      </span>
     </div>
   )
 }
@@ -364,6 +389,20 @@ export function useDebounced<T>(value: T, ms = 250) {
     return () => clearTimeout(t)
   }, [value, ms])
   return v
+}
+
+/** True once `on` has lasted `ms`: a fast answer never flashes a waiting state. */
+export function useSlow(on: boolean, ms = 1500) {
+  const [slow, setSlow] = useState(false)
+  useEffect(() => {
+    if (!on) return
+    const t = setTimeout(() => setSlow(true), ms)
+    return () => {
+      clearTimeout(t)
+      setSlow(false)
+    }
+  }, [on, ms])
+  return slow
 }
 
 export function Legend({

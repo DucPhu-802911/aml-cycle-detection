@@ -109,9 +109,9 @@ function Body({ d }: { d: PipelineT }) {
           <CardContent className='space-y-3'>
             {f.map((x, i) => (
               <div key={x.layer} className='space-y-1'>
-                <div className='flex justify-between text-sm'>
+                <div className='flex justify-between gap-3 text-sm'>
                   <span>{x.layer}</span>
-                  <span className='tabular-nums'>
+                  <span className='shrink-0 tabular-nums'>
                     {fmtInt(x.rows)}
                     {i > 0 && (
                       <span className='ms-2 text-xs text-muted-foreground'>−{fmtInt(f[i - 1].rows - x.rows)}</span>
@@ -208,7 +208,7 @@ function DbtCard({ models }: { models: NonNullable<PipelineT['dbt_models']> }) {
                     </Badge>
                   </TableCell>
                   <TableCell className='font-mono text-xs'>{m.name}</TableCell>
-                  <TableCell className='text-sm'>{m.desc}</TableCell>
+                  <TableCell className='min-w-56 text-sm whitespace-normal'>{m.desc}</TableCell>
                   <TableCell className='text-end tabular-nums'>{m.tests}</TableCell>
                 </TableRow>
               ))}

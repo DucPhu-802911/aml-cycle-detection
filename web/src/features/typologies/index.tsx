@@ -15,6 +15,8 @@ import {
   type TypologyAlertRow,
   type TypologyCode,
   type TypologySummaryRow,
+  buildPath,
+  fetchApi,
   useApi,
 } from '@/lib/api'
 import { fmtInt, fmtPct, fmtUsd, fmtX } from '@/lib/format'
@@ -149,11 +151,11 @@ function Body({ d }: { d: TypologiesResponse }) {
                 <TableRow>
                   <TableHead>Typology</TableHead>
                   <TableHead className='text-end'>Alerts</TableHead>
-                  <TableHead className='text-end'>Flagged tx</TableHead>
+                  <TableHead className='text-end whitespace-normal'>Flagged tx</TableHead>
                   <TableHead className='text-end'>Precision</TableHead>
                   <TableHead className='text-end'>Recall</TableHead>
-                  <TableHead className='text-end'>vs baseline</TableHead>
-                  <TableHead className='text-end'>USD laundering</TableHead>
+                  <TableHead className='text-end whitespace-normal'>vs baseline</TableHead>
+                  <TableHead className='text-end whitespace-normal'>USD laundering</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
@@ -161,7 +163,7 @@ function Body({ d }: { d: TypologiesResponse }) {
                   <TableRow key={r.typology} className={cn(r.typology === 'COMBINED' && 'bg-muted/40 font-semibold')}>
                     <TableCell>
                       <div>{TYPOLOGY_LABEL[r.typology] ?? r.typology}</div>
-                      <div className='text-xs font-normal text-muted-foreground'>{r.rule}</div>
+                      <div className='min-w-20 text-xs font-normal whitespace-normal text-muted-foreground'>{r.rule}</div>
                     </TableCell>
                     <TableCell className='text-end tabular-nums'>{fmtInt(r.alerts)}</TableCell>
                     <TableCell className='text-end tabular-nums'>{fmtInt(r.flagged_tx)}</TableCell>
@@ -200,7 +202,7 @@ function Body({ d }: { d: TypologiesResponse }) {
               >
                 <CartesianGrid {...gridProps} />
                 <XAxis dataKey='name' {...axisProps} interval={0} />
-                <YAxis tickFormatter={(v) => fmtPct(v, 0)} {...axisProps} />
+                <YAxis width={46} tickFormatter={(v) => fmtPct(v, 0)} {...axisProps} />
                 <Tooltip
                   cursor={{ fill: 'var(--muted)', opacity: 0.5 }}
                   content={
@@ -225,27 +227,70 @@ function Body({ d }: { d: TypologiesResponse }) {
         </Card>
       </div>
 
-      <AlertTable alerts={d.alerts} />
+      <AlertTable
+        alerts={d.alerts}
+        totals={{ FAN_OUT: by.FAN_OUT?.alerts, PASS_THROUGH: by.PASS_THROUGH?.alerts }}
+      />
     </>
   )
 }
 
 type Filter = 'ALL' | 'FAN_OUT' | 'PASS_THROUGH'
 
-export function AlertTable({ alerts }: { alerts: TypologyAlertRow[] }) {
+const ALERT_PAGE = 150
+
+/** `alerts` is the first page of all alerts; `totals` counts every alert of a typology. */
+export function AlertTable({
+  alerts,
+  totals = {},
+}: {
+  alerts: TypologyAlertRow[]
+  totals?: { FAN_OUT?: number; PASS_THROUGH?: number }
+}) {
   const [filter, setFilter] = useState<Filter>('ALL')
-  const rows = alerts.filter((a) => filter === 'ALL' || a.typology === filter)
-  const count = (t: Filter) => (t === 'ALL' ? alerts.length : alerts.filter((a) => a.typology === t).length)
+  // Every filter pages on its own: its part of the first page is the start of its own list.
+  const [more, setMore] = useState<Record<Filter, TypologyAlertRow[]>>({ ALL: [], FAN_OUT: [], PASS_THROUGH: [] })
+  const [loading, setLoading] = useState(false)
+  const [failed, setFailed] = useState(false)
+  const first = alerts.filter((a) => filter === 'ALL' || a.typology === filter)
+  const known = new Set(first.map((a) => a.alert_id))
+  const rows = [...first, ...more[filter].filter((a) => !known.has(a.alert_id))]
+  const count = (t: Filter): number =>
+    t === 'ALL'
+      ? count('FAN_OUT') + count('PASS_THROUGH')
+      : (totals[t] ?? alerts.filter((a) => a.typology === t).length)
+  const total = Math.max(count(filter), rows.length)
+
+  const showMore = async () => {
+    const offset = first.length + more[filter].length
+    setLoading(true)
+    setFailed(false)
+    try {
+      const d = await fetchApi<TypologiesResponse>(
+        buildPath('/api/typologies', {
+          typology: filter === 'ALL' ? undefined : filter,
+          limit: ALERT_PAGE,
+          offset,
+        })
+      )
+      if (d.offset !== offset) throw new Error('this API cannot page')
+      setMore((m) => ({ ...m, [filter]: [...m[filter], ...d.alerts] }))
+    } catch {
+      setFailed(true)
+    } finally {
+      setLoading(false)
+    }
+  }
   return (
     <Card>
       <CardHeader className='flex flex-row flex-wrap items-center justify-between gap-2'>
         <div className='space-y-1.5'>
           <CardTitle>Fan-out & pass-through alerts</CardTitle>
-          <CardDescription>One alert per account and day · {alerts.length} alerts shipped by the API.</CardDescription>
+          <CardDescription>One alert per account and day, most transactions first · showing {fmtInt(rows.length)} of {fmtInt(total)}.</CardDescription>
         </div>
-        <div className='flex gap-1'>
+        <div className='flex flex-wrap gap-1'>
           {(['ALL', 'FAN_OUT', 'PASS_THROUGH'] as Filter[]).map((t) => (
-            <Button key={t} size='sm' variant={filter === t ? 'default' : 'outline'} onClick={() => setFilter(t)}>
+            <Button key={t} size='sm' variant={filter === t ? 'default' : 'outline'} disabled={loading} onClick={() => { setFilter(t); setFailed(false) }}>
               {t === 'ALL' ? 'All' : TYPOLOGY_LABEL[t]}
               <span className='ms-1 text-xs opacity-70 tabular-nums'>{count(t)}</span>
             </Button>
@@ -281,6 +326,18 @@ export function AlertTable({ alerts }: { alerts: TypologyAlertRow[] }) {
             ))}
           </TableBody>
         </Table>
+        {rows.length < total && (
+          <div className='flex flex-wrap items-center justify-center gap-3 pt-3'>
+            <Button variant='outline' size='sm' disabled={loading} onClick={() => void showMore()}>
+              {loading ? 'Loading…' : `Show ${fmtInt(Math.min(ALERT_PAGE, total - rows.length))} more`}
+            </Button>
+            {failed && (
+              <span role='alert' className='text-xs text-muted-foreground'>
+                The other alerts could not be loaded. Try again in a minute.
+              </span>
+            )}
+          </div>
+        )}
         {rows.some((a) => !a.account_published) && <UnpublishedNote />}
       </CardContent>
     </Card>

@@ -25,7 +25,11 @@ export const useAppStore = create<AppState>()(
       setShowLabels: (v) => set({ showLabels: v }),
       alertStatus: {},
       setAlertStatus: (id, s) =>
-        set((st) => ({ alertStatus: { ...st.alertStatus, [id]: s } })),
+        set((st) => {
+          const next = { ...st.alertStatus, [id]: s }
+          if (s === 'new') delete next[id]
+          return { alertStatus: next }
+        }),
       resetAlerts: () => set({ alertStatus: {} }),
     }),
     { name: 'aml-cycle-app' }

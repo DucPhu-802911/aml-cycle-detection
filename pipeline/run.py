@@ -151,7 +151,9 @@ def main():
         pass_through_min_out=cfg.pass_through_min_out,
         validate_currency=False,
     )
-    typ_alerts_pd = typ_alerts_df.orderBy(F.desc("laundering_tx"), F.desc("tx_count"), "day", "account").toPandas()
+    # Alert ids are numbered in this order, so it must not use the label: a low id would give the answer away.
+    typ_alerts_pd = typ_alerts_df.orderBy(
+        F.desc("tx_count"), F.desc("amount_usd"), "day", "typology", "account").toPandas()
     if len(typ_alerts_pd) > 0:
         typ_alerts_pd.insert(
             0,

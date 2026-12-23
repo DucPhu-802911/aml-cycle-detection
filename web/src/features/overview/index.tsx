@@ -177,7 +177,7 @@ function Body({ d }: { d: OverviewT }) {
             <CardDescription>
               Most money that comes back is not from the “CYCLE” scheme: it
               appears where the same accounts take part in several laundering
-              schemes (a cycle may count under 2 schemes).
+              schemes (one cycle may count under several schemes).
             </CardDescription>
           </CardHeader>
           <CardContent>
@@ -227,6 +227,7 @@ export function ExecutiveSummary({ d }: { d: OverviewT }) {
   const rt = d.typologies?.find((t) => t.typology === 'ROUND_TRIP')
   const all = d.typologies?.find((t) => t.typology === 'COMBINED')
   const pit = d.pit_summary
+  const topK = pit?.top_k ?? Math.min(200, m.cycles2 + m.cycles3)
   const bullets = [
     {
       icon: <Target className='size-4' />,
@@ -254,7 +255,8 @@ export function ExecutiveSummary({ d }: { d: OverviewT }) {
       icon: <ShieldCheck className='size-4' />,
       text: (
         <>
-          <b>{fmtPct(pit.pit_p200, 0)} Precision@200</b> with a zero-leakage
+          <b>{fmtPct(pit.pit_p200, 0)} Precision@{topK}</b>
+          {topK < 200 && ' (all hold-out cycles at this window)'} with a zero-leakage
           point-in-time (7-day trailing) score, vs {fmtPct(pit.batch_p200, 1)}{' '}
           batch and {fmtPct(pit.random_base, 0)} random order.
         </>

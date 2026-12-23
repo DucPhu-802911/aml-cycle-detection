@@ -39,9 +39,11 @@ import {
   TableRow,
 } from '@/components/ui/table'
 import { ChartTooltip, axisProps, gridProps } from '@/components/chart-kit'
+import { ConfirmDialog } from '@/components/confirm-dialog'
 import {
   AccountLink,
   CycleLink,
+  DateTime,
   ErrorBox,
   LabelBadge,
   LabelToggle,
@@ -89,12 +91,16 @@ export function Body({ d }: { d: AlertsT }) {
   const [modeState, setMode] = useState<Mode>(DEFAULT_RISK_MODE)
   const mode: Mode = hasPit ? modeState : 'batch'
   const [filter, setFilter] = useState<AlertStatus | 'all'>('all')
+  const [confirmReset, setConfirmReset] = useState(false)
+  const decided = Object.keys(alertStatus).length
   const ranked = useMemo(() => rankQueue(d.rows, mode, d.limit ?? d.rows.length), [d.rows, d.limit, mode])
   const counts = useMemo(() => {
     const c: Record<AlertStatus, number> = { new: 0, reviewed: 0, suspicious: 0, dismissed: 0 }
     ranked.forEach((r) => c[alertStatus[r.cycle_id] ?? 'new']++)
     return c
   }, [ranked, alertStatus])
+  /** A second click on the active decision takes it back. */
+  const decide = (id: string, s: AlertStatus) => setAlertStatus(id, alertStatus[id] === s ? 'new' : s)
   const rows = ranked.filter((r) => filter === 'all' || (alertStatus[r.cycle_id] ?? 'new') === filter)
   const bands = (mode === 'pit' && d.bands_pit) || d.bands
   const p200 = d.precision_curve.find((p) => p.k === 200)
@@ -186,12 +192,22 @@ export function Body({ d }: { d: AlertsT }) {
               <ShieldAlert className='size-4' /> Cases {filter !== 'all' && `· ${STATUS[filter].label}`}
             </CardTitle>
             <CardDescription>
-              Top {ranked.length} by {mode === 'pit' ? 'point-in-time' : 'batch'} risk score, then by time.
+              Top {ranked.length} by {mode === 'pit' ? 'point-in-time' : 'batch'} risk score, then by{' '}
+              {mode === 'pit' ? 'batch' : 'point-in-time'} score, then by the time the cycle closed.
             </CardDescription>
           </div>
-          <Button variant='ghost' size='sm' onClick={() => { resetAlerts(); setFilter('all') }}>
+          <Button variant='ghost' size='sm' disabled={!decided} onClick={() => setConfirmReset(true)}>
             <RotateCcw className='size-4' /> Reset decisions
           </Button>
+          <ConfirmDialog
+            open={confirmReset}
+            onOpenChange={setConfirmReset}
+            title='Reset all decisions?'
+            desc={`This clears ${fmtInt(decided)} decision${decided === 1 ? '' : 's'} stored in this browser. To undo one decision only, click its button again.`}
+            confirmText='Reset all'
+            destructive
+            handleConfirm={() => { resetAlerts(); setFilter('all'); setConfirmReset(false) }}
+          />
         </CardHeader>
         <CardContent className='overflow-x-auto'>
           <Table>
@@ -199,10 +215,10 @@ export function Body({ d }: { d: AlertsT }) {
               <TableRow>
                 <TableHead>#</TableHead>
                 <TableHead>Case</TableHead>
-                <TableHead>{mode === 'pit' ? 'Risk (PIT 7d)' : 'Risk (Batch)'}</TableHead>
+                <TableHead className='whitespace-normal'>{mode === 'pit' ? 'Risk (PIT 7d)' : 'Risk (Batch)'}</TableHead>
                 <TableHead>Why</TableHead>
                 <TableHead>Origin</TableHead>
-                <TableHead>Start</TableHead>
+                <TableHead>Closed</TableHead>
                 <TableHead className='text-end'>Amount</TableHead>
                 <TableHead>Status</TableHead>
                 <TableHead>Decision</TableHead>
@@ -223,9 +239,11 @@ export function Body({ d }: { d: AlertsT }) {
                     <TableCell className='text-muted-foreground tabular-nums'>{ranked.indexOf(r) + 1}</TableCell>
                     <TableCell><CycleLink id={r.cycle_id} /></TableCell>
                     <TableCell><RiskBadge score={score(r, mode)} /></TableCell>
-                    <TableCell className='text-xs text-muted-foreground'>{why.join(' · ') || '–'}</TableCell>
+                    <TableCell className='min-w-24 text-xs whitespace-normal text-muted-foreground'>{why.join(' · ') || '–'}</TableCell>
                     <TableCell><AccountLink id={r.origin} /></TableCell>
-                    <TableCell className='text-xs whitespace-nowrap tabular-nums'>{r.start_ts}</TableCell>
+                    <TableCell className='text-xs tabular-nums' title={`Started ${r.start_ts}`}>
+                      <DateTime value={r.end_ts} />
+                    </TableCell>
                     <TableCell className='text-end whitespace-nowrap tabular-nums'>
                       {fmtAmount(r.amount_out, r.currency_out)}
                       {r.amount_usd !== undefined && r.currency_out !== 'US Dollar' && (
@@ -235,9 +253,9 @@ export function Body({ d }: { d: AlertsT }) {
                     <TableCell className={cn('text-sm', STATUS[st].cls)}>{STATUS[st].label}</TableCell>
                     <TableCell>
                       <div className='flex gap-1'>
-                        <Decision icon={<Eye className='size-3.5' />} label='Reviewed' active={st === 'reviewed'} onClick={() => setAlertStatus(r.cycle_id, 'reviewed')} />
-                        <Decision icon={<Check className='size-3.5' />} label='Suspicious' active={st === 'suspicious'} onClick={() => setAlertStatus(r.cycle_id, 'suspicious')} />
-                        <Decision icon={<X className='size-3.5' />} label='Dismiss' active={st === 'dismissed'} onClick={() => setAlertStatus(r.cycle_id, 'dismissed')} />
+                        <Decision icon={<Eye className='size-3.5' />} label='Reviewed' active={st === 'reviewed'} onClick={() => decide(r.cycle_id, 'reviewed')} />
+                        <Decision icon={<Check className='size-3.5' />} label='Suspicious' active={st === 'suspicious'} onClick={() => decide(r.cycle_id, 'suspicious')} />
+                        <Decision icon={<X className='size-3.5' />} label='Dismiss' active={st === 'dismissed'} onClick={() => decide(r.cycle_id, 'dismissed')} />
                       </div>
                     </TableCell>
                     <TableCell><LabelBadge laundering={r.is_laundering} /></TableCell>
@@ -261,7 +279,7 @@ export function Body({ d }: { d: AlertsT }) {
 
 function Decision({ icon, label, active, onClick }: { icon: React.ReactNode; label: string; active: boolean; onClick: () => void }) {
   return (
-    <Button variant={active ? 'default' : 'outline'} size='icon' className='size-7' onClick={onClick} title={label} aria-label={label}>
+    <Button variant={active ? 'default' : 'outline'} size='icon' className='size-7' onClick={onClick} title={active ? `${label} — click again to undo` : label} aria-label={label} aria-pressed={active}>
       {icon}
     </Button>
   )
@@ -284,13 +302,23 @@ function rankPool(pool: SimPoolRow[], w: Weights, m: Mode) {
   return [...pool].sort((a, b) => s(b) - s(a))
 }
 
-/** Prefix sums of laundering hits and laundering USD along a ranking. */
-function prefix(ranked: SimPoolRow[]) {
+/**
+ * Prefix sums of laundering hits and laundering USD along a ranking. Cases share transactions, so each
+ * labelled transaction adds its USD only with the first case that contains it.
+ */
+function prefix(ranked: SimPoolRow[], txUsd: number[] | undefined) {
   const hits = [0]
   const usd = [0]
+  const seen = new Set<number>()
   ranked.forEach((r, i) => {
     hits.push(hits[i] + r.laund)
-    usd.push(usd[i] + (r.laund ? r.usd : 0))
+    let sum = usd[i]
+    for (const t of r.tx ?? []) {
+      if (seen.has(t)) continue
+      seen.add(t)
+      sum += txUsd?.[t] ?? 0
+    }
+    usd.push(sum)
   })
   return { hits, usd }
 }
@@ -299,17 +327,19 @@ function prefix(ranked: SimPoolRow[]) {
 function Simulator({ d, mode }: { d: AlertsT; mode: Mode }) {
   const curve = d.precision_curve
   const pool = d.sim_pool?.length ? d.sim_pool : null
+  const txUsd = d.sim_tx_usd
   const hasPitCurve = curve.some((p) => p.precision_at_k_pit !== undefined)
   const maxK = pool?.length ?? curve[curve.length - 1]?.k ?? 100
   const [k, setK] = useState(Math.min(200, maxK))
-  const [minutes, setMinutes] = useState(20)
+  const [minutesText, setMinutesText] = useState('20')
+  const minutes = Number(minutesText) >= 1 ? Number(minutesText) : null
   const [w, setW] = useState<Weights>(DEFAULT_W)
   const isDefault = W_LABEL.every(([key]) => w[key] === DEFAULT_W[key])
 
   const sim = useMemo(() => {
     if (!pool) return null
-    const pit = prefix(rankPool(pool, w, 'pit'))
-    const batch = prefix(rankPool(pool, w, 'batch'))
+    const pit = prefix(rankPool(pool, w, 'pit'), txUsd)
+    const batch = prefix(rankPool(pool, w, 'batch'), txUsd)
     const base = pit.hits[pool.length] / pool.length
     const chart = curve.map((p) => ({
       k: p.k,
@@ -318,7 +348,7 @@ function Simulator({ d, mode }: { d: AlertsT; mode: Mode }) {
       batch: batch.hits[Math.min(p.k, pool.length)] / Math.min(p.k, pool.length),
     }))
     return { pit, batch, base, chart }
-  }, [pool, w, curve])
+  }, [pool, txUsd, w, curve])
 
   // KPI values: live from the pool, else nearest published curve point
   let kk: number, precision: number, base: number, usd: number | null
@@ -327,7 +357,7 @@ function Simulator({ d, mode }: { d: AlertsT; mode: Mode }) {
     kk = Math.max(1, Math.min(k, maxK))
     const p = mode === 'pit' ? sim.pit : sim.batch
     precision = p.hits[kk] / kk
-    usd = p.usd[kk]
+    usd = txUsd ? p.usd[kk] : null // an older API does not send the transactions
     base = sim.base
     chart = sim.chart
   } else {
@@ -340,7 +370,7 @@ function Simulator({ d, mode }: { d: AlertsT; mode: Mode }) {
   }
   const hits = Math.round(precision * kk)
   const random = Math.round(base * kk)
-  const hours = (kk * minutes) / 60
+  const hours = minutes === null ? null : (kk * minutes) / 60
   const showPit = sim !== null || hasPitCurve
 
   return (
@@ -363,12 +393,12 @@ function Simulator({ d, mode }: { d: AlertsT; mode: Mode }) {
         <div className='flex flex-wrap items-center gap-x-6 gap-y-2 text-sm'>
           <label className='flex items-center gap-2'>
             Review the top
-            <input type='range' min={10} max={maxK} step={10} value={Math.min(k, maxK)} onChange={(e) => setK(Number(e.target.value))} className='w-36 accent-[var(--viz-method)]' aria-label='Review capacity K' />
+            <input type='range' min={10} max={Math.ceil(maxK / 10) * 10} step={10} value={Math.min(k, maxK)} onChange={(e) => setK(Number(e.target.value))} className='w-36 accent-[var(--viz-method)]' aria-label='Review capacity K' />
             <b className='w-12 tabular-nums'>{fmtInt(kk)}</b> cases
           </label>
           <label className='flex items-center gap-2'>
             at
-            <Input type='number' min={1} value={minutes} onChange={(e) => setMinutes(Math.max(1, Number(e.target.value) || 1))} className='h-8 w-16' />
+            <Input type='number' min={1} value={minutesText} onChange={(e) => setMinutesText(e.target.value)} onBlur={() => minutes === null && setMinutesText('20')} aria-label='Minutes per case' className='h-8 w-16' />
             min each
           </label>
         </div>
@@ -399,8 +429,8 @@ function Simulator({ d, mode }: { d: AlertsT; mode: Mode }) {
         <div className='grid grid-cols-2 gap-2 text-center lg:grid-cols-4'>
           <Kpi value={fmtInt(hits)} label={`laundering cases found (Precision@K ${fmtPct(precision, 0)})`} accent />
           <Kpi value={fmtInt(random)} label={`if reviewed in random order (${fmtPct(base, 0)}) · ${random ? `${(hits / random).toFixed(1)}×` : '–'} lift`} />
-          <Kpi value={usd === null ? '–' : fmtUsd(usd)} label='approx. USD laundering captured (true positives in top-K)' />
-          <Kpi value={`${hours.toFixed(0)} h`} label={`analyst workload (${(hours / 8).toFixed(1)} days)`} />
+          <Kpi value={usd === null ? '–' : fmtUsd(usd)} label='approx. USD laundering captured (each transaction counted once)' />
+          <Kpi value={hours === null ? '–' : `${hours.toFixed(0)} h`} label={`analyst workload${hours === null ? '' : ` (${(hours / 8).toFixed(1)} days)`}`} />
         </div>
 
         <div className='space-y-2'>

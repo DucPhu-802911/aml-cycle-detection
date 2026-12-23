@@ -1,3 +1,5 @@
+import { type MonitoringAlert } from '@/lib/monitoring-api'
+
 export const STR_DRAFT_NOTICE =
   'DRAFT for the compliance officer. Not the official form of the State Bank of Vietnam; check every field and complete the reporting entity\u2019s details before filing.'
 
@@ -37,8 +39,31 @@ export function formatDecimalAmount(
   return currency ? `${formatted} ${currency}` : formatted
 }
 
+/** Reason codes of the sanctions matcher (aml_sanctions/match.py) in plain words. */
+const SANCTIONS_REASONS: Record<string, string> = {
+  exact_normalized_match: 'Same name',
+  fuzzy_match: 'Similar name',
+  token_order_invariant: 'Same words in another order',
+  alias_match: 'Matched a listed alias',
+  primary_name_match: 'Matched the main listed name',
+  diacritics_normalized: 'Accents ignored',
+  dob_exact_match: 'Same date of birth',
+  dob_year_match: 'Same year of birth',
+  alias_dob_match: 'Date of birth of the alias',
+  alias_quality: 'Alias quality',
+  entity_type_filter: 'Entity type',
+  token_sort: 'Sorted-words similarity',
+  token_set: 'Shared-words similarity',
+  jaro_winkler: 'Spelling similarity',
+}
+
 export function formatReason(reason: unknown): string {
-  if (typeof reason === 'string') return reason
+  if (typeof reason === 'string') {
+    const [code, ...value] = reason.split('=')
+    const label = SANCTIONS_REASONS[code]
+    if (!label) return reason
+    return value.length ? `${label}: ${value.join('=')}` : label
+  }
   if (reason && typeof reason === 'object') {
     const obj = reason as {
       label?: unknown
@@ -62,6 +87,35 @@ export function formatReason(reason: unknown): string {
     return JSON.stringify(reason)
   } catch {
     return String(reason)
+  }
+}
+
+const SANCTIONS_LISTS: Record<string, string> = {
+  OFAC_SDN: 'OFAC SDN list',
+  UN: 'UN Security Council list',
+}
+
+/** Who a sanctions alert matched: the list and listed name, and the name that was screened. */
+export function sanctionsMatch(
+  alert: Pick<MonitoringAlert, 'source' | 'evidence'>
+): { listed: string; screened: string | null } | null {
+  if (alert.source !== 'sanctions') return null
+  const field = (key: string) => {
+    const v = alert.evidence?.[key]
+    return typeof v === 'string' && v.trim() ? v.trim() : null
+  }
+  const list = field('list')
+  const name = field('listed_name')
+  const matched = field('matched_name')
+  const entry = field('entry_id')
+  const listName = list ? (SANCTIONS_LISTS[list] ?? list) : 'Sanctions list'
+  const alias =
+    matched && matched !== name
+      ? ` (${alert.evidence.is_alias === true ? 'alias' : 'matched name'}: ${matched})`
+      : ''
+  return {
+    listed: `${listName}: ${name ?? 'name not recorded'}${alias}${entry ? ` · entry ${entry}` : ''}`,
+    screened: field('screened_name'),
   }
 }
 

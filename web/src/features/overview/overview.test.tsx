@@ -21,6 +21,18 @@ it('says how many cycles the daily chart leaves out', () => {
   )
 })
 
+it('names the number of cases the precision covers when there are fewer than 200', () => {
+  const pit = { pit_p200: 0.17, batch_p200: 0.17, random_base: 0.17 }
+  const show = (pit_summary: object, metrics: object) => {
+    cleanup()
+    render(<ExecutiveSummary d={{ metrics, pit_summary } as unknown as Overview} />)
+    return document.body.textContent
+  }
+  expect(show({ ...pit, top_k: 42 }, {})).toMatch(/Precision@42 \(all hold-out cycles/)
+  expect(show({ ...pit, top_k: 200 }, {})).toMatch(/Precision@200 with/)
+  expect(show(pit, { cycles2: 40, cycles3: 4 })).toMatch(/Precision@44 /) // an older API
+})
+
 it('labels the ensemble figures with their fixed 24 h window', () => {
   const t = (typology: string, recall: number) => ({ typology, recall, precision: 0.1, amount_usd_laundering: 1 })
   const d = { metrics: {}, typologies: [t('ROUND_TRIP', 0.051), t('COMBINED', 0.142)] }

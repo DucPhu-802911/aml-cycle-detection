@@ -1,5 +1,5 @@
-import { useState } from 'react'
-import { useNavigate } from '@tanstack/react-router'
+import { useEffect } from 'react'
+import { getRouteApi } from '@tanstack/react-router'
 import {
   ArrowDown,
   ArrowUp,
@@ -15,10 +15,17 @@ import {
   useApi,
   usePagedApi,
 } from '@/lib/api'
+import {
+  type CycleSort,
+  type CyclesSearch,
+  parseCyclesSearch,
+  useLastSearch,
+} from '@/lib/list-search'
 import { getAccountCycles, getRiskScore } from '@/lib/risk'
 import { currencyShort, fmtAmount, fmtHours, fmtInt, fmtUsd } from '@/lib/format'
 import { cn } from '@/lib/utils'
 import { useAppStore } from '@/stores/app-store'
+import { useDraft } from '@/hooks/use-draft'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
@@ -41,50 +48,72 @@ import {
 import {
   AccountLink,
   CycleLink,
+  DateTime,
   ErrorBox,
   LabelBadge,
   LabelToggle,
   Loading,
   Page,
   RiskBadge,
+  SnapshotNote,
   WindowSlider,
-  useDebounced,
+  useSlow,
 } from '@/components/shared'
 
 type Facets = { payment_formats: string[]; currencies: string[]; days: string[] }
 
 const ALL = '__all'
+const route = getRouteApi('/_app/cycles/')
 
 export function Cycles() {
   const { windowHours, setWindowHours } = useAppStore()
-  const navigate = useNavigate()
-  const [hops, setHops] = useState(ALL)
-  const [format, setFormat] = useState(ALL)
-  const [currency, setCurrency] = useState(ALL)
-  const [day, setDay] = useState(ALL)
-  const [minScore, setMinScore] = useState(ALL)
-  const [labelF, setLabelF] = useState(ALL)
-  const [minAmount, setMinAmount] = useState('')
-  const [search, setSearch] = useState('')
-  const [page, setPage] = useState(1)
-  const [sort, setSort] = useState('risk_score_pit')
-  const [order, setOrder] = useState<'asc' | 'desc'>('desc')
+  const url = route.useSearch()
+  const navigate = route.useNavigate()
+  const { page = 1, sort = 'risk_score_pit', order = 'desc' } = url
   const pageSize = 20
+  const w = url.window ?? windowHours
 
-  const w = useDebounced(windowHours)
-  const q = useDebounced(search.trim(), 400)
-  const amt = useDebounced(minAmount, 400)
-  const v = (x: string) => (x === ALL ? undefined : x)
+  /** Every change but a page change starts again at page 1. */
+  const update = (patch: CyclesSearch) =>
+    void navigate({
+      search: (prev) => ({ ...prev, page: undefined, ...patch }),
+      replace: true,
+      resetScroll: false,
+    })
+  const [search, setSearch] = useDraft(url.q ?? '', (q) => update({ q: q || undefined }))
+  const [minAmount, setMinAmount] = useDraft(url.min?.toString() ?? '', (v) =>
+    update({ min: Number(v) > 0 ? Number(v) : undefined })
+  )
+  const [window, setWindow] = useDraft(
+    w,
+    (x) => {
+      setWindowHours(x)
+      update({ window: x })
+    },
+    250
+  )
+  // The window is shared by all pages: the URL wins, and always carries it so that a link shows the same list.
+  useEffect(() => {
+    if (url.window !== undefined) setWindowHours(url.window)
+    else
+      void navigate({
+        search: (prev) => ({ ...prev, window: useAppStore.getState().windowHours }),
+        replace: true,
+        resetScroll: false,
+      })
+  }, [url.window, setWindowHours, navigate])
+  useEffect(() => useLastSearch.setState({ cycles: url }), [url])
+
   const filters = {
     window: w,
-    hops: v(hops),
-    min_score: v(minScore),
-    payment_format: v(format),
-    currency: v(currency),
-    min_amount_usd: Number(amt) > 0 ? amt : undefined,
-    day: v(day),
-    laundering: v(labelF),
-    q: q || undefined,
+    hops: url.hops,
+    min_score: url.risk,
+    payment_format: url.format,
+    currency: url.currency,
+    min_amount_usd: url.min,
+    day: url.day,
+    laundering: url.truth,
+    q: url.q?.trim() || undefined,
   }
   const data = usePagedApi<CyclePage>(
     buildPath('/api/cycles', { ...filters, page, page_size: pageSize, sort, order })
@@ -92,51 +121,57 @@ export function Cycles() {
   const facets = useApi<Facets>('/api/cycles/facets').data
 
   const reset = () => {
-    setHops(ALL); setFormat(ALL); setCurrency(ALL); setDay(ALL)
-    setMinScore(ALL); setLabelF(ALL); setMinAmount(''); setSearch(''); setPage(1)
+    setSearch('')
+    setMinAmount('')
+    void navigate({ search: { window: w }, replace: true, resetScroll: false })
   }
-  const set = (fn: (s: string) => void) => (s: string) => {
-    fn(s)
-    setPage(1)
-  }
-  const toggleSort = (col: string) => {
-    if (sort === col) setOrder(order === 'desc' ? 'asc' : 'desc')
-    else {
-      setSort(col)
-      setOrder('desc')
-    }
-    setPage(1)
-  }
+  const pick = (key: 'hops' | 'risk' | 'format' | 'currency' | 'day' | 'truth') => ({
+    value: url[key]?.toString() ?? ALL,
+    onChange: (v: string) => update(parseCyclesSearch({ ...url, page: undefined, [key]: v === ALL ? undefined : v })),
+  })
+  const toggleSort = (col: CycleSort) =>
+    update({
+      sort: col === 'risk_score_pit' ? undefined : col,
+      order: sort === col && order === 'desc' ? 'asc' : undefined,
+    })
+  const waiting = useSlow(data.isPrevious)
+  const shown = waiting ? undefined : data.data
   const total = data.data?.total ?? 0
   const pages = Math.max(1, Math.ceil(total / pageSize))
+  // An old link can point past the last page.
+  const tooFar = !!data.data && !data.isPrevious && !data.usingSnapshot && page > pages
+  useEffect(() => {
+    if (tooFar) void navigate({ search: (prev) => ({ ...prev, page: pages }), replace: true })
+  }, [tooFar, pages, navigate])
 
   return (
     <Page
       title='Cycle explorer'
       description='Every round trip found by the pipeline. Filters run as SQL in DuckDB on the API; the window slider is exact for any value from 1 to 72 hours because each cycle stores its largest step gap.'
-      actions={<WindowSlider value={windowHours} onChange={(x) => { setWindowHours(x); setPage(1) }} />}
+      actions={<WindowSlider value={window} onChange={setWindow} />}
     >
+      <SnapshotNote show={data.usingSnapshot} />
       <Card>
         <CardContent className='space-y-4'>
           <div className='flex flex-wrap items-center gap-2'>
             <Input
-              placeholder='Cycle ID or exact account (bank_account)…'
+              placeholder='Cycle ID or account number…'
               value={search}
-              onChange={(e) => { setSearch(e.target.value); setPage(1) }}
+              onChange={(e) => setSearch(e.target.value)}
               className='h-8 w-full sm:w-72'
             />
-            <Filter value={hops} onChange={set(setHops)} label='Hops' options={[['2', '2 hops'], ['3', '3 hops']]} />
-            <Filter value={minScore} onChange={set(setMinScore)} label='Risk' options={[['75', 'High (≥ 75)'], ['45', 'Medium+ (≥ 45)']]} />
-            <Filter value={format} onChange={set(setFormat)} label='Payment' options={(facets?.payment_formats ?? []).map((f) => [f, f])} />
-            <Filter value={currency} onChange={set(setCurrency)} label='Currency' options={(facets?.currencies ?? []).map((c) => [c, c])} />
-            <Filter value={day} onChange={set(setDay)} label='Start day' options={(facets?.days ?? []).map((c) => [c, c])} />
-            <Filter value={labelF} onChange={set(setLabelF)} label='Ground truth' options={[['true', 'Laundering'], ['false', 'Normal']]} />
+            <Filter {...pick('hops')} label='Hops' options={[['2', '2 hops'], ['3', '3 hops']]} />
+            <Filter {...pick('risk')} label='Risk' options={[['75', 'High (≥ 75)'], ['45', 'Medium+ (≥ 45)']]} />
+            <Filter {...pick('format')} label='Payment' options={(facets?.payment_formats ?? []).map((f) => [f, f])} />
+            <Filter {...pick('currency')} label='Currency' options={(facets?.currencies ?? []).map((c) => [c, c])} />
+            <Filter {...pick('day')} label='Start day' options={(facets?.days ?? []).map((c) => [c, c])} />
+            <Filter {...pick('truth')} label='Ground truth' options={[['true', 'Laundering'], ['false', 'Normal']]} />
             <Input
               placeholder='Min amount (USD)'
               type='number'
               value={minAmount}
-              onChange={(e) => { setMinAmount(e.target.value); setPage(1) }}
-              className='h-8 w-36'
+              onChange={(e) => setMinAmount(e.target.value)}
+              className='h-8 w-44'
             />
             <Button variant='ghost' size='sm' onClick={reset}>
               <X className='size-4' /> Reset
@@ -152,31 +187,38 @@ export function Cycles() {
           </div>
 
           <div className='text-sm text-muted-foreground'>
-            {fmtInt(total)} cycles match · page {page} of {pages}
+            {data.isPrevious
+              ? 'Updating the list…'
+              : shown && `${fmtInt(total)} cycles match · page ${page} of ${pages}`}
           </div>
 
-          {!data.data && data.isLoading && <Loading />}
-          {!data.data && data.isError && <ErrorBox error={data.error} />}
-          {data.data && (
-            <div className={cn('overflow-x-auto rounded-md border', data.isFetching && 'opacity-70')}>
+          {!shown && !data.isError && (
+            <Loading label={waiting ? 'Waiting for the API server…' : undefined} />
+          )}
+          {!shown && data.isError && <ErrorBox error={data.error} />}
+          {shown && (
+            <div
+              aria-busy={data.isPrevious}
+              className={cn('overflow-x-auto rounded-md border', data.isFetching && 'opacity-70')}
+            >
               <Table>
                 <TableHeader>
                   <TableRow>
                     <TableHead>Cycle</TableHead>
                     <SortHead col='risk_score_pit' label='Risk (PIT 7d)' {...{ sort, order, toggleSort }} />
                     <SortHead col='risk_score_batch' label='Batch' {...{ sort, order, toggleSort }} />
-                    <TableHead>Path (account · bank)</TableHead>
+                    <TableHead>Path</TableHead>
                     <SortHead col='start_ts' label='Start' {...{ sort, order, toggleSort }} />
                     <SortHead col='duration_h' label='Duration' {...{ sort, order, toggleSort }} />
                     <SortHead col='amount_usd' label='Amount out (by USD)' {...{ sort, order, toggleSort }} />
                     <TableHead>Returned</TableHead>
                     <TableHead>Format</TableHead>
                     <SortHead col='account_cycles_pit' label='Acct cycles (7d)' {...{ sort, order, toggleSort }} />
-                    <TableHead>Ground truth</TableHead>
+                    <TableHead className='whitespace-normal'>Ground truth</TableHead>
                   </TableRow>
                 </TableHeader>
                 <TableBody>
-                  {data.data.rows.map((r) => (
+                  {shown.rows.map((r) => (
                     <TableRow
                       key={r.cycle_id}
                       className='cursor-pointer'
@@ -198,7 +240,7 @@ export function Cycles() {
                           ))}
                         </div>
                       </TableCell>
-                      <TableCell className='text-xs whitespace-nowrap tabular-nums'>{r.start_ts}</TableCell>
+                      <TableCell className='text-xs tabular-nums'><DateTime value={r.start_ts} /></TableCell>
                       <TableCell className='tabular-nums'>{fmtHours(r.duration_h)}</TableCell>
                       <TableCell className='text-end whitespace-nowrap tabular-nums'>
                         {fmtAmount(r.amount_out, r.currency_out)}
@@ -226,7 +268,7 @@ export function Cycles() {
                       <TableCell><LabelBadge laundering={r.is_laundering} /></TableCell>
                     </TableRow>
                   ))}
-                  {data.data.rows.length === 0 && (
+                  {shown.rows.length === 0 && (
                     <TableRow>
                       <TableCell colSpan={11} className='py-10 text-center text-muted-foreground'>
                         No cycle matches these filters.
@@ -239,10 +281,10 @@ export function Cycles() {
           )}
 
           <div className='flex items-center justify-end gap-2'>
-            <Button variant='outline' size='sm' disabled={page <= 1} onClick={() => setPage(page - 1)}>
+            <Button variant='outline' size='sm' disabled={page <= 1} onClick={() => update({ page: page - 1 })}>
               <ChevronLeft className='size-4' /> Prev
             </Button>
-            <Button variant='outline' size='sm' disabled={page >= pages} onClick={() => setPage(page + 1)}>
+            <Button variant='outline' size='sm' disabled={data.isPrevious || page >= pages} onClick={() => update({ page: page + 1 })}>
               Next <ChevronRight className='size-4' />
             </Button>
           </div>
@@ -287,20 +329,20 @@ function SortHead({
   order,
   toggleSort,
 }: {
-  col: string
+  col: CycleSort
   label: string
   sort: string
   order: string
-  toggleSort: (c: string) => void
+  toggleSort: (c: CycleSort) => void
 }) {
   return (
     <TableHead>
       <button
-        className='inline-flex items-center gap-1 whitespace-nowrap hover:text-foreground'
+        className='inline-flex items-center gap-1 text-start whitespace-normal hover:text-foreground'
         onClick={() => toggleSort(col)}
       >
         {label}
-        {sort === col && (order === 'desc' ? <ArrowDown className='size-3' /> : <ArrowUp className='size-3' />)}
+        {sort === col && (order === 'desc' ? <ArrowDown className='size-3 shrink-0' /> : <ArrowUp className='size-3 shrink-0' />)}
       </button>
     </TableHead>
   )

@@ -57,6 +57,7 @@ import {
 import { Textarea } from '@/components/ui/textarea'
 import { Loading } from '@/components/shared'
 import {
+  AlertReasons,
   AlertStatusBadge,
   CaseStatusBadge,
   DecisionBadge,
@@ -69,7 +70,6 @@ import {
   STR_DRAFT_NOTICE,
   formatDecimalAmount,
   formatEventLabel,
-  formatReason,
   formatScore,
   formatUtcTimestamp,
   shortUuid,
@@ -489,7 +489,7 @@ function CaseDetailBody({ caseId }: { caseId: string }) {
         <CardContent>
           <Alert className='border-status-warning/60 bg-status-warning/5'>
             <ShieldAlert className='size-4 text-status-warning' />
-            <AlertTitle className='text-sm'>
+            <AlertTitle className='line-clamp-none text-sm'>
               Draft notice — not an official State Bank of Vietnam form
             </AlertTitle>
             <AlertDescription className='text-xs'>
@@ -825,7 +825,6 @@ function CaseAlertsCard({ detail }: { detail: CaseDetailResponse }) {
               </TableHeader>
               <TableBody>
                 {detail.alerts.map((a) => {
-                  const reasons = Array.isArray(a.reasons) ? a.reasons : []
                   return (
                     <TableRow key={a.id}>
                       <TableCell>
@@ -843,24 +842,8 @@ function CaseAlertsCard({ detail }: { detail: CaseDetailResponse }) {
                       <TableCell className='text-xs whitespace-nowrap text-muted-foreground tabular-nums'>
                         {formatUtcTimestamp(a.as_of)}
                       </TableCell>
-                      <TableCell className='max-w-sm'>
-                        {reasons.length > 0 ? (
-                          <div className='flex flex-wrap gap-1'>
-                            {reasons.map((r, idx) => (
-                              <Badge
-                                key={idx}
-                                variant='secondary'
-                                className='text-[11px] font-normal'
-                              >
-                                {formatReason(r)}
-                              </Badge>
-                            ))}
-                          </div>
-                        ) : (
-                          <span className='text-xs text-muted-foreground'>
-                            –
-                          </span>
-                        )}
+                      <TableCell>
+                        <AlertReasons alert={a} />
                       </TableCell>
                       <TableCell className='text-right font-mono text-xs tabular-nums'>
                         {a.tx_external_ids?.length ?? 0}

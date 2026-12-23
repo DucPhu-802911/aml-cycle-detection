@@ -4,6 +4,7 @@ import { ArrowDownLeft, ArrowLeft, ArrowUpRight } from 'lucide-react'
 import { type AccountDetail as Detail, buildPath, useApi } from '@/lib/api'
 import { getRiskScore } from '@/lib/risk'
 import { fmtAmount, fmtHours, fmtInt, shortAccount } from '@/lib/format'
+import { useLastSearch } from '@/lib/list-search'
 import { useAppStore } from '@/stores/app-store'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -21,6 +22,7 @@ import { FlowGraph } from '@/components/flow-graph'
 import {
   AccountLink,
   CycleLink,
+  DateTime,
   ErrorBox,
   LabelBadge,
   LabelToggle,
@@ -36,6 +38,7 @@ import {
 
 export function AccountDetail({ accountId }: { accountId: string }) {
   const { windowHours, setWindowHours } = useAppStore()
+  const list = useLastSearch((s) => s.accounts)
   const w = useDebounced(windowHours)
   const q = useApi<Detail>(buildPath(`/api/accounts/${encodeURIComponent(accountId)}`, { window: w }))
   return (
@@ -43,7 +46,7 @@ export function AccountDetail({ accountId }: { accountId: string }) {
       title={
         <span className='flex items-center gap-3'>
           <Button variant='ghost' size='icon' asChild>
-            <Link to='/accounts' aria-label='Back to accounts'>
+            <Link to='/accounts' search={list} aria-label='Back to accounts'>
               <ArrowLeft className='size-5' />
             </Link>
           </Button>
@@ -123,7 +126,7 @@ function Body({ d, accountId, window }: { d: Detail; accountId: string; window: 
         <CardHeader className='flex flex-row flex-wrap items-start justify-between gap-2'>
           <div className='space-y-1.5'>
             <CardTitle>Network around this account</CardTitle>
-            <CardDescription>Arrows aggregate all transactions between two accounts — hover an arrow for counts, click a node to move to that account if its profile is published.</CardDescription>
+            <CardDescription>Arrows aggregate all transactions between two accounts — hover or tap an arrow for counts, click a node to move to that account if its profile is published.</CardDescription>
           </div>
           <div className='flex gap-1 rounded-md border p-0.5 text-xs'>
             {[
@@ -194,7 +197,7 @@ function Body({ d, accountId, window }: { d: Detail; accountId: string; window: 
                       <TableCell className='font-mono text-xs'>
                         {[...c.path, c.path[0]].map((a) => (a === accountId ? 'You' : a.slice(a.indexOf('_') + 1))).join(' → ')}
                       </TableCell>
-                      <TableCell className='text-xs whitespace-nowrap tabular-nums'>{c.start_ts}</TableCell>
+                      <TableCell className='text-xs tabular-nums'><DateTime value={c.start_ts} /></TableCell>
                       <TableCell className='tabular-nums'>{fmtHours(c.duration_h)}</TableCell>
                       <TableCell className='text-end whitespace-nowrap tabular-nums'>{fmtAmount(c.amount_out, c.currency_out)}</TableCell>
                       <TableCell><LabelBadge laundering={c.is_laundering} /></TableCell>

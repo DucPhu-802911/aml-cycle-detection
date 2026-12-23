@@ -54,6 +54,7 @@ export function applySessionUser(
     .getQueryCache()
     .findAll({ queryKey: ['monitoring', 'me'] })
     .map((q) => q.queryKey[2] ?? null)
+    .filter((u) => u !== null) // the idle query of a page that waits for the session holds no data
   const hasMonitoringData =
     queryClient.getQueryCache().findAll({ queryKey: ['monitoring'] }).length > 0
   const otherUser =

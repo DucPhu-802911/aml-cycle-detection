@@ -22,7 +22,7 @@ const page = (title: React.ReactNode) =>
 
 it('header actions and the window slider wrap on a narrow screen', () => {
   page('Cycles')
-  const slider = document.querySelector('input[type=range]')!.parentElement!
+  const slider = document.querySelector('input[type=range]')!.parentElement!.parentElement!
   expect(slider.classList.contains('flex-wrap')).toBe(true)
   expect(slider.parentElement!.classList.contains('flex-wrap')).toBe(true)
 })

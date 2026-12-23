@@ -86,6 +86,7 @@ function BandBadge({ band, score }: { band: ScoreResultRow['risk_band']; score: 
 export function ScoreData() {
   const [file, setFile] = useState<File | null>(null)
   const [historyFile, setHistoryFile] = useState<File | null>(null)
+  const [inputKey, setInputKey] = useState(0)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<ScoreApiError | null>(null)
   const [response, setResponse] = useState<ScoreResponse | null>(null)
@@ -103,6 +104,7 @@ export function ScoreData() {
     const sample = new File([TEMPLATE_CSV], 'aml_score_template.csv', { type: 'text/csv' })
     setFile(sample)
     setHistoryFile(null)
+    setInputKey((k) => k + 1) // new pickers: the old ones would keep naming the user's own files
     await runScoring(sample, null)
   }
 
@@ -136,7 +138,9 @@ export function ScoreData() {
   const filteredRows = useMemo(() => {
     if (!response) return []
     const q = search.trim().toLowerCase()
-    return response.results.filter((r) => {
+    // The rank is the place among all scored transactions, whatever the filter shows.
+    const ranked = response.results.map((r, i) => ({ ...r, rank: i + 1 }))
+    return ranked.filter((r) => {
       if (bandFilter === 'FLAGGED' && !r.flagged) return false
       if ((bandFilter === 'High' || bandFilter === 'Medium' || bandFilter === 'Low') && r.risk_band !== bandFilter) {
         return false
@@ -182,8 +186,8 @@ export function ScoreData() {
       'reason_codes',
       'reasons_plain_language',
     ]
-    const csvRows = filteredRows.map((r, i) => ({
-      rank: i + 1,
+    const csvRows = filteredRows.map((r) => ({
+      rank: r.rank,
       row_index: r.row_index,
       tx_id: r.tx_id ?? '',
       timestamp: r.timestamp,
@@ -228,7 +232,7 @@ export function ScoreData() {
       }
     >
       {/* Stateless privacy & limit notice */}
-      <div className='flex flex-wrap items-center gap-2 rounded-md border bg-muted/40 px-3 py-2 text-xs text-muted-foreground'>
+      <div className='flex items-start gap-2 rounded-md border bg-muted/40 px-3 py-2 text-xs text-muted-foreground'>
         <ShieldCheck className='size-4 shrink-0 text-status-good' />
         <span>
           <b>Stateless scoring:</b> uploaded files are processed strictly in memory and never stored.
@@ -255,6 +259,7 @@ export function ScoreData() {
                 Transactions CSV (required, ≤ 5 MB)
               </label>
               <Input
+                key={`main-${inputKey}`}
                 id='main-csv-input'
                 type='file'
                 accept='.csv,text/csv'
@@ -276,6 +281,7 @@ export function ScoreData() {
                 Optional history CSV (past context only)
               </label>
               <Input
+                key={`hist-${inputKey}`}
                 id='hist-csv-input'
                 type='file'
                 accept='.csv,text/csv'
@@ -311,7 +317,7 @@ export function ScoreData() {
               )}
             </Button>
             {response && (
-              <Button variant='outline' onClick={handleExportResults}>
+              <Button variant='outline' disabled={filteredRows.length === 0} onClick={handleExportResults}>
                 <Download className='me-1.5 size-4' />
                 Export CSV ({filteredRows.length.toLocaleString()} rows, formula-safe)
               </Button>
@@ -354,7 +360,7 @@ export function ScoreData() {
                   <TableBody>
                     {error.rowErrors.map((e, i) => (
                       <TableRow key={`${e.row}-${e.field}-${i}`}>
-                        <TableCell className='font-mono text-xs'>{e.row}</TableCell>
+                        <TableCell className='font-mono text-xs'>{e.row === 0 ? 'header' : e.row}</TableCell>
                         <TableCell className='text-xs'>{e.section ?? 'transactions'}</TableCell>
                         <TableCell className='font-mono text-xs'>{e.field}</TableCell>
                         <TableCell className='text-xs'>{e.message}</TableCell>
@@ -421,13 +427,13 @@ export function ScoreData() {
                   </Button>
                 ))}
                 <Input
-                  placeholder='Filter account, tx_id, reason…'
+                  placeholder='Filter account, tx ID, reason…'
                   value={search}
                   onChange={(e) => {
                     setSearch(e.target.value)
                     setPage(1)
                   }}
-                  className='h-8 w-52'
+                  className='h-8 w-60'
                 />
               </div>
             </CardHeader>
@@ -453,8 +459,8 @@ export function ScoreData() {
                         </TableCell>
                       </TableRow>
                     ) : (
-                      pageRows.map((row, idx) => {
-                        const rank = (safePage - 1) * PAGE_SIZE + idx + 1
+                      pageRows.map((row) => {
+                        const { rank } = row
                         return (
                           <TableRow key={`${row.row_index}-${rank}`}>
                             <TableCell className='font-mono text-xs text-muted-foreground'>

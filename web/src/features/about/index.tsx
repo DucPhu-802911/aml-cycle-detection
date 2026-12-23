@@ -112,17 +112,17 @@ export function About() {
               <TableHeader>
                 <TableRow>
                   <TableHead>Model / Evaluation Slice</TableHead>
-                  <TableHead className='text-right'>PR-AUC</TableHead>
-                  <TableHead className='text-right'>F1 @ τ</TableHead>
-                  <TableHead className='text-right'>Precision</TableHead>
-                  <TableHead className='text-right'>Recall</TableHead>
-                  <TableHead className='text-right'>P@100 / P@500</TableHead>
-                  <TableHead className='text-right'>Recall @ 250/d</TableHead>
+                  <TableHead className='text-right whitespace-normal'>PR-AUC</TableHead>
+                  <TableHead className='text-right whitespace-normal'>F1 @ τ</TableHead>
+                  <TableHead className='text-right whitespace-normal'>Precision</TableHead>
+                  <TableHead className='text-right whitespace-normal'>Recall</TableHead>
+                  <TableHead className='text-right whitespace-normal'>P@100 / P@500</TableHead>
+                  <TableHead className='text-right whitespace-normal'>Recall @ 250/d</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody className='text-xs'>
                 <TableRow className='bg-muted/40 font-medium'>
-                  <TableCell>LightGBM (70 past-only features) — HI-Small Test (Days 9–10, 863k tx)</TableCell>
+                  <TableCell className='min-w-48 whitespace-normal'>LightGBM (70 past-only features) — HI-Small Test (Days 9–10, 863k tx)</TableCell>
                   <TableCell className='text-right font-mono'>{test ? test.pr_auc.toFixed(4) : '0.5488'}</TableCell>
                   <TableCell className='text-right font-mono'>{test ? pct(test.at_threshold.f1) : '60.03%'}</TableCell>
                   <TableCell className='text-right font-mono'>{test ? pct(test.at_threshold.precision) : '85.19%'}</TableCell>
@@ -135,7 +135,7 @@ export function About() {
                   </TableCell>
                 </TableRow>
                 <TableRow>
-                  <TableCell>Baseline: Degree-only LightGBM (HI-Small Test)</TableCell>
+                  <TableCell className='min-w-48 whitespace-normal'>Baseline: Degree-only LightGBM (HI-Small Test)</TableCell>
                   <TableCell className='text-right font-mono'>{base ? base.degree_only_lgbm.pr_auc.toFixed(4) : '0.0753'}</TableCell>
                   <TableCell className='text-right font-mono'>{base ? pct(base.degree_only_lgbm.at_threshold.f1) : '15.88%'}</TableCell>
                   <TableCell className='text-right font-mono'>{base ? pct(base.degree_only_lgbm.at_threshold.precision) : '19.28%'}</TableCell>
@@ -148,7 +148,7 @@ export function About() {
                   </TableCell>
                 </TableRow>
                 <TableRow>
-                  <TableCell>Baseline: 2–3 hop Cycle Rule ≤ 24h (HI-Small Test)</TableCell>
+                  <TableCell className='min-w-48 whitespace-normal'>Baseline: 2–3 hop Cycle Rule ≤ 24h (HI-Small Test)</TableCell>
                   <TableCell className='text-right font-mono'>—</TableCell>
                   <TableCell className='text-right font-mono'>{base ? pct(base.cycle_rule_24h.f1) : '5.73%'}</TableCell>
                   <TableCell className='text-right font-mono'>{base ? pct(base.cycle_rule_24h.precision) : '11.04%'}</TableCell>
@@ -157,7 +157,7 @@ export function About() {
                   <TableCell className='text-right font-mono'>—</TableCell>
                 </TableRow>
                 <TableRow>
-                  <TableCell>Baseline: Amount-only USD (HI-Small Test)</TableCell>
+                  <TableCell className='min-w-48 whitespace-normal'>Baseline: Amount-only USD (HI-Small Test)</TableCell>
                   <TableCell className='text-right font-mono'>{base ? base.amount_only_usd.pr_auc.toFixed(4) : '0.0021'}</TableCell>
                   <TableCell className='text-right font-mono'>{base ? pct(base.amount_only_usd.at_threshold.f1) : '0.66%'}</TableCell>
                   <TableCell className='text-right font-mono'>{base ? pct(base.amount_only_usd.at_threshold.precision) : '0.43%'}</TableCell>
@@ -170,7 +170,7 @@ export function About() {
                   </TableCell>
                 </TableRow>
                 <TableRow className='border-t-2'>
-                  <TableCell className='font-medium'>
+                  <TableCell className='min-w-48 font-medium whitespace-normal'>
                     Out-of-sample (frozen): LI-Small Active Days 1–10 (6.92 M tx, 0.050% base rate)
                   </TableCell>
                   <TableCell className='text-right font-mono'>{liActive ? liActive.pr_auc.toFixed(4) : '0.2282'}</TableCell>
@@ -185,7 +185,7 @@ export function About() {
                   </TableCell>
                 </TableRow>
                 <TableRow className='text-muted-foreground'>
-                  <TableCell>
+                  <TableCell className='min-w-48 whitespace-normal'>
                     Separate tail (excluded from headline): HI-Small Days 11–18 (1,108 tx, 59.1% base rate)
                   </TableCell>
                   <TableCell className='text-right font-mono'>{tail11 ? tail11.pr_auc.toFixed(4) : '0.9847'}</TableCell>

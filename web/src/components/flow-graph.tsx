@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { cn } from '@/lib/utils'
 
 export type GraphNode = {
@@ -36,6 +36,10 @@ type Props = {
 }
 
 const R_NODE = 26
+/** Below this width the graph gets its own layout instead of shrinking until nobody can read it. */
+const NARROW = 480
+/** A dense graph has no readable narrow layout: it keeps its size and scrolls sideways. */
+const DENSE_NODES = 10
 
 type Pt = { x: number; y: number }
 
@@ -62,6 +66,18 @@ function positions(
     return pos
   }
   const n = nodes.length
+  if (W < NARROW) {
+    // Tall instead of wide, over the full height; two accounts stand above each other.
+    const at = nodes.map((_, i) => (2 * Math.PI * i) / n - Math.PI / 2)
+    const lowest = Math.max(...at.map(Math.sin), 0)
+    nodes.forEach((node, i) => {
+      pos[node.id] = {
+        x: cx + (cx - 50) * Math.cos(at[i]),
+        y: 55 + ((Math.sin(at[i]) + 1) / (lowest + 1)) * (h - 110),
+      }
+    })
+    return pos
+  }
   const r = n === 2 ? cx - 110 : Math.min(cy - 55, (cx - 70) / 1.35)
   nodes.forEach((node, i) => {
     const a =
@@ -74,6 +90,9 @@ function positions(
   return pos
 }
 
+const labelWidth = (lines: string[]) =>
+  Math.max(...lines.map((l) => l.length)) * 6.6 + 14
+
 const unit = (dx: number, dy: number) => {
   const l = Math.hypot(dx, dy) || 1
   return { x: dx / l, y: dy / l }
@@ -85,12 +104,33 @@ export function FlowGraph({
   edges,
   layout = 'circle',
   height = 420,
-  width: W = 760,
+  width: fullWidth = 760,
   labelsOnHover = false,
   onNodeClick,
   className,
 }: Props) {
   const [hover, setHover] = useState<string | null>(null)
+  // One SVG unit = one pixel up to the full width, so the text never gets smaller than it is set.
+  const box = useRef<HTMLDivElement>(null)
+  const [room, setRoom] = useState(fullWidth)
+  useLayoutEffect(() => {
+    const el = box.current
+    if (!el || typeof ResizeObserver === 'undefined') return
+    const measure = () => {
+      if (el.clientWidth) setRoom(el.clientWidth)
+    }
+    measure()
+    const ro = new ResizeObserver(measure)
+    ro.observe(el)
+    return () => ro.disconnect()
+  }, [])
+  const scrolls = nodes.length > DENSE_NODES && room < fullWidth
+  const W = scrolls ? fullWidth : Math.min(fullWidth, Math.max(280, Math.floor(room)))
+  const narrow = W < NARROW
+  useLayoutEffect(() => {
+    const el = box.current
+    if (el && scrolls) el.scrollLeft = (el.scrollWidth - el.clientWidth) / 2
+  }, [scrolls])
   const pos = useMemo(
     () => positions(nodes, layout, W, height),
     [nodes, layout, W, height]
@@ -107,7 +147,14 @@ export function FlowGraph({
       const d = unit(t.x - s.x, t.y - s.y)
       const nrm = { x: -d.y, y: d.x }
       const dist = Math.hypot(t.x - s.x, t.y - s.y)
-      const bend = Math.min(dist * 0.18, 60) * (1 + (k - 1) * 0.7)
+      // Narrow: arrows bow outwards and leave the middle to the one between two accounts side by side.
+      const level = Math.abs(t.y - s.y) < 10
+      const bend =
+        narrow && layout === 'circle' && nodes.length > 2
+          ? level
+            ? 60
+            : -45
+          : Math.min(dist * 0.18, 60) * (1 + (k - 1) * 0.7)
       const mid = { x: (s.x + t.x) / 2, y: (s.y + t.y) / 2 }
       const c = { x: mid.x + nrm.x * bend, y: mid.y + nrm.y * bend }
       const u1 = unit(c.x - s.x, c.y - s.y)
@@ -118,9 +165,17 @@ export function FlowGraph({
         x: 0.25 * p1.x + 0.5 * c.x + 0.25 * p2.x,
         y: 0.25 * p1.y + 0.5 * c.y + 0.25 * p2.y,
       }
-      return { e, d: `M${p1.x},${p1.y} Q${c.x},${c.y} ${p2.x},${p2.y}`, lbl }
+      // Narrow: "Step 1 · 09-04 12:53" takes two lines. Labels left and right of the middle never touch, or leave the drawing.
+      const lines = narrow ? e.lines?.flatMap((l, i) => (i ? l : l.split(' · '))) : e.lines
+      const half = lines ? labelWidth(lines) / 2 : 0
+      if (layout === 'circle' && !labelsOnHover && Math.abs(lbl.x - W / 2) > 8) {
+        const side = Math.sign(lbl.x - W / 2)
+        lbl.x = W / 2 + side * Math.max(Math.abs(lbl.x - W / 2), half + 6)
+      }
+      lbl.x = Math.min(W - half - 1, Math.max(half + 1, lbl.x))
+      return { e, lines, d: `M${p1.x},${p1.y} Q${c.x},${c.y} ${p2.x},${p2.y}`, lbl }
     })
-  }, [edges, pos])
+  }, [edges, pos, narrow, labelsOnHover, W, layout, nodes.length])
 
   const color = (e: GraphEdge) =>
     e.danger
@@ -130,9 +185,11 @@ export function FlowGraph({
         : 'var(--viz-axis)'
 
   return (
+    <div ref={box} className={cn('w-full', scrolls && 'overflow-x-auto', className)}>
     <svg
       viewBox={`0 0 ${W} ${height}`}
-      className={cn('h-auto w-full select-none', className)}
+      className='h-auto w-full select-none'
+      style={scrolls ? { width: fullWidth, maxWidth: 'none' } : undefined}
       role='img'
       aria-label='Money-flow graph'
     >
@@ -163,8 +220,9 @@ export function FlowGraph({
             key={e.id}
             onMouseEnter={() => setHover(e.id)}
             onMouseLeave={() => setHover(null)}
+            onClick={() => setHover(e.id)}
           >
-            <path d={p.d} stroke='transparent' strokeWidth={14} fill='none' />
+            <path d={p.d} stroke='transparent' strokeWidth={18} fill='none' />
             <path
               d={p.d}
               fill='none'
@@ -176,8 +234,8 @@ export function FlowGraph({
             >
               {e.title && <title>{e.title}</title>}
             </path>
-            {e.lines && !labelsOnHover && (
-              <EdgeLabel x={p.lbl.x} y={p.lbl.y} lines={e.lines} dim={!!hover && !active} />
+            {p.lines && !labelsOnHover && (
+              <EdgeLabel x={p.lbl.x} y={p.lbl.y} lines={p.lines} dim={!!hover && !active} />
             )}
           </g>
         )
@@ -185,8 +243,8 @@ export function FlowGraph({
 
       {labelsOnHover &&
         paths.map((p) =>
-          p && p.e.lines && hover === p.e.id ? (
-            <EdgeLabel key={`l-${p.e.id}`} x={p.lbl.x} y={p.lbl.y} lines={p.e.lines} dim={false} />
+          p && p.lines && hover === p.e.id ? (
+            <EdgeLabel key={`l-${p.e.id}`} x={p.lbl.x} y={p.lbl.y} lines={p.lines} dim={false} />
           ) : null
         )}
 
@@ -224,7 +282,10 @@ export function FlowGraph({
               <text
                 textAnchor='middle'
                 y={above ? -R_NODE - 8 : R_NODE + 16}
-                className='fill-muted-foreground font-mono text-[11px]'
+                // a halo in the card colour keeps the text readable where an arrow passes behind it
+                className='fill-muted-foreground stroke-card font-mono text-[11px] [paint-order:stroke]'
+                strokeWidth={4}
+                strokeLinejoin='round'
               >
                 {n.sublabel}
               </text>
@@ -234,6 +295,7 @@ export function FlowGraph({
         )
       })}
     </svg>
+    </div>
   )
 }
 
@@ -248,7 +310,7 @@ function EdgeLabel({
   lines: string[]
   dim: boolean
 }) {
-  const w = Math.max(...lines.map((l) => l.length)) * 6.6 + 14
+  const w = labelWidth(lines)
   const h = lines.length * 15 + 8
   return (
     <g transform={`translate(${x},${y})`} opacity={dim ? 0.35 : 1}>
