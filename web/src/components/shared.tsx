@@ -1,4 +1,4 @@
-import { type ReactNode, useEffect, useState } from 'react'
+import { type ReactNode, useEffect, useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
 import {
@@ -6,6 +6,7 @@ import {
   CheckCircle2,
   CircleDashed,
   Loader2,
+  SearchX,
 } from 'lucide-react'
 import { apiUrl } from '@/lib/api'
 import { cn } from '@/lib/utils'
@@ -49,6 +50,12 @@ export function Page({
   actions?: ReactNode
   children: ReactNode
 }) {
+  // The tab title follows the heading, whose text can change (a case page shows its id once loaded).
+  const heading = useRef<HTMLHeadingElement>(null)
+  useEffect(() => {
+    const text = heading.current?.textContent?.trim()
+    if (text) document.title = `${text} · RoundTrip AML`
+  })
   return (
     <>
       <Header fixed>
@@ -69,14 +76,14 @@ export function Page({
       <Main>
         <div className='mb-6 flex flex-wrap items-end justify-between gap-4'>
           <div className='space-y-1'>
-            <h1 className='text-2xl font-bold tracking-tight'>{title}</h1>
+            <h1 ref={heading} className='text-2xl font-bold tracking-tight'>{title}</h1>
             {description && (
               <p className='max-w-3xl text-sm text-muted-foreground'>
                 {description}
               </p>
             )}
           </div>
-          {actions && <div className='flex items-center gap-2'>{actions}</div>}
+          {actions && <div className='flex flex-wrap items-center gap-2'>{actions}</div>}
         </div>
         <div className='space-y-4'>{children}</div>
       </Main>
@@ -188,7 +195,23 @@ export function Loading({ label = 'Loading…' }: { label?: string }) {
   )
 }
 
-export function ErrorBox({ error }: { error: unknown }) {
+export function ErrorBox({
+  error,
+  notFound = 'Nothing was found at this address.',
+}: {
+  error: unknown
+  /** What to say when the API answers 404: the item does not exist, so waiting will not help. */
+  notFound?: ReactNode
+}) {
+  if ((error as { status?: number } | null)?.status === 404) {
+    return (
+      <div className='rounded-md border border-dashed p-6 text-sm text-muted-foreground'>
+        <SearchX className='mb-2 size-4' />
+        <span className='font-medium text-foreground'>Not found.</span>{' '}
+        {notFound}
+      </div>
+    )
+  }
   return (
     <div className='rounded-md border border-dashed p-6 text-sm text-muted-foreground'>
       <AlertTriangle className='mb-2 size-4 text-status-critical' />
@@ -258,8 +281,26 @@ export function CycleLink({ id }: { id: string }) {
   )
 }
 
-export function AccountLink({ id, short }: { id: string; short?: boolean }) {
+export function AccountLink({
+  id,
+  short,
+  published = true,
+}: {
+  id: string
+  short?: boolean
+  /** false: the account has no profile page, so it is shown as text instead of a dead link */
+  published?: boolean
+}) {
   const i = id.indexOf('_')
+  if (!published)
+    return (
+      <span
+        className='font-mono text-xs text-muted-foreground'
+        title={`${id} · profile not published`}
+      >
+        {short ? id.slice(i + 1) : id}
+      </span>
+    )
   return (
     <Link
       to='/accounts/$accountId'
@@ -269,6 +310,16 @@ export function AccountLink({ id, short }: { id: string; short?: boolean }) {
     >
       {short ? id.slice(i + 1) : id}
     </Link>
+  )
+}
+
+/** Explains the unlinked accounts next to a table that uses <AccountLink published>. */
+export function UnpublishedNote() {
+  return (
+    <p className='mt-2 text-xs text-muted-foreground'>
+      Accounts without a link: profile not published (only accounts that appear
+      in a round trip have one).
+    </p>
   )
 }
 
@@ -286,7 +337,7 @@ export function WindowSlider({
   max?: number
 }) {
   return (
-    <div className='flex items-center gap-3'>
+    <div className='flex flex-wrap items-center gap-x-3 gap-y-1'>
       <span className='text-sm whitespace-nowrap text-muted-foreground'>
         Max gap between steps
       </span>

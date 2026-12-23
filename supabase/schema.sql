@@ -2341,3 +2341,382 @@ grant execute on function
   public.aml_upsert_alerts(uuid, jsonb),
   public.aml_record_screening(uuid, uuid, jsonb)
 to service_role;
+
+-- =============================================================================
+-- aml-cycle-detection: open typology alerts escalate when their severity rises
+-- Migration: 20261230_aml_alert_escalation.sql
+--
+-- Fan-out and pass-through alerts are deduplicated per account and day, so an hourly run that saw 5
+-- recipients froze the alert at "medium" even when the account reached 10 later that day.
+--
+-- - aml_upsert_alerts: a typology alert that is still open takes the new severity, transactions, reasons,
+--   evidence and as_of when (and only when) the new severity is higher. Alerts in a case or closed are never
+--   touched, and neither are other sources. The result also lists the escalated ids.
+-- - aml_alert_events: append-only audit of each escalation, holding the values it replaced.
+-- - alerts.escalated_at: when that happened. An alert's as_of is never after the moment its content was
+--   written: created_at, or escalated_at once escalated.
+-- Same security model as 20261221_aml_core.sql. Idempotent DDL.
+-- =============================================================================
+
+alter table public.alerts add column if not exists escalated_at timestamptz;
+
+do $$
+declare
+  v_name text;
+begin
+  select conname into v_name from pg_catalog.pg_constraint
+  where conrelid = 'public.alerts'::regclass and contype = 'c'
+    and pg_get_constraintdef(oid) = 'CHECK ((as_of <= created_at))';
+  if v_name is not null then
+    execute format('alter table public.alerts drop constraint %I', v_name);
+  end if;
+  if not exists (select 1 from pg_catalog.pg_constraint
+                 where conrelid = 'public.alerts'::regclass and conname = 'alerts_as_of_known') then
+    alter table public.alerts add constraint alerts_as_of_known check (as_of <= coalesce(escalated_at, created_at));
+  end if;
+end
+$$;
+
+create table if not exists public.aml_alert_events (
+  id          bigint generated always as identity primary key,
+  tenant_id   uuid not null references public.tenants(id),
+  alert_id    uuid not null references public.alerts(id),
+  event_type  text not null check (event_type in ('severity_raised')),
+  payload     jsonb not null,
+  created_at  timestamptz not null default clock_timestamp()
+);
+create index if not exists aml_alert_events_alert_idx on public.aml_alert_events (alert_id, id);
+
+drop trigger if exists trg_aml_alert_events_no_update_delete on public.aml_alert_events;
+create trigger trg_aml_alert_events_no_update_delete
+  before update or delete on public.aml_alert_events
+  for each row execute function public.aml_reject_mutation();
+drop trigger if exists trg_aml_alert_events_no_truncate on public.aml_alert_events;
+create trigger trg_aml_alert_events_no_truncate
+  before truncate on public.aml_alert_events
+  for each statement execute function public.aml_reject_mutation();
+
+alter table public.aml_alert_events owner to aml_owner;
+alter table public.aml_alert_events enable row level security;
+revoke all on table public.aml_alert_events from public, anon, authenticated, service_role;
+revoke all on sequence public.aml_alert_events_id_seq from public, anon, authenticated, service_role;
+
+create or replace function public.aml_upsert_alerts(p_tenant_id uuid, p_alerts jsonb)
+returns jsonb
+language plpgsql
+security definer
+set search_path = pg_catalog, pg_temp
+as $$
+declare
+  v_a jsonb;
+  v_id uuid;
+  v_created uuid[] := '{}';
+  v_existing int := 0;
+  v_as_of timestamptz;
+  v_score numeric;
+  v_ids text[];
+  v_old public.alerts%rowtype;
+  v_escalated uuid[] := '{}';
+begin
+  if p_tenant_id is null
+     or not exists (select 1 from public.tenants where id = p_tenant_id and disabled_at is null) then
+    raise exception '[AML_FORBIDDEN] Unknown or disabled tenant' using errcode = '42501';
+  end if;
+  if p_alerts is null or jsonb_typeof(p_alerts) <> 'array' then
+    raise exception '[AML_VALIDATION] alerts must be a JSON array' using errcode = '22023';
+  end if;
+  if jsonb_array_length(p_alerts) > 5000 then
+    raise exception '[AML_VALIDATION] at most 5000 alerts per call' using errcode = '22023';
+  end if;
+  -- Insert in dedupe-key order so concurrent overlapping calls cannot deadlock on the unique index.
+  for v_a in select value from jsonb_array_elements(p_alerts) order by value->>'dedupe_key', value::text loop
+    if jsonb_typeof(v_a) <> 'object'
+       or coalesce(v_a->>'source', '') not in ('tx_model', 'typology', 'sanctions')
+       or coalesce(v_a->>'severity', '') not in ('low', 'medium', 'high')
+       or coalesce(length(v_a->>'dedupe_key'), 0) not between 1 and 256
+       or jsonb_typeof(coalesce(nullif(v_a->'tx_external_ids', 'null'::jsonb), '[]'::jsonb)) <> 'array'
+       or jsonb_typeof(coalesce(nullif(v_a->'reasons', 'null'::jsonb), '[]'::jsonb)) <> 'array'
+       or jsonb_typeof(coalesce(nullif(v_a->'evidence', 'null'::jsonb), '{}'::jsonb)) <> 'object' then
+      raise exception '[AML_VALIDATION] alert needs source, severity, dedupe_key and well-typed lists' using errcode = '22023';
+    end if;
+    -- ->> turns numbers, objects and arrays into their JSON text: check the JSON types, so that a number and
+    -- the string of its digits never share a dedupe key and an object is never stored as an account.
+    if jsonb_typeof(v_a->'dedupe_key') <> 'string' or v_a->>'dedupe_key' !~ '\S'
+       or jsonb_typeof(coalesce(v_a->'account', 'null'::jsonb)) not in ('string', 'null')
+       or jsonb_typeof(coalesce(v_a->'score', 'null'::jsonb)) not in ('string', 'number', 'null')
+       or exists (select 1 from jsonb_array_elements(coalesce(nullif(v_a->'tx_external_ids', 'null'::jsonb), '[]'::jsonb)) x
+                  where jsonb_typeof(x) <> 'string') then
+      raise exception '[AML_VALIDATION] alert dedupe_key, account and tx_external_ids must be JSON strings' using errcode = '22023';
+    end if;
+    -- A sanctions alert is only reviewable with what matched: the list, the entry and both names.
+    if v_a->>'source' = 'sanctions' and (
+         coalesce(v_a->'evidence'->>'list', '') not in ('OFAC_SDN', 'UN')
+         or exists (select 1 from unnest(array['entry_id', 'listed_name', 'matched_name', 'screened_name']) k
+                    where coalesce(jsonb_typeof(v_a->'evidence'->k), 'null') <> 'string' or v_a->'evidence'->>k !~ '\S')) then
+      raise exception '[AML_VALIDATION] sanctions alert % needs evidence: list, entry_id, listed_name, matched_name, screened_name',
+        v_a->>'dedupe_key' using errcode = '22023';
+    end if;
+    begin
+      v_as_of := (v_a->>'as_of')::timestamptz;
+      v_score := nullif(v_a->>'score', '')::numeric;
+      v_ids := array(select jsonb_array_elements_text(coalesce(nullif(v_a->'tx_external_ids', 'null'::jsonb), '[]'::jsonb)));
+    exception when others then
+      raise exception '[AML_VALIDATION] alert %: %', v_a->>'dedupe_key', sqlerrm using errcode = '22023';
+    end;
+    if v_as_of is null or not isfinite(v_as_of) or v_as_of > now() then
+      raise exception '[AML_VALIDATION] alert as_of is missing, infinite or in the future' using errcode = '22023';
+    end if;
+    -- Point in time: as_of is when the alert's knowledge existed, so every referenced transaction is this
+    -- tenant's, happened by as_of and had been received by as_of (late arrivals cannot back-date an alert).
+    if cardinality(v_ids) > 0 and (
+         select count(distinct t.external_id) from public.transactions t
+         where t.tenant_id = p_tenant_id and t.external_id = any (v_ids) and t.ts <= v_as_of and t.received_at <= v_as_of
+       ) <> cardinality(array(select distinct unnest(v_ids))) then
+      raise exception '[AML_VALIDATION] alert % references transactions that are not this tenant''s or are after as_of',
+        v_a->>'dedupe_key' using errcode = '22023';
+    end if;
+    if v_a->>'source' = 'sanctions' and (v_score is null or v_score = 'NaN' or v_score < 0 or v_score > 1) then
+      raise exception '[AML_VALIDATION] a sanctions alert needs a match score between 0 and 1' using errcode = '22023';
+    end if;
+    if v_score is not null and (v_score = 'NaN' or v_score < 0 or v_score > 1000) then
+      raise exception '[AML_VALIDATION] alert score must be a finite number' using errcode = '22023';
+    end if;
+    insert into public.alerts (tenant_id, source, dedupe_key, account, tx_external_ids, score, severity,
+                               reasons, evidence, as_of)
+    values (
+      p_tenant_id, v_a->>'source', v_a->>'dedupe_key', nullif(btrim(v_a->>'account'), ''), v_ids, v_score,
+      v_a->>'severity', coalesce(nullif(v_a->'reasons', 'null'::jsonb), '[]'::jsonb), coalesce(nullif(v_a->'evidence', 'null'::jsonb), '{}'::jsonb), v_as_of
+    )
+    on conflict (tenant_id, dedupe_key) do nothing
+    returning id into v_id;
+    if v_id is null then
+      v_existing := v_existing + 1;
+      if v_a->>'source' = 'typology' then
+        -- skip locked: an alert being put into a case right now is no longer ours to change, and never
+        -- waiting here means this call cannot deadlock with aml_case_open.
+        select * into v_old from public.alerts
+        where tenant_id = p_tenant_id and dedupe_key = v_a->>'dedupe_key' and source = 'typology' and status = 'open'
+          and as_of <= v_as_of
+          and array_position(array['low', 'medium', 'high'], severity)
+              < array_position(array['low', 'medium', 'high'], v_a->>'severity')
+        for update skip locked;
+        if found then
+          insert into public.aml_alert_events (tenant_id, alert_id, event_type, payload)
+          values (p_tenant_id, v_old.id, 'severity_raised', jsonb_build_object(
+            'from', v_old.severity, 'to', v_a->>'severity', 'as_of', v_as_of,
+            'previous', jsonb_build_object('as_of', v_old.as_of, 'tx_external_ids', to_jsonb(v_old.tx_external_ids),
+                                           'score', v_old.score, 'reasons', v_old.reasons, 'evidence', v_old.evidence)));
+          update public.alerts
+          set severity = v_a->>'severity', tx_external_ids = v_ids, score = v_score, as_of = v_as_of,
+              evidence = coalesce(nullif(v_a->'evidence', 'null'::jsonb), '{}'::jsonb),
+              reasons = coalesce(nullif(v_a->'reasons', 'null'::jsonb), '[]'::jsonb) || to_jsonb(
+                format('Severity raised from %s to %s after the alert was opened with %s transactions',
+                       v_old.severity, v_a->>'severity', cardinality(v_old.tx_external_ids))),
+              escalated_at = clock_timestamp()
+          where id = v_old.id;
+          v_escalated := v_escalated || v_old.id;
+        end if;
+      end if;
+    else
+      v_created := v_created || v_id;
+    end if;
+    v_id := null;
+  end loop;
+  return jsonb_build_object('created', to_jsonb(v_created), 'existing', v_existing, 'escalated', to_jsonb(v_escalated));
+end;
+$$;
+
+alter function public.aml_upsert_alerts(uuid, jsonb) owner to aml_owner;
+revoke all on function public.aml_upsert_alerts(uuid, jsonb) from public, anon, authenticated, service_role;
+grant execute on function public.aml_upsert_alerts(uuid, jsonb) to service_role;
+
+-- =============================================================================
+-- aml-cycle-detection: find transactions that arrived after their detection window had passed
+-- Migration: 20261231_aml_late_transactions.sql
+--
+-- The hourly sweep reads transactions by ts in the trailing window, so a row sent late or backfilled was never
+-- seen by a typology detector. aml_late_transaction_days returns the UTC days (newest first) holding rows that
+-- were received since the tenant's last successful run but are older than p_older_than; the worker sweeps a
+-- window around each of those days.
+--
+-- Received since: the as_of of the last successful run minus one hour, because received_at is stamped before the
+-- ingest commits, so a run can miss rows that were being stored. Without an earlier run: p_first_run_since.
+-- Same security model as 20261221_aml_core.sql. Idempotent DDL.
+-- =============================================================================
+
+create index if not exists transactions_tenant_received_idx on public.transactions (tenant_id, received_at);
+
+create or replace function public.aml_late_transaction_days(
+  p_tenant_id uuid, p_received_by timestamptz, p_older_than timestamptz, p_first_run_since timestamptz, p_limit integer
+)
+returns table (day_start timestamptz, late_rows bigint, total_days bigint)
+language plpgsql
+stable
+security definer
+set search_path = pg_catalog, pg_temp
+as $$
+declare
+  v_since timestamptz;
+begin
+  if p_tenant_id is null or p_received_by is null or p_older_than is null or p_first_run_since is null
+     or not isfinite(p_received_by) or not isfinite(p_older_than) or not isfinite(p_first_run_since) then
+    raise exception '[AML_VALIDATION] tenant and finite timestamps are required' using errcode = '22023';
+  end if;
+  select max(r.as_of) - interval '1 hour' into v_since
+  from public.aml_detection_runs r
+  where r.tenant_id = p_tenant_id and r.status = 'ok' and r.as_of < p_received_by;
+  return query
+  select date_trunc('day', t.ts, 'UTC'), count(*), count(*) over ()
+  from public.transactions t
+  join public.tenants tn on tn.id = t.tenant_id and tn.disabled_at is null
+  where t.tenant_id = p_tenant_id
+    and t.received_at > coalesce(v_since, p_first_run_since) and t.received_at <= p_received_by
+    and t.ts < p_older_than
+  group by 1
+  order by 1 desc
+  limit least(greatest(coalesce(p_limit, 31), 1), 366);
+end;
+$$;
+
+alter function public.aml_late_transaction_days(uuid, timestamptz, timestamptz, timestamptz, integer) owner to aml_owner;
+revoke all on function public.aml_late_transaction_days(uuid, timestamptz, timestamptz, timestamptz, integer)
+  from public, anon, authenticated, service_role;
+grant execute on function public.aml_late_transaction_days(uuid, timestamptz, timestamptz, timestamptz, integer)
+  to service_role;
+
+-- =============================================================================
+-- aml-cycle-detection: make failing scheduled starts visible
+-- Migration: 20270101_aml_job_health.sql
+--
+-- pg_cron starts the GitHub workflows through pg_net, which is asynchronous: cron.job_run_details says
+-- "succeeded" even when GitHub answers 401 because the token expired.
+--
+-- - aml_workflow_dispatches: one row per start request. ops/aml_schedules.sql writes it and later copies the
+--   HTTP status from net._http_response (pg_net keeps responses for a few hours only).
+-- - aml_read_job_health(): 'ok', 'warning' or 'failing', with the reasons. Read by GET /api/v1/health/jobs and
+--   by scripts/check_job_health.py at the end of the hourly workflow. It holds no tenant data and no secrets.
+-- - aml_claim_pending_screening: after 5 failed attempts a batch is retried once a day instead of every hour,
+--   so one bad batch no longer fails every hourly run. It is never dropped, and the health check names it.
+-- Same security model as 20261221_aml_core.sql. Idempotent DDL.
+-- =============================================================================
+
+create table if not exists public.aml_workflow_dispatches (
+  id                bigint generated always as identity primary key,
+  workflow          text not null check (workflow in ('detection.yml', 'sanctions_refresh.yml')),
+  request_id        bigint not null,
+  requested_at      timestamptz not null default clock_timestamp(),
+  checked_at        timestamptz,
+  status_code       integer,
+  error             text check (error is null or length(error) <= 500),
+  token_expires_at  timestamptz
+);
+create index if not exists aml_workflow_dispatches_idx on public.aml_workflow_dispatches (workflow, requested_at desc);
+
+alter table public.aml_workflow_dispatches owner to aml_owner;
+alter table public.aml_workflow_dispatches enable row level security;
+revoke all on table public.aml_workflow_dispatches from public, anon, authenticated, service_role;
+revoke all on sequence public.aml_workflow_dispatches_id_seq from public, anon, authenticated, service_role;
+
+create or replace function public.aml_read_job_health()
+returns jsonb
+language plpgsql
+stable
+security definer
+set search_path = pg_catalog, pg_temp
+as $$
+declare
+  v_failing text[] := '{}';
+  v_warning text[] := '{}';
+  v_jobs jsonb := '[]'::jsonb;
+  v_job record;
+  v_last public.aml_workflow_dispatches%rowtype;
+  v_requested timestamptz;
+  v_expires timestamptz;
+  v_stuck integer;
+begin
+  for v_job in select * from (values ('detection.yml', interval '2 hours'), ('sanctions_refresh.yml', interval '26 hours'))
+               as j(workflow, max_age) loop
+    select max(requested_at) into v_requested from public.aml_workflow_dispatches where workflow = v_job.workflow;
+    v_last := null;
+    select * into v_last from public.aml_workflow_dispatches
+    where workflow = v_job.workflow and checked_at is not null order by requested_at desc limit 1;
+    if v_requested is null then
+      v_warning := v_warning || format('%s: no start recorded yet', v_job.workflow);
+    elsif v_requested < now() - v_job.max_age then
+      v_failing := v_failing || format('%s: pg_cron has not requested a start since %s UTC', v_job.workflow,
+                                       to_char(v_requested at time zone 'UTC', 'YYYY-MM-DD HH24:MI'));
+    elsif v_last.id is not null and v_last.status_code is distinct from 204 and v_last.status_code is distinct from 200 then
+      v_failing := v_failing || format('%s: GitHub refused the last start (%s)', v_job.workflow,
+                                       coalesce('HTTP ' || v_last.status_code, v_last.error, 'no response'));
+    end if;
+    v_jobs := v_jobs || jsonb_build_object('workflow', v_job.workflow, 'last_requested_at', v_requested,
+      'last_checked_at', v_last.checked_at, 'last_status_code', v_last.status_code, 'last_error', v_last.error);
+  end loop;
+  select d.token_expires_at into v_expires from public.aml_workflow_dispatches d
+  where d.token_expires_at is not null order by d.requested_at desc limit 1;
+  if v_expires < now() + interval '14 days' then
+    v_warning := v_warning || format('the GitHub token expires on %s', to_char(v_expires at time zone 'UTC', 'YYYY-MM-DD'));
+  end if;
+  select count(*) into v_stuck from public.batch_screening_queue where completed_at is null and attempts >= 5;
+  if v_stuck > 0 then
+    -- A warning: the daily retry already turns one workflow run a day red.
+    v_warning := v_warning || format('%s queued batch(es) are still not screened after 5 or more attempts', v_stuck);
+  end if;
+  return jsonb_build_object(
+    'status', case when cardinality(v_failing) > 0 then 'failing' when cardinality(v_warning) > 0 then 'warning' else 'ok' end,
+    'failing', to_jsonb(v_failing), 'warnings', to_jsonb(v_warning), 'jobs', v_jobs, 'token_expires_at', v_expires);
+end;
+$$;
+
+create or replace function public.aml_claim_pending_screening(p_limit integer, p_lease_seconds integer, p_worker text)
+returns table (batch_id uuid, tenant_id uuid, lease_token uuid, lease_expires_at timestamptz, attempts integer,
+               distinct_names integer, enqueued_at timestamptz)
+language plpgsql
+security definer
+set search_path = pg_catalog, pg_temp
+as $$
+begin
+  if p_limit is null or p_limit not between 1 and 100 then
+    raise exception '[AML_VALIDATION] limit must be between 1 and 100' using errcode = '22023';
+  end if;
+  if p_lease_seconds is null or p_lease_seconds not between 30 and 3600 then
+    raise exception '[AML_VALIDATION] lease must be between 30 and 3600 seconds' using errcode = '22023';
+  end if;
+  if p_worker is not null and length(p_worker) > 128 then
+    raise exception '[AML_VALIDATION] worker label is at most 128 characters' using errcode = '22023';
+  end if;
+  -- A queued batch that has a screening record (committed by an earlier worker) is done.
+  update public.batch_screening_queue q
+  set completed_at = clock_timestamp(), lease_token = null, lease_expires_at = null, lease_owner = null
+  where q.completed_at is null
+    and exists (select 1 from public.batch_screenings s where s.batch_id = q.batch_id and s.tenant_id = q.tenant_id);
+
+  return query
+  with picked as (
+    select q.batch_id
+    from public.batch_screening_queue q
+    join public.tenants t on t.id = q.tenant_id and t.disabled_at is null
+    where q.completed_at is null
+      and (q.lease_expires_at is null or q.lease_expires_at <= clock_timestamp())
+      and (q.attempts < 5 or q.lease_expires_at is null or q.lease_expires_at <= clock_timestamp() - interval '23 hours')
+    order by q.enqueued_at, q.batch_id
+    limit p_limit
+    for update of q skip locked
+  )
+  update public.batch_screening_queue q
+  set lease_token = gen_random_uuid(),
+      lease_expires_at = clock_timestamp() + make_interval(secs => p_lease_seconds),
+      lease_owner = p_worker,
+      attempts = q.attempts + 1
+  from picked
+  where q.batch_id = picked.batch_id
+  returning q.batch_id, q.tenant_id, q.lease_token, q.lease_expires_at, q.attempts, q.distinct_names, q.enqueued_at;
+end;
+$$;
+
+alter function public.aml_read_job_health() owner to aml_owner;
+alter function public.aml_claim_pending_screening(integer, integer, text) owner to aml_owner;
+revoke all on function public.aml_read_job_health(), public.aml_claim_pending_screening(integer, integer, text)
+  from public, anon, authenticated, service_role;
+grant execute on function public.aml_read_job_health(), public.aml_claim_pending_screening(integer, integer, text)
+  to service_role;

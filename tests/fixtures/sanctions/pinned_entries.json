@@ -1,0 +1,227 @@
+[
+ {
+  "list": "OFAC_SDN",
+  "entry_id": "17279",
+  "entity_type": "individual",
+  "primary_name": "IMAMOVIC, Nusret",
+  "aliases": [
+   "IMAMOVIC, Nusret Sulejman"
+  ],
+  "alias_dobs": [
+   ""
+  ],
+  "alias_qualities": [
+   ""
+  ],
+  "dob": "1971-09-26; 1977-09-26",
+  "nationality": "Bosnia and Herzegovina",
+  "address_countries": [
+   "Syria"
+  ],
+  "programs": [
+   "SDGT"
+  ]
+ },
+ {
+  "list": "OFAC_SDN",
+  "entry_id": "25490",
+  "entity_type": "individual",
+  "primary_name": "SURI, Muhammad",
+  "aliases": [],
+  "alias_dobs": [],
+  "alias_qualities": [],
+  "dob": "1946-01-01..1946-12-31",
+  "nationality": null,
+  "address_countries": [],
+  "programs": [
+   "IRAN"
+  ]
+ },
+ {
+  "list": "OFAC_SDN",
+  "entry_id": "36",
+  "entity_type": "entity",
+  "primary_name": "AEROCARIBBEAN AIRLINES",
+  "aliases": [
+   "AERO-CARIBBEAN"
+  ],
+  "alias_dobs": [
+   ""
+  ],
+  "alias_qualities": [
+   ""
+  ],
+  "dob": null,
+  "nationality": "Cuba",
+  "address_countries": [
+   "Cuba"
+  ],
+  "programs": [
+   "CUBA"
+  ]
+ },
+ {
+  "list": "OFAC_SDN",
+  "entry_id": "39178",
+  "entity_type": "entity",
+  "primary_name": "BAIKAL ELECTRONICS JSC",
+  "aliases": [
+   "JSC BAYKAL ELEKTRONIKS"
+  ],
+  "alias_dobs": [
+   ""
+  ],
+  "alias_qualities": [
+   ""
+  ],
+  "dob": null,
+  "nationality": "Russia",
+  "address_countries": [
+   "Russia"
+  ],
+  "programs": [
+   "RUSSIA-EO14024"
+  ]
+ },
+ {
+  "list": "OFAC_SDN",
+  "entry_id": "46485",
+  "entity_type": "entity",
+  "primary_name": "SOLISE ENERGY FZE",
+  "aliases": [],
+  "alias_dobs": [],
+  "alias_qualities": [],
+  "dob": null,
+  "nationality": "United Arab Emirates",
+  "address_countries": [
+   "United Arab Emirates"
+  ],
+  "programs": [
+   "SDGT"
+  ]
+ },
+ {
+  "list": "OFAC_SDN",
+  "entry_id": "49845",
+  "entity_type": "vessel",
+  "primary_name": "MIROVA DYNAMIC",
+  "aliases": [
+   "GULF KNOT"
+  ],
+  "alias_dobs": [
+   ""
+  ],
+  "alias_qualities": [
+   ""
+  ],
+  "dob": null,
+  "nationality": "Unknown",
+  "address_countries": [],
+  "programs": [
+   "SDGT"
+  ]
+ },
+ {
+  "list": "OFAC_SDN",
+  "entry_id": "54792",
+  "entity_type": "entity",
+  "primary_name": "YUG SHIPPING INC.",
+  "aliases": [],
+  "alias_dobs": [],
+  "alias_qualities": [],
+  "dob": null,
+  "nationality": "Marshall Islands",
+  "address_countries": [
+   "Marshall Islands"
+  ],
+  "programs": [
+   "IRAN-EO13902"
+  ]
+ },
+ {
+  "list": "OFAC_SDN",
+  "entry_id": "54794",
+  "entity_type": "entity",
+  "primary_name": "ZALE SHIPPING INC.",
+  "aliases": [],
+  "alias_dobs": [],
+  "alias_qualities": [],
+  "dob": null,
+  "nationality": "Marshall Islands",
+  "address_countries": [
+   "Marshall Islands"
+  ],
+  "programs": [
+   "IRAN-EO13902"
+  ]
+ },
+ {
+  "list": "OFAC_SDN",
+  "entry_id": "55455",
+  "entity_type": "entity",
+  "primary_name": "ALPA TRADING - FZCO",
+  "aliases": [],
+  "alias_dobs": [],
+  "alias_qualities": [],
+  "dob": null,
+  "nationality": "United Arab Emirates",
+  "address_countries": [
+   "United Arab Emirates"
+  ],
+  "programs": [
+   "SDGT",
+   "IFSR"
+  ]
+ },
+ {
+  "list": "OFAC_SDN",
+  "entry_id": "57035",
+  "entity_type": "individual",
+  "primary_name": "HOANG, Minh Quang",
+  "aliases": [],
+  "alias_dobs": [],
+  "alias_qualities": [],
+  "dob": "1993-11-16",
+  "nationality": "Vietnam",
+  "address_countries": [
+   "Vietnam"
+  ],
+  "programs": [
+   "DPRK4"
+  ]
+ },
+ {
+  "list": "OFAC_SDN",
+  "entry_id": "57054",
+  "entity_type": "individual",
+  "primary_name": "DO, Phi Khanh",
+  "aliases": [],
+  "alias_dobs": [],
+  "alias_qualities": [],
+  "dob": "1980-03-04",
+  "nationality": "Vietnam",
+  "address_countries": [
+   "Vietnam"
+  ],
+  "programs": [
+   "NPWMD"
+  ]
+ },
+ {
+  "list": "UN",
+  "entry_id": "6907993",
+  "entity_type": "individual",
+  "primary_name": "ERIC BADEGE",
+  "aliases": [],
+  "alias_dobs": [],
+  "alias_qualities": [],
+  "dob": "1971",
+  "nationality": "Democratic Republic of the Congo",
+  "address_countries": [
+   "Rwanda"
+  ],
+  "programs": [
+   "DRC"
+  ]
+ }
+]

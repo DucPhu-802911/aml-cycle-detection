@@ -22,6 +22,7 @@ import {
   getAccountCycles,
   getRepeatPoints,
   getRiskScore,
+  rankQueue,
 } from '@/lib/risk'
 import { fmtAmount, fmtHours, fmtInt, fmtPct, fmtUsd } from '@/lib/format'
 import { cn } from '@/lib/utils'
@@ -82,19 +83,18 @@ export function Alerts() {
   )
 }
 
-function Body({ d }: { d: AlertsT }) {
+export function Body({ d }: { d: AlertsT }) {
   const { alertStatus, setAlertStatus, resetAlerts } = useAppStore()
   const hasPit = d.rows.some((r) => r.risk_score_pit !== undefined)
   const [modeState, setMode] = useState<Mode>(DEFAULT_RISK_MODE)
   const mode: Mode = hasPit ? modeState : 'batch'
   const [filter, setFilter] = useState<AlertStatus | 'all'>('all')
+  const ranked = useMemo(() => rankQueue(d.rows, mode, d.limit ?? d.rows.length), [d.rows, d.limit, mode])
   const counts = useMemo(() => {
     const c: Record<AlertStatus, number> = { new: 0, reviewed: 0, suspicious: 0, dismissed: 0 }
-    d.rows.forEach((r) => c[alertStatus[r.cycle_id] ?? 'new']++)
+    ranked.forEach((r) => c[alertStatus[r.cycle_id] ?? 'new']++)
     return c
-  }, [d.rows, alertStatus])
-  // stable re-rank by the active score (Array.prototype.sort is stable)
-  const ranked = useMemo(() => [...d.rows].sort((a, b) => score(b, mode) - score(a, mode)), [d.rows, mode])
+  }, [ranked, alertStatus])
   const rows = ranked.filter((r) => filter === 'all' || (alertStatus[r.cycle_id] ?? 'new') === filter)
   const bands = (mode === 'pit' && d.bands_pit) || d.bands
   const p200 = d.precision_curve.find((p) => p.k === 200)
@@ -103,7 +103,7 @@ function Body({ d }: { d: AlertsT }) {
     <>
       {hasPit && (
         <div className='flex flex-wrap items-center gap-x-4 gap-y-2'>
-          <div className='inline-flex rounded-md border p-0.5' role='group' aria-label='Risk score mode'>
+          <div className='inline-flex flex-wrap rounded-md border p-0.5' role='group' aria-label='Risk score mode'>
             {(['pit', 'batch'] as Mode[]).map((m) => (
               <Button
                 key={m}
@@ -133,7 +133,7 @@ function Body({ d }: { d: AlertsT }) {
             <Stat
               label={STATUS[s].label}
               value={fmtInt(counts[s])}
-              hint={s === 'new' ? `of top ${d.rows.length} (${fmtInt(d.total)} cases in total)` : 'click to filter'}
+              hint={s === 'new' ? `of top ${ranked.length} (${fmtInt(d.total)} cases in total)` : 'click to filter'}
               className={cn(filter === s && 'ring-2 ring-viz-method')}
             />
           </button>
@@ -186,10 +186,10 @@ function Body({ d }: { d: AlertsT }) {
               <ShieldAlert className='size-4' /> Cases {filter !== 'all' && `· ${STATUS[filter].label}`}
             </CardTitle>
             <CardDescription>
-              Top {d.rows.length} by {mode === 'pit' ? 'point-in-time' : 'batch'} risk score, then by time.
+              Top {ranked.length} by {mode === 'pit' ? 'point-in-time' : 'batch'} risk score, then by time.
             </CardDescription>
           </div>
-          <Button variant='ghost' size='sm' onClick={resetAlerts}>
+          <Button variant='ghost' size='sm' onClick={() => { resetAlerts(); setFilter('all') }}>
             <RotateCcw className='size-4' /> Reset decisions
           </Button>
         </CardHeader>
@@ -244,6 +244,13 @@ function Body({ d }: { d: AlertsT }) {
                   </TableRow>
                 )
               })}
+              {rows.length === 0 && (
+                <TableRow>
+                  <TableCell colSpan={10} className='py-10 text-center text-muted-foreground'>
+                    No case has this status.
+                  </TableCell>
+                </TableRow>
+              )}
             </TableBody>
           </Table>
         </CardContent>

@@ -41,7 +41,7 @@ export function Pipeline() {
       description='Heavy work runs once in batch with PySpark; the web app only queries small pre-computed tables with DuckDB. That keeps the API fast and able to run on a free 512 MB instance.'
     >
       <SnapshotNote show={q.usingSnapshot} />
-      <Architecture />
+      <Architecture models={q.data?.dbt_models} />
       {!q.data && q.isLoading && <Loading />}
       {!q.data && q.isError && <ErrorBox error={q.error} />}
       {q.data && <Body d={q.data} />}
@@ -50,11 +50,11 @@ export function Pipeline() {
   )
 }
 
-function Architecture() {
+function Architecture({ models }: { models: PipelineT['dbt_models'] }) {
   const steps = [
     ['Bronze', 'HI-Small CSV', '5.08 M transactions · 475.7 MB raw'],
     ['Silver', 'PySpark', 'clean 6 layers · 2–3 hop cycles · fan-out / pass-through'],
-    ['Gold', 'dbt-duckdb', '5 models · 34 tests · PIT (end_ts) & batch risk scores'],
+    ['Gold', 'dbt-duckdb', `${models ? `${models.length} models · ${models.reduce((n, m) => n + m.tests, 0)} tests · ` : ''}PIT (end_ts) & batch risk scores`],
     ['Serving', 'FastAPI + Docker', 'SQL on DuckDB in memory'],
     ['App', 'React dashboard', 'shadcn/ui · this site'],
   ]

@@ -6,16 +6,17 @@ import re
 import uuid
 from datetime import datetime, timezone
 
-from fastapi import APIRouter, Header, HTTPException, Request
+from fastapi import APIRouter, Depends, Header, HTTPException, Request
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse
 
+from api.client_ip import limit_v1_calls
 from api.scorer import SlidingWindowRateLimiter
 
 from . import ingest as ingest_mod
 from .repo import RepoError, get_repo
 
-router = APIRouter(prefix="/api/v1", tags=["monitoring service"])
+router = APIRouter(prefix="/api/v1", tags=["monitoring service"], dependencies=[Depends(limit_v1_calls)])
 
 MAX_BODY_BYTES = 5 * 1024 * 1024
 _KEY_RE = re.compile(r"^amlk_[A-Za-z0-9_]{6,16}_[A-Za-z0-9_-]{24,128}$")
@@ -80,6 +81,19 @@ async def _handle(request: Request, source: str, authorization: str | None, x_ap
     except RepoError as exc:
         raise HTTPException(status_code=exc.status, detail=exc.message) from exc
     return JSONResponse(status_code=status, content=body)
+
+
+@router.get("/health/jobs")
+def get_job_health():
+    """Whether the scheduled jobs start and finish: 503 when they are failing, for uptime monitors. No tenant data."""
+    from . import screening
+
+    try:
+        health = screening.with_snapshot_age(get_repo().call("aml_read_job_health", {}))
+    except RepoError as exc:
+        raise HTTPException(status_code=exc.status, detail=exc.message) from exc
+    return JSONResponse(status_code=503 if health["status"] == "failing" else 200, content=health,
+                        headers={"Cache-Control": "no-store"})
 
 
 @router.post("/transactions", status_code=201)

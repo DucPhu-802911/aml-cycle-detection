@@ -148,8 +148,8 @@ def test_score_csv_raw_and_ibm_duplicate_account_header_and_multipart(score_clie
     )
     assert r2.status_code == 200, r2.text
     body = r2.json()
-    assert body["summary"]["history_rows"] == 2
-    assert body["summary"]["scored_rows"] == 4
+    assert body["summary"]["history_rows"] == 18
+    assert body["summary"]["scored_rows"] == 5
 
 
 def test_score_strict_validation_returns_per_row_errors(score_client):
@@ -290,8 +290,15 @@ def test_real_model_artifact_size_and_live_scoring_endpoint(monkeypatch):
         resp = client.post("/api/score", files={"file": ("tpl.csv", tpl.content, "text/csv")})
         assert resp.status_code == 200, resp.text
         scored = resp.json()
-        assert scored["summary"]["scored_rows"] == 4
-        assert scored["summary"]["history_rows"] == 2
+        assert scored["summary"]["scored_rows"] == 5
+        assert scored["summary"]["history_rows"] == 18
+        # The sample shows what an alert looks like: the pass-through row, and only that one.
+        assert scored["summary"]["flagged_alerts"] == 1
+        assert scored["results"][0]["tx_id"] == "TX-1005"
+        # "Try sample CSV" on the web page sends its own copy of the template.
+        page = (REPO_ROOT / "web/src/features/score/index.tsx").read_text(encoding="utf-8")
+        block = page.split("const TEMPLATE_CSV = [", 1)[1].split("].join", 1)[0]
+        assert re.findall(r"^  '(.*)',\r?$", block, re.M) == tpl.text.splitlines()
         assert all(len(r["reasons"]) >= 1 for r in scored["results"])
 
 
@@ -322,19 +329,31 @@ def test_score_aware_timestamps_convert_to_utc_before_dropping_tzinfo(score_clie
     assert by_id["EARLY"]["risk_probability"] == p_early_alone
 
 
-def test_rate_limit_uses_rightmost_xff_not_spoofed_leftmost(score_client, monkeypatch):
-    """Bug 2: rotating spoofed leftmost X-Forwarded-For IPs with same rightmost IP must still hit 429."""
-    client, _ = score_client
+def _limited(client, monkeypatch, headers: list[dict]) -> list[int]:
     monkeypatch.setattr(scorer.rate_limiter, "max_requests", 2)
     scorer.rate_limiter.reset()
-    row = [_sample_tx()]
+    return [client.post("/api/score", json=[_sample_tx()], headers=h).status_code for h in headers]
 
-    r1 = client.post("/api/score", json=row, headers={"X-Forwarded-For": "10.0.0.1, 203.0.113.5"})
-    r2 = client.post("/api/score", json=row, headers={"X-Forwarded-For": "10.0.0.2, 203.0.113.5"})
-    r3 = client.post("/api/score", json=row, headers={"X-Forwarded-For": "10.0.0.3, 203.0.113.5"})
-    assert r1.status_code == 200
-    assert r2.status_code == 200
-    assert r3.status_code == 429
+
+def test_rate_limit_on_render_follows_cloudflares_client_address(score_client, monkeypatch):
+    client, _ = score_client
+    monkeypatch.setenv("RENDER", "true")
+    # One visitor: Render's last X-Forwarded-For hop rotates and the first one is whatever the caller sends.
+    one = [{"CF-Connecting-IP": "203.0.113.5", "X-Forwarded-For": f"10.0.0.{i}, 203.0.113.5, 172.71.0.{i}"} for i in range(3)]
+    assert _limited(client, monkeypatch, one) == [200, 200, 429]
+    # Different visitors behind the same proxy hop do not share a bucket.
+    many = [{"CF-Connecting-IP": f"203.0.113.{i}", "X-Forwarded-For": "172.71.0.9"} for i in range(4)]
+    assert _limited(client, monkeypatch, many) == [200] * 4
+    # Rotating inside one IPv6 /64, or sending no usable address, does not give a new bucket.
+    assert _limited(client, monkeypatch, [{"CF-Connecting-IP": f"2001:db8:1:2::{i}"} for i in range(1, 4)]) == [200, 200, 429]
+    assert _limited(client, monkeypatch, [{"X-Forwarded-For": f"10.0.0.{i}"} for i in range(3)]) == [200, 200, 429]
+
+
+def test_rate_limit_elsewhere_trusts_no_header(score_client, monkeypatch):
+    client, _ = score_client
+    monkeypatch.delenv("RENDER", raising=False)
+    spoofed = [{"CF-Connecting-IP": f"203.0.113.{i}", "X-Forwarded-For": f"10.0.0.{i}"} for i in range(3)]
+    assert _limited(client, monkeypatch, spoofed) == [200, 200, 429]
 
 
 def test_score_multipart_chunked_8mb_returns_413_and_closes_form(score_client, monkeypatch):
@@ -548,8 +567,35 @@ def test_score_accepts_vnd_and_converts_using_shared_fx_rate(monkeypatch):
         assert r_tpl.status_code == 200
         by_id = {r["tx_id"]: r["risk_probability"] for r in r_tpl.json()["results"]}
         assert by_id == {
+            "TX-1005": 0.354064,
             "TX-1002": 0.051472,
             "TX-1001": 0.009911,
             "TX-1003": 0.008091,
             "TX-1004": 9e-06,
         }
+
+
+_ROW = ('{"timestamp":"%s","from_bank":"010","from_account":"%s","to_bank":"020","to_account":"B1","tx_id":"%s",'
+        '"amount_paid":%s,"payment_currency":"US Dollar","payment_format":"%s"}')
+
+
+@pytest.mark.parametrize("body, status", [
+    ("[" * 100_000, 400),
+    ("[" + _ROW % ("2022-09-09 10:00", "A1", "T", "1" + "0" * 5000, "ACH") + "]", 400),  # over Python's int digit limit
+    ("[" + _ROW % ("2022-09-09 10:00", "A1", "T", "1" + "0" * 400, "ACH") + "]", 422),  # an int beyond any double
+    ("[" + _ROW % ("2022-09-09 10:00", "A1", "T", "1" + "0" * 39, "ACH") + "]", 422),  # beyond INT128
+    ("[" + _ROW % ("2022-09-09 10:00", "\\ud800", "T", "5", "ACH") + "]", 422),
+    ("[" + _ROW % ("2022-09-09 10:00", "A1", "\\ud800", "5", "ACH") + "]", 422),
+    ("[" + _ROW % ("0001-01-01T00:00:00+10:00", "A1", "T", "5", "ACH") + "]", 422),
+    ("[" + _ROW % ("2022-09-09 10:00", "A1", "T", "5", "Banana") + "]", 422),
+])
+def test_bad_input_is_a_client_error_never_a_500(score_client, body, status):
+    client, _ = score_client
+    r = client.post("/api/score", content=body, headers={"Content-Type": "application/json"})
+    assert r.status_code == status and r.json()["detail"]
+
+
+def test_payment_format_is_case_insensitive(score_client):
+    client, _ = score_client
+    a, b = (client.post("/api/score", json=[_sample_tx(fmt=f)]).json()["results"][0] for f in ("ACH", "ach"))
+    assert a == b and b["payment_format"] == "ACH"

@@ -92,6 +92,8 @@ class FakeRepo:
             if before_ts is not None:
                 rows = [r for r in rows if (r["ts"], r["id"]) < (before_ts, before_id)]
             return rows[:limit]
+        if fn == "aml_late_transaction_days":
+            return []  # covered on PostgreSQL in tests/test_detection_e2e.py
         if fn == "aml_upsert_alerts":
             tid = args["p_tenant_id"]
             self.upsert_calls += 1

@@ -232,6 +232,23 @@ def test_the_real_model_scores_a_batch_end_to_end(svc):
 
 
 # -- review round 1 --------------------------------------------------------------------------------
+def test_no_reason_is_built_on_the_placeholder_banks(svc, monkeypatch):
+    from pipeline.tx_scoring import LightGBMNumpyModel
+
+    client, _, _, _, key = svc
+    given, explain = [], LightGBMNumpyModel.explain_row
+
+    def bank_heavy(self, x_row, contrib_row, **kw):
+        contrib = contrib_row.copy()
+        contrib[self.feature_names.index("is_same_bank")] = 100.0  # by far the strongest driver
+        given.append(explain(self, x_row, contrib, **kw))
+        return given[-1]
+
+    monkeypatch.setattr(LightGBMNumpyModel, "explain_row", bank_heavy)
+    assert _post(client, key, [_tx("T1")]).status_code == 201
+    assert given and all(r["code"] != "BANK_CORRIDOR" for reasons in given for r in reasons)
+
+
 def test_a_replay_uses_the_history_known_when_the_batch_was_stored(svc, monkeypatch):
     client, _, _, _, key = svc
     _post(client, key, [_tx("EARLY", minutes_ago=600)])

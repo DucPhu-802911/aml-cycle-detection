@@ -30,6 +30,9 @@ Body: `{"transactions": [...]}`, 1 to 5,000 rows, at most 5 MB.
 
 One invalid row rejects the whole batch (422, with per-row errors). Nothing is stored.
 
+There is no field for bank codes. The model then treats every account as its own bank, so bank-related features carry
+no information and no bank-corridor reason is given (`docs/MODEL_CARD.md`, limitation 4).
+
 Response (201 when new, 200 when replayed):
 
 | Field | Meaning |
@@ -41,7 +44,7 @@ Response (201 when new, 200 when replayed):
 | `alerts_created`, `alerts_flagged` | alerts raised by this call, and rows the model flagged |
 | `history_rows`, `history_truncated` | history used for scoring, and whether its cap was reached |
 | `model` | version and threshold |
-| `sanctions` | `status`: `done` (screened: `names_screened`, `hits`, `alerts_created`, the `list_versions` that screened the batch, and `already_screened` on a replay) or `pending` (a large batch screened in the background: `distinct_names`, `rows_to_screen`, `enqueued_at`, `message`; no `hits` yet) |
+| `sanctions` | `status`: `done` (screened: `names_screened`, `hits`, `alerts_created`, the `list_versions` that screened the batch, and `already_screened` on a replay; `snapshot_warning` only when the lists have not changed for more than 14 days) or `pending` (a large batch screened in the background: `distinct_names`, `rows_to_screen`, `enqueued_at`, `message`; no `hits` yet) |
 
 **`sanctions.status = "pending"`.** A batch whose new rows carry more than 500 distinct counterparty names
 (the service's `AML_INLINE_SCREEN_MAX_NAMES`) is stored and scored as usual, but screened in the background
@@ -65,7 +68,7 @@ Errors:
 ## 3. What happens to a batch
 - **Model scoring.** Each new row is scored by the frozen transaction model. The features use only this tenant's earlier activity on the same accounts in the prior 7 days, as stored when the batch arrived.
 - **Model alerts.** A flagged row becomes a `tx_model` alert. Alerts are deduplicated, so retries never double them.
-- **Typology sweep** (T4). A scheduled sweep runs the round-trip, fan-out and pass-through detectors over the tenant's stored transactions and raises `typology` alerts.
+- **Typology sweep** (T4). A scheduled sweep runs the round-trip, fan-out and pass-through detectors over the tenant's stored transactions and raises `typology` alerts. Rows sent late or backfilled are swept too, by the first run after they arrive, up to 62 distinct days of `ts` per run: send a longer backfill in parts, at least one hourly run apart.
 - **Sanctions screening.** Each distinct counterparty name in the batch is screened against OFAC SDN and the UN consolidated list (threshold 0.93). A hit becomes a `sanctions` alert with the list, entry id and matched name as evidence, and the list versions used are recorded for every batch, also when nothing matched. Up to 500 distinct names are screened in the request (a batch of 5,000 distinct names took about 3.5 s in the committed single-machine benchmark, `data/sanctions/bench_screening.json`); larger batches are screened in the background and report `sanctions.status = "pending"` (see above).
 
 ## 4. Analysts

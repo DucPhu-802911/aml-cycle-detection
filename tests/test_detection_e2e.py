@@ -322,3 +322,126 @@ def test_ids_and_accounts_differing_only_by_tab_or_unicode_space_stay_distinct(p
     finally:
         repo.close()
         admin.close()
+
+
+def test_an_open_fan_out_alert_escalates_when_more_recipients_appear(pg_db):
+    admin = psycopg.connect(pg_db, autocommit=True)
+    repo = PsycopgRepo(pg_db)
+    try:
+        base = (datetime.now(timezone.utc) - timedelta(days=1)).replace(hour=12, minute=0, second=0, microsecond=0)
+        cfg = DetectionConfig(local_tz="UTC")
+        reviewer = str(uuid.uuid4())
+        tenants = {status: _create_tenant(admin, f"escalate_{status}") for status in ("open", "in_case", "closed")}
+
+        def recipients(tenant, lo, hi):
+            _ingest(repo, tenant, [_tx(f"FO_{i}", "PAYER", f"R{i}", base + timedelta(minutes=i)) for i in range(lo, hi)])
+            return run_for_tenant(repo, tenant, since_hours=72, config=cfg)
+
+        def alert(tenant):
+            return admin.execute("select id, severity, cardinality(tx_external_ids), reasons, evidence, as_of, status, "
+                                 "escalated_at from alerts where tenant_id = %s", (tenant,)).fetchall()
+
+        for status, tenant in tenants.items():
+            assert recipients(tenant, 0, 5)["alerts_created"] == 1
+            (before,) = alert(tenant)
+            assert before[1:3] == ("medium", 5)
+            if status != "open":
+                admin.execute("insert into tenant_members (tenant_id, user_id, role) values (%s, %s, 'reviewer')", (tenant, reviewer))
+                admin.execute("select aml_case_open(%s, %s, %s, 'c')", (tenant, reviewer, [before[0]]))
+                if status == "closed":
+                    admin.execute("update alerts set status = 'closed' where tenant_id = %s", (tenant,))
+                (before,) = alert(tenant)
+
+            # More recipients at the same severity change nothing; reaching 10 raises an open alert once.
+            assert recipients(tenant, 5, 7)["alerts_escalated"] == 0
+            assert alert(tenant) == [before]
+            run = recipients(tenant, 7, 11)
+            (after,) = alert(tenant)
+            events = admin.execute("select event_type, payload from aml_alert_events where tenant_id = %s", (tenant,)).fetchall()
+            if status != "open":
+                assert (run["alerts_escalated"], after, events) == (0, before, [])
+                continue
+            assert (run["alerts_created"], run["alerts_escalated"]) == (0, 1)
+            assert after[0] == before[0] and after[1:3] == ("high", 11) and after[4]["out_peers"] == 11
+            assert after[5] > before[5] and after[6] == "open" and after[7] is not None
+            assert "raised from medium to high" in after[3][-1]
+            ((kind, payload),) = events
+            assert kind == "severity_raised" and (payload["from"], payload["to"]) == ("medium", "high")
+            assert payload["previous"]["evidence"] == before[4] and len(payload["previous"]["tx_external_ids"]) == 5
+            assert run_for_tenant(repo, tenant, since_hours=72, config=cfg)["alerts_escalated"] == 0
+            with pytest.raises(psycopg.errors.ObjectNotInPrerequisiteState):
+                admin.execute("delete from aml_alert_events")
+    finally:
+        repo.close()
+        admin.close()
+
+
+def test_escalation_never_waits_for_an_alert_being_put_into_a_case(pg_db):
+    admin = psycopg.connect(pg_db, autocommit=True)
+    repo = PsycopgRepo(pg_db)
+    analyst = psycopg.connect(pg_db)
+    try:
+        tenant = _create_tenant(admin, "escalate_locked")
+        now = datetime.now(timezone.utc)
+        payload = {"source": "typology", "dedupe_key": "k", "severity": "medium", "account": "A", "as_of": now.isoformat()}
+        repo.call("aml_upsert_alerts", {"p_tenant_id": tenant, "p_alerts": [payload]})
+        analyst.execute("select 1 from alerts where tenant_id = %s for update", (tenant,))
+        repo._conn.execute("set lock_timeout = '2s'")
+        res = repo.call("aml_upsert_alerts", {"p_tenant_id": tenant, "p_alerts": [{**payload, "severity": "high"}]})
+        assert res["existing"] == 1 and res["escalated"] == []
+        analyst.rollback()
+        res = repo.call("aml_upsert_alerts", {"p_tenant_id": tenant, "p_alerts": [{**payload, "severity": "high"}]})
+        assert len(res["escalated"]) == 1
+    finally:
+        analyst.close()
+        repo.close()
+        admin.close()
+
+
+def test_late_and_backfilled_transactions_are_swept_once(pg_db, monkeypatch):
+    from aml_detection import runner
+
+    admin = psycopg.connect(pg_db, autocommit=True)
+    repo = PsycopgRepo(pg_db)
+    try:
+        tenant = _create_tenant(admin, "late_rows")
+        cfg = DetectionConfig(local_tz="Asia/Ho_Chi_Minh")
+        now = datetime.now(timezone.utc)
+        noon = (now - timedelta(days=20)).replace(hour=12, minute=0, second=0, microsecond=0)
+        edge = (now - timedelta(hours=60)).replace(microsecond=0)
+
+        def sweep():
+            return run_for_tenant(repo, tenant, since_hours=72, config=cfg)
+
+        def age_everything(hours):
+            """As if everything so far had happened `hours` earlier (rows 2 h more: past the 1 h overlap)."""
+            admin.execute("alter table aml_detection_runs disable trigger user")
+            admin.execute("update aml_detection_runs set as_of = as_of - make_interval(hours => %s), "
+                          "window_until = window_until - make_interval(hours => %s), window_since = window_since - make_interval(hours => %s)",
+                          (hours,) * 3)
+            admin.execute("alter table aml_detection_runs enable trigger user")
+            admin.execute("update transactions set received_at = greatest(ts, received_at - make_interval(hours => %s))", (hours + 2,))
+
+        # First legs were received in time, 20 days and 80 hours ago; the sweep has long passed them.
+        _ingest(repo, tenant, [_tx("OLD_1", "A", "B", noon), _tx("EDGE_1", "C", "D", edge - timedelta(hours=20))])
+        assert sweep()["late_days_swept"] == 2
+        age_everything(5)
+        assert sweep()["late_days_swept"] == 0
+
+        # The legs that close both cycles arrive now. The second is inside 72 h, but its partner is not.
+        _ingest(repo, tenant, [_tx("OLD_2", "B", "A", noon + timedelta(hours=20)), _tx("EDGE_2", "D", "C", edge)])
+        run = sweep()
+        assert (run["alerts_created"], run["late_days_skipped"]) == (2, 0)
+        got = {tuple(sorted(r[0])) for r in admin.execute("select tx_external_ids from alerts").fetchall()}
+        assert got == {("OLD_1", "OLD_2"), ("EDGE_1", "EDGE_2")}
+        age_everything(5)
+        assert (sweep()["late_days_swept"], sweep()["alerts_created"]) == (0, 0)
+
+        # A backfill longer than one run sweeps says so.
+        monkeypatch.setattr(runner, "MAX_LATE_DAYS", 2)
+        _ingest(repo, tenant, [_tx(f"BF_{i}", "X", f"Y{i}", noon - timedelta(days=i)) for i in range(5)])
+        run = sweep()
+        assert (run["late_days_swept"], run["late_days_skipped"]) == (2, 3)
+    finally:
+        repo.close()
+        admin.close()

@@ -188,3 +188,11 @@ def test_an_unknown_field_name_never_breaks_the_error_response():
 def test_a_surrogate_pair_is_an_ordinary_character():
     raw = json.dumps([_row(counterparty_name="Shop \U0001F600")]).encode()
     assert validate_rows(parse_json_payload(raw), _NOW)[0]["counterparty_name"] == "Shop \U0001F600"
+
+
+def test_deeply_nested_json_is_a_422():
+    from api.aml_service import ingest
+
+    with pytest.raises(ingest.IngestError) as err:
+        ingest.parse_json_payload(b"[" * 100_000)
+    assert err.value.status == 422

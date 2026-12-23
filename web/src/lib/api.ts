@@ -209,6 +209,8 @@ export type TypologyAlertRow = {
   laundering_tx: number
   is_laundering: boolean
   precision_tx: number
+  /** false: the API has no profile page for this account */
+  account_published?: boolean
 }
 
 export type TypologiesResponse = {
@@ -363,8 +365,9 @@ export type AccountDetail = {
     payment_format: string
     label: number
     direction: 'in' | 'out'
+    counterparty_published?: boolean
   }[]
-  network: { nodes: { id: string; focus: boolean }[]; edges: NetEdge[] }
+  network: { nodes: { id: string; focus: boolean; published?: boolean }[]; edges: NetEdge[] }
 }
 
 export type AlertRow = CycleRow & {
@@ -392,6 +395,8 @@ export type SimPoolRow = {
 
 export type Alerts = {
   total: number
+  /** queue length; `rows` is the union of the top `limit` by each score */
+  limit?: number
   rows: AlertRow[]
   precision_curve: {
     k: number

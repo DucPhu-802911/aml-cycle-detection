@@ -29,6 +29,7 @@ import {
   Page,
   RiskBadge,
   Stat,
+  UnpublishedNote,
   WindowSlider,
   useDebounced,
 } from '@/components/shared'
@@ -58,7 +59,18 @@ export function AccountDetail({ accountId }: { accountId: string }) {
       }
     >
       {!q.data && q.isLoading && <Loading />}
-      {!q.data && q.isError && <ErrorBox error={q.error} />}
+      {!q.data && q.isError && (
+        <ErrorBox
+          error={q.error}
+          notFound={
+            <>
+              No published profile for this account: only accounts that appear in a round trip have one, and the
+              address needs the bank prefix (bank_account).{' '}
+              <Link to='/accounts' className='text-foreground underline'>Search accounts</Link>
+            </>
+          }
+        />
+      )}
       {q.data && <Body d={q.data} accountId={accountId} window={w} />}
     </Page>
   )
@@ -76,7 +88,7 @@ function Body({ d, accountId, window }: { d: Detail; accountId: string; window: 
   const nodes = d.network.nodes
     .filter((n) => used.has(n.id))
     .slice(0, 40)
-    .map((n) => ({ id: n.id, label: n.focus ? 'You' : n.id.slice(-4), sublabel: shortAccount(n.id), focus: n.focus }))
+    .map((n) => ({ id: n.id, label: n.focus ? 'You' : n.id.slice(-4), sublabel: shortAccount(n.id), focus: n.focus, clickable: n.published === true }))
   const nodeIds = new Set(nodes.map((n) => n.id))
   const edges = netEdges
     .filter((e) => nodeIds.has(e.source) && nodeIds.has(e.target))
@@ -111,7 +123,7 @@ function Body({ d, accountId, window }: { d: Detail; accountId: string; window: 
         <CardHeader className='flex flex-row flex-wrap items-start justify-between gap-2'>
           <div className='space-y-1.5'>
             <CardTitle>Network around this account</CardTitle>
-            <CardDescription>Arrows aggregate all transactions between two accounts — hover an arrow for counts, click a node to move to that account.</CardDescription>
+            <CardDescription>Arrows aggregate all transactions between two accounts — hover an arrow for counts, click a node to move to that account if its profile is published.</CardDescription>
           </div>
           <div className='flex gap-1 rounded-md border p-0.5 text-xs'>
             {[
@@ -218,7 +230,7 @@ function Body({ d, accountId, window }: { d: Detail; accountId: string; window: 
                           <span className='inline-flex items-center gap-1 text-sm text-muted-foreground'><ArrowDownLeft className='size-3.5' /> received</span>
                         )}
                       </TableCell>
-                      <TableCell><AccountLink id={t.direction === 'out' ? t.dst : t.src} /></TableCell>
+                      <TableCell><AccountLink id={t.direction === 'out' ? t.dst : t.src} published={t.counterparty_published === true} /></TableCell>
                       <TableCell className='text-end whitespace-nowrap tabular-nums'>{fmtAmount(t.amount_paid, t.currency_paid)}</TableCell>
                       <TableCell><Badge variant='secondary'>{t.payment_format}</Badge></TableCell>
                       <TableCell><LabelBadge laundering={t.label === 1} /></TableCell>
@@ -226,6 +238,7 @@ function Body({ d, accountId, window }: { d: Detail; accountId: string; window: 
                   ))}
                 </TableBody>
               </Table>
+              {d.transactions.some((t) => !t.counterparty_published) && <UnpublishedNote />}
               {s.transactions > d.transactions.length && (
                 <p className='mt-2 text-xs text-muted-foreground'>Showing the first {d.transactions.length} transactions.</p>
               )}

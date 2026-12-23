@@ -16,6 +16,7 @@ concurrency:
 jobs:
   build-and-verify:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     permissions:
       contents: read
     outputs:
@@ -62,7 +63,7 @@ jobs:
           "
 
       - name: Run sanctions test suite against refreshed snapshot
-        run: pytest -q -m "not snapshot_ids" tests/test_sanctions_*.py  # full-snapshot latency and blocking checks included; only listed-id checks are skipped
+        run: pytest -q tests/test_sanctions_*.py  # the entries the tests look for are pinned in tests/fixtures/sanctions
 
       - name: Check whether snapshot content changed
         id: check-diff
@@ -88,6 +89,7 @@ jobs:
     needs: build-and-verify
     if: needs.build-and-verify.outputs.changed == 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     permissions:
       contents: write
     steps:

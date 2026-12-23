@@ -41,3 +41,11 @@ export function getRepeatPoints(row: RiskScoredRow, mode: RiskMode = DEFAULT_RIS
   }
   return row.pts_repeat_pit ?? row.pts_repeat_batch ?? 0
 }
+
+/**
+ * The top `limit` rows of one queue. The API sends the union of the point-in-time and the batch queue in
+ * point-in-time order; Array.prototype.sort is stable, so ties keep that order.
+ */
+export function rankQueue<T extends RiskScoredRow>(rows: T[], mode: RiskMode, limit: number): T[] {
+  return [...rows].sort((a, b) => getRiskScore(b, mode) - getRiskScore(a, mode)).slice(0, limit)
+}

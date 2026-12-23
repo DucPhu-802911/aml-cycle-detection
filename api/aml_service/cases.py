@@ -15,14 +15,16 @@ from datetime import datetime
 from decimal import Decimal
 from typing import Annotated, Any, Literal
 
-from fastapi import APIRouter, Header, HTTPException, Query
+from fastapi import APIRouter, Depends, Header, HTTPException, Query
 from fastapi.responses import PlainTextResponse
 from pydantic import AfterValidator, BaseModel, Field
+
+from api.client_ip import limit_v1_calls
 
 from . import auth
 from .repo import RepoError, get_repo
 
-router = APIRouter(prefix="/api/v1", tags=["case management"])
+router = APIRouter(prefix="/api/v1", tags=["case management"], dependencies=[Depends(limit_v1_calls)])
 
 
 # cases.revision is a PostgreSQL integer: out-of-range values are input errors (422), not 503s.

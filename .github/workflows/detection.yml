@@ -21,6 +21,7 @@ permissions:
 jobs:
   detect:
     runs-on: ubuntu-latest
+    timeout-minutes: 45  # screening stops itself after 20 minutes
     env:
       SINCE_HOURS: ${{ github.event.inputs.since_hours || '72' }}
     steps:
@@ -74,8 +75,16 @@ jobs:
         run: |
           python scripts/run_detection.py --since-hours "${SINCE_HOURS}"
 
+      # pg_cron's start requests can fail without a trace in GitHub (expired token): this turns the run red.
+      - name: Check that the scheduled starts work
+        if: always() && steps.secrets.outputs.configured == 'true'
+        env:
+          AML_SUPABASE_URL: ${{ secrets.AML_SUPABASE_URL }}
+          AML_SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.AML_SUPABASE_SERVICE_ROLE_KEY }}
+        run: python scripts/check_job_health.py
+
       - name: Fail the job if background screening failed
-        if: steps.secrets.outputs.configured == 'true' && steps.screening.outcome == 'failure'
+        if: always() && steps.secrets.outputs.configured == 'true' && steps.screening.outcome == 'failure'
         run: |
           echo "::error::Background sanctions screening failed for at least one batch; see the screening step."
           exit 1

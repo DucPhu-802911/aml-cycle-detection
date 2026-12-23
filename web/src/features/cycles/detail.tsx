@@ -66,7 +66,17 @@ export function CycleDetail({ cycleId }: { cycleId: string }) {
       }
     >
       {!q.data && q.isLoading && <Loading />}
-      {!q.data && q.isError && <ErrorBox error={q.error} />}
+      {!q.data && q.isError && (
+        <ErrorBox
+          error={q.error}
+          notFound={
+            <>
+              There is no cycle with this ID.{' '}
+              <Link to='/cycles' className='text-foreground underline'>Browse all cycles</Link>
+            </>
+          }
+        />
+      )}
       {q.data && <Body d={q.data} />}
     </Page>
   )

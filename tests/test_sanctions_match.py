@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
+import json
 import time
 from pathlib import Path
 
 import pytest
 
 from aml_sanctions.config import DEFAULT_CONFIG_PATH, DEFAULT_PARQUET_PATH, load_config
-from aml_sanctions.match import Hit, SanctionsScreener, get_default_screener, screen
+from aml_sanctions.match import Hit, SanctionsScreener, get_default_screener, load_entries_parquet
 from aml_sanctions.parse import parse_ofac_sdn, parse_un_consolidated
 
 FIXTURE_DIR = Path(__file__).resolve().parent / "fixtures" / "sanctions"
@@ -24,6 +25,16 @@ def fixture_screener() -> SanctionsScreener:
     )
     un = parse_un_consolidated(FIXTURE_DIR / "consolidated.xml")
     return SanctionsScreener(ofac + un, config=load_config(DEFAULT_CONFIG_PATH))
+
+
+@pytest.fixture(scope="module")
+def full_screener() -> SanctionsScreener:
+    """The committed snapshot, with the entries these tests look for pinned in a fixture: OFAC or the UN may
+    delist any of them, and that must break neither the daily refresh nor a later CI run."""
+    pinned = json.loads((FIXTURE_DIR / "pinned_entries.json").read_text(encoding="utf-8"))
+    ids = {(e["list"], e["entry_id"]) for e in pinned}
+    current = [e for e in load_entries_parquet(DEFAULT_PARQUET_PATH) if (e["list"], e["entry_id"]) not in ids]
+    return SanctionsScreener(current + pinned, config=load_config(DEFAULT_CONFIG_PATH))
 
 
 def test_vietnamese_diacritics_and_d_stroke_matching(fixture_screener: SanctionsScreener):
@@ -110,12 +121,10 @@ def test_threshold_comes_from_config_yaml(tmp_path: Path):
     assert len(strict_screener.screen("Hoàng Minh Quang", entity_type="individual")) == 1
 
 
-@pytest.mark.snapshot_ids
-def test_full_snapshot_blocking_and_latency_under_50ms():
+def test_full_snapshot_blocking_and_latency_under_50ms(full_screener: SanctionsScreener):
     """Verify full OFAC SDN + UN committed snapshot screens well under 50 ms/call."""
-    assert DEFAULT_PARQUET_PATH.exists(), "Committed snapshot data/sanctions/entries.parquet missing"
-    screener = get_default_screener()
-    assert screener.entry_count >= 15000
+    screen = full_screener.screen
+    assert full_screener.entry_count >= 15000
 
     # Warm-up
     screen("Hoàng Minh Quang", entity_type="individual")
@@ -414,11 +423,9 @@ def test_hit_score_is_full_precision_not_prematurely_rounded():
     assert hits[0].score != round(hits[0].score, 4)
 
 
-@pytest.mark.snapshot_ids
-def test_blocking_recall_on_short_token_early_edits_and_vs_brute_force():
+def test_blocking_recall_on_short_token_early_edits_and_vs_brute_force(full_screener: SanctionsScreener):
     """Verify blocking recalls short-token 1-char edits and matches brute-force scoring on snapshot."""
-    assert DEFAULT_PARQUET_PATH.exists()
-    screener = get_default_screener()
+    screener = full_screener
 
     # Specific verified blocking-drop cases reported in review
     for query, etype, exp_id in [
