@@ -8,9 +8,9 @@ figures are on the 2026-12-21 OFAC SDN + UN snapshot; latency figures are single
 |---|---|
 | `README.md` "Key Results", `docs/EVALUATION.md`, `web/public/snapshot/typologies.json` (`COMBINED`: `alerts` 2,026, `flagged_tx` 5,516, `true_pos` 645, `precision` 0.116933, `recall` 0.14229, `vs_baseline` 23.04) | Detector counts, precision / recall / lift per typology, point-in-time risk score |
 | `docs/MODEL_CARD.md`, `data/processed/model_eval.json` | LightGBM transaction model, chronological split, serving artifact |
-| `docs/SANCTIONS.md`, `data/sanctions/eval_report.json` | Sanctions snapshot size, dev/test matching metrics, latency before and after pruning |
-| `docs/MONITORING.md`, `supabase/migrations/` | Monitoring service design, security model, the five migrations |
-| `pytest --collect-only -q` and `npx vitest run` on main at `b458d28` | Test counts (see section 4) |
+| `docs/SANCTIONS.md`, `data/sanctions/eval_report.json`, `data/sanctions/bench_screening.json` | Sanctions snapshot size, dev/test matching metrics, latency before and after pruning |
+| `docs/MONITORING.md`, `supabase/migrations/` | Monitoring service design, security model, the twelve migrations |
+| `pytest --collect-only -q` and `npx vitest run` after the audit fixes (2026-12-23) | Test counts (see section 4) |
 
 > **Honesty guardrails for interviews**
 > - HI-Small is **synthetic** with complete labels. Detection precision there (for example 11.7% for the
@@ -18,8 +18,9 @@ figures are on the 2026-12-21 OFAC SDN + UN snapshot; latency figures are single
 > - The rule detectors are a prioritisation layer: combined recall is **14.2%**. Say so.
 > - Sanctions metrics come from a **200-query** labelled set built from the lists themselves (100 dev, 100
 >   test, entities split before generation). It is not a production false-positive rate.
-> - Screening a 5,000-distinct-name batch runs inside the request (a test bounds it at < 90 s). Large
->   batches are a known limit (background screening is planned).
+> - A batch with more than 500 distinct counterparty names is queued and screened by an hourly background
+>   job, so its sanctions result arrives later (`sanctions.status = "pending"`); smaller batches are screened
+>   inside the request.
 > - The monitoring database runs on a free Supabase project; the service has not processed real bank traffic.
 
 ---
@@ -78,7 +79,9 @@ figures are on the 2026-12-21 OFAC SDN + UN snapshot; latency figures are single
   at a threshold tuned only on dev (ten of the 100 test queries also appear in unit tests;
   recall without them is 0.905). Every screened batch records the list versions used.
 - Cut screening latency from p95 **11.01 ms** to **5.16 ms** per name with sound upper-bound pruning that
-  only skips candidates unable to reach the threshold (same dev and test metrics).
+  only skips candidates unable to reach the threshold (same dev and test metrics). A later optimisation cut a
+  batch of 5,000 distinct names from **17.7 s** to **3.5 s** with identical hits (p95 6.35 → 1.21 ms per name;
+  a different workload from the first pair of figures).
 - Implemented case management with a database-enforced four-eyes rule (the reviewer differs from the
   proposer), an append-only case timeline and an STR draft export for the compliance officer.
 
@@ -88,13 +91,15 @@ figures are on the 2026-12-21 OFAC SDN + UN snapshot; latency figures are single
   FPR **0,00** với ngưỡng chỉ chọn trên tập dev (10 trong 100 câu test cũng có trong unit test;
   bỏ chúng ra thì recall là 0,905). Mỗi lô ghi lại phiên bản danh sách đã dùng.
 - Giảm độ trễ sàng lọc p95 từ **11,01 ms** xuống **5,16 ms** mỗi tên bằng cắt tỉa cận trên không làm đổi kết quả.
+  Lần tối ưu sau giảm một lô 5.000 tên khác nhau từ **17,7 s** xuống **3,5 s**, kết quả khớp y hệt (p95 6,35 → 1,21 ms
+  mỗi tên; bộ dữ liệu đo khác với cặp số trước).
 - Xây dựng quản lý hồ sơ với nguyên tắc bốn mắt do CSDL bắt buộc, dòng thời gian chỉ ghi thêm và xuất bản
   nháp STR cho cán bộ tuân thủ.
 
 ## 4. Test counts
 
-- Python: **384** tests collected on `main` at `b458d28` (2026-12-22, after T1–T6 merged; `pytest --collect-only -q`),
-  of which **217** need PostgreSQL (`AML_TEST_DATABASE_URL`; they skip without it) and run in CI job
-  `test-db-postgres`.
-- Web: **27** vitest unit tests (`cd web; npx vitest run`) for the monitoring API client, the four-eyes
-  permission rules and the session/cache rules.
+- Python: **645** tests collected (2026-12-23, after the audit fixes; `pytest --collect-only -q tests`), of which
+  **341** are in `tests/db` and `tests/test_detection_e2e.py`, which run against PostgreSQL 16 in CI job
+  `test-db-postgres` (they skip without `AML_TEST_DATABASE_URL`).
+- Web: **51** vitest tests (`cd web; npx vitest run`) for the monitoring API client and pages, the four-eyes
+  permission rules, the session/cache rules, the alert queue and the shared page components.
