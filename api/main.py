@@ -14,6 +14,7 @@ from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import JSONResponse, Response, StreamingResponse
 
 from . import db, scorer, service
+from .client_ip import client_ip
 
 
 @asynccontextmanager
@@ -169,15 +170,6 @@ def score_template_csv():
     )
 
 
-def _client_ip(request: Request) -> str:
-    xff = request.headers.get("x-forwarded-for")
-    if xff:
-        parts = [p.strip() for p in xff.split(",") if p.strip()]
-        if parts:
-            return parts[-1]
-    return request.client.host if request.client else "unknown"
-
-
 async def _read_bounded_body(request: Request, max_bytes: int) -> bytes:
     content_length = request.headers.get("content-length")
     if content_length is not None:
@@ -206,7 +198,7 @@ async def _read_bounded_body(request: Request, max_bytes: int) -> bytes:
 @app.post("/api/score")
 async def score_endpoint(request: Request):
     """Stateless transaction scoring (JSON array/object or CSV, <= 5 MB, <= 20,000 rows)."""
-    allowed, retry_after = scorer.rate_limiter.check(_client_ip(request))
+    allowed, retry_after = scorer.rate_limiter.check(client_ip(request))
     if not allowed:
         raise HTTPException(
             status_code=429,

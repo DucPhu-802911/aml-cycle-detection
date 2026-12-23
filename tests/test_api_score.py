@@ -322,19 +322,31 @@ def test_score_aware_timestamps_convert_to_utc_before_dropping_tzinfo(score_clie
     assert by_id["EARLY"]["risk_probability"] == p_early_alone
 
 
-def test_rate_limit_uses_rightmost_xff_not_spoofed_leftmost(score_client, monkeypatch):
-    """Bug 2: rotating spoofed leftmost X-Forwarded-For IPs with same rightmost IP must still hit 429."""
-    client, _ = score_client
+def _limited(client, monkeypatch, headers: list[dict]) -> list[int]:
     monkeypatch.setattr(scorer.rate_limiter, "max_requests", 2)
     scorer.rate_limiter.reset()
-    row = [_sample_tx()]
+    return [client.post("/api/score", json=[_sample_tx()], headers=h).status_code for h in headers]
 
-    r1 = client.post("/api/score", json=row, headers={"X-Forwarded-For": "10.0.0.1, 203.0.113.5"})
-    r2 = client.post("/api/score", json=row, headers={"X-Forwarded-For": "10.0.0.2, 203.0.113.5"})
-    r3 = client.post("/api/score", json=row, headers={"X-Forwarded-For": "10.0.0.3, 203.0.113.5"})
-    assert r1.status_code == 200
-    assert r2.status_code == 200
-    assert r3.status_code == 429
+
+def test_rate_limit_on_render_follows_cloudflares_client_address(score_client, monkeypatch):
+    client, _ = score_client
+    monkeypatch.setenv("RENDER", "true")
+    # One visitor: Render's last X-Forwarded-For hop rotates and the first one is whatever the caller sends.
+    one = [{"CF-Connecting-IP": "203.0.113.5", "X-Forwarded-For": f"10.0.0.{i}, 203.0.113.5, 172.71.0.{i}"} for i in range(3)]
+    assert _limited(client, monkeypatch, one) == [200, 200, 429]
+    # Different visitors behind the same proxy hop do not share a bucket.
+    many = [{"CF-Connecting-IP": f"203.0.113.{i}", "X-Forwarded-For": "172.71.0.9"} for i in range(4)]
+    assert _limited(client, monkeypatch, many) == [200] * 4
+    # Rotating inside one IPv6 /64, or sending no usable address, does not give a new bucket.
+    assert _limited(client, monkeypatch, [{"CF-Connecting-IP": f"2001:db8:1:2::{i}"} for i in range(1, 4)]) == [200, 200, 429]
+    assert _limited(client, monkeypatch, [{"X-Forwarded-For": f"10.0.0.{i}"} for i in range(3)]) == [200, 200, 429]
+
+
+def test_rate_limit_elsewhere_trusts_no_header(score_client, monkeypatch):
+    client, _ = score_client
+    monkeypatch.delenv("RENDER", raising=False)
+    spoofed = [{"CF-Connecting-IP": f"203.0.113.{i}", "X-Forwarded-For": f"10.0.0.{i}"} for i in range(3)]
+    assert _limited(client, monkeypatch, spoofed) == [200, 200, 429]
 
 
 def test_score_multipart_chunked_8mb_returns_413_and_closes_form(score_client, monkeypatch):
