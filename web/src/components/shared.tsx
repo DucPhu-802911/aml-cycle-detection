@@ -77,7 +77,7 @@ export function Page({
               </p>
             )}
           </div>
-          {actions && <div className='flex items-center gap-2'>{actions}</div>}
+          {actions && <div className='flex flex-wrap items-center gap-2'>{actions}</div>}
         </div>
         <div className='space-y-4'>{children}</div>
       </Main>
@@ -331,7 +331,7 @@ export function WindowSlider({
   max?: number
 }) {
   return (
-    <div className='flex items-center gap-3'>
+    <div className='flex flex-wrap items-center gap-x-3 gap-y-1'>
       <span className='text-sm whitespace-nowrap text-muted-foreground'>
         Max gap between steps
       </span>

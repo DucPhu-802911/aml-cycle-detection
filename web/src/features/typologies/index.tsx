@@ -135,7 +135,7 @@ function Body({ d }: { d: TypologiesResponse }) {
       )}
 
       <div className='grid gap-4 lg:grid-cols-5'>
-        <Card className='lg:col-span-3'>
+        <Card className='min-w-0 lg:col-span-3'>
           <CardHeader>
             <CardTitle>Rule comparison</CardTitle>
             <CardDescription>
@@ -180,7 +180,7 @@ function Body({ d }: { d: TypologiesResponse }) {
             </p>
           </CardContent>
         </Card>
-        <Card className='lg:col-span-2'>
+        <Card className='min-w-0 lg:col-span-2'>
           <CardHeader>
             <CardTitle>Precision & recall by rule</CardTitle>
             <CardDescription>The ensemble keeps precision while almost tripling coverage.</CardDescription>

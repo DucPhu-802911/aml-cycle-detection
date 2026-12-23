@@ -103,7 +103,7 @@ export function Body({ d }: { d: AlertsT }) {
     <>
       {hasPit && (
         <div className='flex flex-wrap items-center gap-x-4 gap-y-2'>
-          <div className='inline-flex rounded-md border p-0.5' role='group' aria-label='Risk score mode'>
+          <div className='inline-flex flex-wrap rounded-md border p-0.5' role='group' aria-label='Risk score mode'>
             {(['pit', 'batch'] as Mode[]).map((m) => (
               <Button
                 key={m}
