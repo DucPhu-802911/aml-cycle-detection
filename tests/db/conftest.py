@@ -51,6 +51,14 @@ def _with_db(url: str, dbname: str) -> str:
     return make_conninfo(**params)
 
 
+@pytest.fixture(autouse=True)
+def _fresh_address_limit():
+    """The whole suite calls the API from one address: each test starts with an unused limit."""
+    from api.client_ip import v1_limiter
+
+    v1_limiter.reset()
+
+
 @pytest.fixture()
 def pg_admin_url() -> str:
     url = os.getenv("AML_TEST_DATABASE_URL", "").strip()

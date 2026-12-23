@@ -6,16 +6,17 @@ import re
 import uuid
 from datetime import datetime, timezone
 
-from fastapi import APIRouter, Header, HTTPException, Request
+from fastapi import APIRouter, Depends, Header, HTTPException, Request
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse
 
+from api.client_ip import limit_v1_calls
 from api.scorer import SlidingWindowRateLimiter
 
 from . import ingest as ingest_mod
 from .repo import RepoError, get_repo
 
-router = APIRouter(prefix="/api/v1", tags=["monitoring service"])
+router = APIRouter(prefix="/api/v1", tags=["monitoring service"], dependencies=[Depends(limit_v1_calls)])
 
 MAX_BODY_BYTES = 5 * 1024 * 1024
 _KEY_RE = re.compile(r"^amlk_[A-Za-z0-9_]{6,16}_[A-Za-z0-9_-]{24,128}$")

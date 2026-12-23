@@ -4,7 +4,13 @@ from __future__ import annotations
 import ipaddress
 import os
 
-from fastapi import Request
+from fastapi import HTTPException, Request
+
+from .scorer import SlidingWindowRateLimiter
+
+# Every /api/v1 call costs a database or Supabase Auth lookup, also with a made-up key or token. A tenant's own
+# limit is per key (60 a minute); this one only stops a single address from flooding those lookups.
+v1_limiter = SlidingWindowRateLimiter(max_requests=240, window_seconds=60)
 
 
 def client_ip(request: Request) -> str:
@@ -27,3 +33,11 @@ def client_ip(request: Request) -> str:
     if ip.version == 6 and ip.ipv4_mapped is None:
         return str(ipaddress.ip_network((ip, 64), strict=False))  # one IPv6 customer holds a whole /64
     return str(ip)
+
+
+async def limit_v1_calls(request: Request) -> None:
+    """Router dependency: 429 before any lookup once an address exceeds v1_limiter."""
+    allowed, retry_after = v1_limiter.check(client_ip(request))
+    if not allowed:
+        raise HTTPException(status_code=429, detail="Too many requests from this address.",
+                            headers={"Retry-After": str(retry_after)})
