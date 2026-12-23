@@ -20,6 +20,7 @@ import os
 import shutil
 import tempfile
 import threading
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -83,6 +84,34 @@ def screener():
 def reset_screener() -> None:
     with _lock:
         _state.clear()
+
+
+# More likely a refresh that stopped working than two quiet lists. (Not in config/sanctions.yml: the committed
+# evaluation is bound to that file's hash.)
+SNAPSHOT_STALE_DAYS = 14
+
+
+def snapshot_age_warning(manifest: dict[str, Any] | None = None, now: datetime | None = None) -> str | None:
+    """A message when the sanctions lists have not changed for too long, else None. It informs, and never raises:
+    an old list still screens."""
+    try:
+        m = manifest if manifest is not None else json.loads(MANIFEST_PATH.read_text(encoding="utf-8"))
+        age = ((now or datetime.now(timezone.utc)) - datetime.fromisoformat(m["built_at"])).days
+    except Exception as exc:  # noqa: BLE001
+        return f"the age of the sanctions snapshot could not be read ({type(exc).__name__})"
+    if age <= SNAPSHOT_STALE_DAYS:
+        return None
+    return (f"the sanctions snapshot last changed {age} days ago ({m['built_at'][:10]}, limit {SNAPSHOT_STALE_DAYS}): "
+            "check that sanctions_refresh.yml still succeeds")
+
+
+def with_snapshot_age(health: dict[str, Any]) -> dict[str, Any]:
+    """The answer of aml_read_job_health plus the age of the sanctions snapshot."""
+    message = snapshot_age_warning()
+    if message is None:
+        return health
+    status = "warning" if health["status"] == "ok" else health["status"]
+    return {**health, "status": status, "warnings": [*health["warnings"], message]}
 
 
 def list_content_sha256(manifest: dict[str, Any], lst: str) -> str:
@@ -293,7 +322,9 @@ def screen_targets(repo: Repo, tenant_id: str, batch_id: str, targets: list[dict
         recorded = _recorded(repo, tenant_id, batch_id)
         if recorded is not None:
             return recorded
+    stale = snapshot_age_warning(manifest)
     return {"status": "done", "names_screened": len(targets), "hits": len(alerts),
+            **({"snapshot_warning": stale} if stale else {}),
             "alerts_created": len(res.get("created") or []),
             "already_screened": bool(res.get("already_screened")),
             "list_versions": {v["list"]: v["version"] for v in versions}}

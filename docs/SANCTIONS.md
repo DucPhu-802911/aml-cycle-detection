@@ -191,7 +191,7 @@ step stays under 90 s (a generous bound for slower hosts).
 
 [`.github/workflows/sanctions_refresh.yml`](../.github/workflows/sanctions_refresh.yml) runs daily at `03:00 UTC` and supports manual `workflow_dispatch`, split into two least-privilege jobs:
 
-1. **`build-and-verify` (`permissions: contents: read`):** installs pinned refresh dependencies from [`aml_sanctions/requirements-refresh.txt`](../aml_sanctions/requirements-refresh.txt), runs `python -m aml_sanctions.fetch`, runs `python -m aml_sanctions.parse --validate-against-existing --skip-if-unchanged` (using `config/sanctions.yml` as the single source of truth for drift bounds), verifies snapshot size < 5 MB and `parquet_sha256` consistency, runs `pytest` on the sanctions tests except those marked `snapshot_ids` (they pin entry ids of the committed snapshot), and uploads `entries.parquet` + `manifest.json` as an artifact only if semantic content changed.
+1. **`build-and-verify` (`permissions: contents: read`):** installs pinned refresh dependencies from [`aml_sanctions/requirements-refresh.txt`](../aml_sanctions/requirements-refresh.txt), runs `python -m aml_sanctions.fetch`, runs `python -m aml_sanctions.parse --validate-against-existing --skip-if-unchanged` (using `config/sanctions.yml` as the single source of truth for drift bounds), verifies snapshot size < 5 MB and `parquet_sha256` consistency, runs `pytest` on the sanctions tests, and uploads `entries.parquet` + `manifest.json` as an artifact only if semantic content changed.
 2. **`publish-snapshot` (`permissions: contents: write`, runs only when `changed == 'true'`):** downloads the verified artifact, re-verifies snapshot size and `parquet_sha256` against `manifest.json`, and commits/pushes only `data/sanctions/entries.parquet` and `data/sanctions/manifest.json`.
 
 
@@ -201,7 +201,7 @@ step stays under 90 s (a generous bound for slower hosts).
 - **Honorifics** are dropped only at the start of an individual's name.
 - **Download checks.** Any malformed OFAC row or unlinked alias/address id fails the refresh; the official files currently have none. The three OFAC files must share one publication date.
 - **Snapshot integrity.** The matcher refuses a Parquet snapshot that does not match `manifest.json` (SHA-256 and snapshot id).
-- **Daily refresh tests.** Tests that assert specific listed entries are marked `snapshot_ids` and skipped by the daily refresh, because a legitimate delisting must not block publication.
+- **Daily refresh tests.** The entries that tests look for are pinned in `tests/fixtures/sanctions/pinned_entries.json` and added to the refreshed snapshot, so a legitimate delisting blocks neither publication nor a later CI run.
 - **Re-measured numbers** after the rebuild (same 200-query set, threshold 0.93). Test: query precision 1.0000, recall 0.9400, FPR 0.0000, hit precision 0.7121 strict / 0.9394 acceptable. Latency p95 10.64 ms.
 
 

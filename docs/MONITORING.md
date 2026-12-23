@@ -72,7 +72,7 @@ failure does not skip detection but fails the workflow at the end.
 |---|---|---|
 | Schema and RPCs | `supabase/migrations/20261221_aml_core.sql` … `20270101_aml_job_health.sql` | Twelve migrations; `supabase/schema.sql` is their concatenation (checked by a parity test). |
 | Ingest API | `api/aml_service/ingest.py`, `routes.py` | API-key auth (prefix + SHA-256, never the key itself), JSON and CSV. |
-| Screening | `api/aml_service/screening.py`, `aml_sanctions/` | Committed snapshot (20,643 entries), threshold 0.93 from `config/sanctions.yml`. |
+| Screening | `api/aml_service/screening.py`, `aml_sanctions/` | Committed snapshot (20,643 entries on 2026-12-21; the current count is in `data/sanctions/manifest.json`), threshold 0.93 from `config/sanctions.yml`. |
 | Background screening | `api/aml_service/screening_worker.py`, `scripts/run_screening.py` | Large batches queued by the ingest; run hourly before detection. |
 | Detection | `aml_detection/`, `scripts/run_detection.py`, `.github/workflows/detection.yml` | DuckDB SQL ports of the Spark detectors; hourly sweep of active tenants. |
 | Cases API | `api/aml_service/cases.py`, `auth.py` | Supabase Auth bearer tokens; roles only from `tenant_members`. |
@@ -152,7 +152,8 @@ development). Server-to-server calls send no `Origin` and are not affected.
   15 minutes) copies GitHub's answer there. `GET /api/v1/health/jobs` and the last step of the hourly workflow
   (`scripts/check_job_health.py`, which turns the run red so GitHub notifies the owner) report a refused or missing
   answer, a schedule that stopped, batches that failed screening 5 times, and, when GitHub sends it, a token expiry
-  less than 14 days away. After the token expires, the workflow still runs from GitHub's own, late schedule.
+  less than 14 days away. They also warn when the sanctions snapshot has not changed for more than
+  14 days (`SNAPSHOT_STALE_DAYS`); ingest then adds `sanctions.snapshot_warning` and keeps screening. After the token expires, the workflow still runs from GitHub's own, late schedule.
 - **Retention.** `aml-dispatch-check` deletes `cron.job_run_details` after 30 days and dispatch records after 90.
   `aml_detection_runs`, `aml_alert_events` and `case_events` are audit records and are never deleted (about 8,800
   small detection-run rows per tenant and year).

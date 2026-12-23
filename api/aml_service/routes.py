@@ -86,8 +86,10 @@ async def _handle(request: Request, source: str, authorization: str | None, x_ap
 @router.get("/health/jobs")
 def get_job_health():
     """Whether the scheduled jobs start and finish: 503 when they are failing, for uptime monitors. No tenant data."""
+    from . import screening
+
     try:
-        health = get_repo().call("aml_read_job_health", {})
+        health = screening.with_snapshot_age(get_repo().call("aml_read_job_health", {}))
     except RepoError as exc:
         raise HTTPException(status_code=exc.status, detail=exc.message) from exc
     return JSONResponse(status_code=503 if health["status"] == "failing" else 200, content=health,

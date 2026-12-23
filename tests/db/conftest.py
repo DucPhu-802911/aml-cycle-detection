@@ -59,6 +59,14 @@ def _fresh_address_limit():
     v1_limiter.reset()
 
 
+@pytest.fixture(autouse=True)
+def _lists_changed_recently(monkeypatch):
+    """Tests must not start to warn when the committed snapshot gets old; the age rule has its own tests."""
+    from api.aml_service import screening
+
+    monkeypatch.setattr(screening, "snapshot_age_warning", lambda *_, **__: None)
+
+
 @pytest.fixture()
 def pg_admin_url() -> str:
     url = os.getenv("AML_TEST_DATABASE_URL", "").strip()

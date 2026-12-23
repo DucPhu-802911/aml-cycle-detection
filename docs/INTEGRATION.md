@@ -44,7 +44,7 @@ Response (201 when new, 200 when replayed):
 | `alerts_created`, `alerts_flagged` | alerts raised by this call, and rows the model flagged |
 | `history_rows`, `history_truncated` | history used for scoring, and whether its cap was reached |
 | `model` | version and threshold |
-| `sanctions` | `status`: `done` (screened: `names_screened`, `hits`, `alerts_created`, the `list_versions` that screened the batch, and `already_screened` on a replay) or `pending` (a large batch screened in the background: `distinct_names`, `rows_to_screen`, `enqueued_at`, `message`; no `hits` yet) |
+| `sanctions` | `status`: `done` (screened: `names_screened`, `hits`, `alerts_created`, the `list_versions` that screened the batch, and `already_screened` on a replay; `snapshot_warning` only when the lists have not changed for more than 14 days) or `pending` (a large batch screened in the background: `distinct_names`, `rows_to_screen`, `enqueued_at`, `message`; no `hits` yet) |
 
 **`sanctions.status = "pending"`.** A batch whose new rows carry more than 500 distinct counterparty names
 (the service's `AML_INLINE_SCREEN_MAX_NAMES`) is stored and scored as usual, but screened in the background

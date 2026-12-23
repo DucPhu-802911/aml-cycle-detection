@@ -36,7 +36,7 @@ NeoViet360 demo) can send transactions to. It targets free tiers and has not pro
 - **Scoring:** the LightGBM model scores each new eligible transaction against the account's point-in-time
   history; rows it cannot score (unsupported payment format, out-of-range amount) are stored and reported
   as `not_scored` with the reason.
-- **Sanctions screening:** counterparties are checked against **OFAC SDN + UN** (20,643 entries, threshold
+- **Sanctions screening:** counterparties are checked against **OFAC SDN + UN** (20,643 entries on 2026-12-21, refreshed daily; threshold
   0.93; on a 100-query held-out test set built from the lists: query precision **1.00**, recall **0.92**,
   FPR **0.00**; ten of those queries also appear in unit tests, and recall without them is 0.905; p95
   **5.16 ms** per name measured locally). The

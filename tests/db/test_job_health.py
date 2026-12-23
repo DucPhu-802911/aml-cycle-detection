@@ -104,6 +104,18 @@ def test_the_check_script_fails_the_workflow_only_when_jobs_are_failing(jobs, pg
     assert main() == 1 and "::error::detection.yml: GitHub refused" in capsys.readouterr().out
 
 
+def test_an_old_sanctions_snapshot_is_a_warning_never_a_failure(jobs, monkeypatch):
+    from api.aml_service import screening
+
+    _, dispatch, health = jobs
+    dispatch("detection.yml", 204)
+    dispatch("sanctions_refresh.yml", 204)
+    monkeypatch.setattr(screening, "snapshot_age_warning", lambda *_: "the lists are old")
+    assert (health().status_code, health().json()["status"], health().json()["warnings"]) == (200, "warning", ["the lists are old"])
+    dispatch("detection.yml", 401)
+    assert (health().status_code, health().json()["status"]) == (503, "failing")
+
+
 def test_old_history_is_purged(jobs):
     admin, dispatch, _ = jobs
     dispatch("detection.yml", 204)

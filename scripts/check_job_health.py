@@ -14,12 +14,13 @@ if str(_REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(_REPO_ROOT))
 
 from aml_detection.repo import get_repo  # noqa: E402
+from api.aml_service.screening import with_snapshot_age  # noqa: E402
 
 
 def main() -> int:
     repo = get_repo()
     try:
-        health = repo.call("aml_read_job_health", {})
+        health = with_snapshot_age(repo.call("aml_read_job_health", {}))
     finally:
         repo.close()
     for message in health["warnings"]:
