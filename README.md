@@ -149,3 +149,7 @@ pytest -q tests
 - **Data & profiling:** [IBM Transactions for Anti Money Laundering](https://www.kaggle.com/datasets/ealtman2019/ibm-transactions-for-anti-money-laundering-aml), HI-Small subset (Altman et al., NeurIPS 2023), licence CDLA-Sharing-1.0. Raw files are not redistributed; only small analytical tables are committed. See [docs/DATA_PROFILE.md](docs/DATA_PROFILE.md) for the raw dataset profile (including the 10-day active window vs 8-day simulator drain-out tail) and artifact audit.
 - **Synthetic simulator:** Labels are complete, which real banks never have; absolute precision/recall rates do not transfer 1:1 to production banking data.
 - **Honest detection limits:** See [docs/EVALUATION.md](docs/EVALUATION.md) for full metrics and 60%/40% chronological time splits. Against the 54 labeled `CYCLE` attempts in `HI-Small_Patterns.txt` (31 of which span 4–12 hops), exact transaction-set match precision is **0.43%** at 24 h (6/54 recall, F1 0.83%) and **0.47%** at 72 h (20/54 recall, F1 0.93%); most laundering cycles detected come from accounts reused across other typologies. Even with three typologies combined (14.2% clean recall), rules serve as a high-precision prioritisation layer rather than a stand-alone detector.
+
+## License
+
+The code is released under the [MIT License](LICENSE). The IBM dataset, the OFAC and UN lists, the admin template in `web/` and third-party packages keep their own terms.
