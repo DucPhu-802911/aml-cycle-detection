@@ -26,66 +26,35 @@ export type GraphEdge = {
 type Props = {
   nodes: GraphNode[]
   edges: GraphEdge[]
-  layout?: 'circle' | 'radial'
   height?: number
   width?: number
-  /** only show the edge label of the hovered edge (dense graphs) */
-  labelsOnHover?: boolean
   onNodeClick?: (id: string) => void
   className?: string
 }
 
 const R_NODE = 26
-/** Below this width the graph gets its own layout instead of shrinking until nobody can read it. */
-const NARROW = 480
-/** A dense graph has no readable narrow layout: it keeps its size and scrolls sideways. */
+/** A dense graph keeps its size on a phone and scrolls sideways. */
 const DENSE_NODES = 10
 
 type Pt = { x: number; y: number }
 
 function positions(
   nodes: GraphNode[],
-  layout: 'circle' | 'radial',
   W: number,
   h: number
 ) {
   const cx = W / 2
   const cy = h / 2
   const pos: Record<string, Pt> = {}
-  if (layout === 'radial') {
-    const focus = nodes.find((n) => n.focus) ?? nodes[0]
-    const others = nodes.filter((n) => n.id !== focus.id)
-    pos[focus.id] = { x: cx, y: cy }
-    const ringR = cy - 55
-    const stretch = Math.min(1.9, (cx - 60) / ringR)
-    others.forEach((n, i) => {
-      const a = (2 * Math.PI * i) / Math.max(others.length, 1) - Math.PI / 2
-      const r = others.length > 14 && i % 2 ? ringR * 0.6 : ringR
-      pos[n.id] = { x: cx + r * Math.cos(a) * stretch, y: cy + r * Math.sin(a) }
-    })
-    return pos
-  }
-  const n = nodes.length
-  if (W < NARROW) {
-    // Tall instead of wide, over the full height; two accounts stand above each other.
-    const at = nodes.map((_, i) => (2 * Math.PI * i) / n - Math.PI / 2)
-    const lowest = Math.max(...at.map(Math.sin), 0)
-    nodes.forEach((node, i) => {
-      pos[node.id] = {
-        x: cx + (cx - 50) * Math.cos(at[i]),
-        y: 55 + ((Math.sin(at[i]) + 1) / (lowest + 1)) * (h - 110),
-      }
-    })
-    return pos
-  }
-  const r = n === 2 ? cx - 110 : Math.min(cy - 55, (cx - 70) / 1.35)
-  nodes.forEach((node, i) => {
-    const a =
-      n === 2 ? (i === 0 ? Math.PI : 0) : (2 * Math.PI * i) / n - Math.PI / 2
-    pos[node.id] = {
-      x: cx + r * Math.cos(a) * (n === 2 ? 1 : 1.35),
-      y: cy + r * Math.sin(a),
-    }
+  const focus = nodes.find((n) => n.focus) ?? nodes[0]
+  const others = nodes.filter((n) => n.id !== focus.id)
+  pos[focus.id] = { x: cx, y: cy }
+  const ringR = cy - 55
+  const stretch = Math.min(1.9, (cx - 60) / ringR)
+  others.forEach((n, i) => {
+    const a = (2 * Math.PI * i) / Math.max(others.length, 1) - Math.PI / 2
+    const r = others.length > 14 && i % 2 ? ringR * 0.6 : ringR
+    pos[n.id] = { x: cx + r * Math.cos(a) * stretch, y: cy + r * Math.sin(a) }
   })
   return pos
 }
@@ -98,14 +67,12 @@ const unit = (dx: number, dy: number) => {
   return { x: dx / l, y: dy / l }
 }
 
-/** Directed graph drawn in SVG: curved edges so A->B and B->A never overlap, labels on edges. */
+/** One account and its counterparties: curved arrows, so A->B and B->A never overlap; hover shows the label. */
 export function FlowGraph({
   nodes,
   edges,
-  layout = 'circle',
   height = 420,
   width: fullWidth = 760,
-  labelsOnHover = false,
   onNodeClick,
   className,
 }: Props) {
@@ -126,15 +93,11 @@ export function FlowGraph({
   }, [])
   const scrolls = nodes.length > DENSE_NODES && room < fullWidth
   const W = scrolls ? fullWidth : Math.min(fullWidth, Math.max(280, Math.floor(room)))
-  const narrow = W < NARROW
   useLayoutEffect(() => {
     const el = box.current
     if (el && scrolls) el.scrollLeft = (el.scrollWidth - el.clientWidth) / 2
   }, [scrolls])
-  const pos = useMemo(
-    () => positions(nodes, layout, W, height),
-    [nodes, layout, W, height]
-  )
+  const pos = useMemo(() => positions(nodes, W, height), [nodes, W, height])
 
   const paths = useMemo(() => {
     const pairCount: Record<string, number> = {}
@@ -147,14 +110,7 @@ export function FlowGraph({
       const d = unit(t.x - s.x, t.y - s.y)
       const nrm = { x: -d.y, y: d.x }
       const dist = Math.hypot(t.x - s.x, t.y - s.y)
-      // Narrow: arrows bow outwards and leave the middle to the one between two accounts side by side.
-      const level = Math.abs(t.y - s.y) < 10
-      const bend =
-        narrow && layout === 'circle' && nodes.length > 2
-          ? level
-            ? 60
-            : -45
-          : Math.min(dist * 0.18, 60) * (1 + (k - 1) * 0.7)
+      const bend = Math.min(dist * 0.18, 60) * (1 + (k - 1) * 0.7)
       const mid = { x: (s.x + t.x) / 2, y: (s.y + t.y) / 2 }
       const c = { x: mid.x + nrm.x * bend, y: mid.y + nrm.y * bend }
       const u1 = unit(c.x - s.x, c.y - s.y)
@@ -165,17 +121,11 @@ export function FlowGraph({
         x: 0.25 * p1.x + 0.5 * c.x + 0.25 * p2.x,
         y: 0.25 * p1.y + 0.5 * c.y + 0.25 * p2.y,
       }
-      // Narrow: "Step 1 · 09-04 12:53" takes two lines. Labels left and right of the middle never touch, or leave the drawing.
-      const lines = narrow ? e.lines?.flatMap((l, i) => (i ? l : l.split(' · '))) : e.lines
-      const half = lines ? labelWidth(lines) / 2 : 0
-      if (layout === 'circle' && !labelsOnHover && Math.abs(lbl.x - W / 2) > 8) {
-        const side = Math.sign(lbl.x - W / 2)
-        lbl.x = W / 2 + side * Math.max(Math.abs(lbl.x - W / 2), half + 6)
-      }
+      const half = e.lines ? labelWidth(e.lines) / 2 : 0
       lbl.x = Math.min(W - half - 1, Math.max(half + 1, lbl.x))
-      return { e, lines, d: `M${p1.x},${p1.y} Q${c.x},${c.y} ${p2.x},${p2.y}`, lbl }
+      return { e, d: `M${p1.x},${p1.y} Q${c.x},${c.y} ${p2.x},${p2.y}`, lbl }
     })
-  }, [edges, pos, narrow, labelsOnHover, W, layout, nodes.length])
+  }, [edges, pos, W])
 
   const color = (e: GraphEdge) =>
     e.danger
@@ -234,19 +184,15 @@ export function FlowGraph({
             >
               {e.title && <title>{e.title}</title>}
             </path>
-            {p.lines && !labelsOnHover && (
-              <EdgeLabel x={p.lbl.x} y={p.lbl.y} lines={p.lines} dim={!!hover && !active} />
-            )}
           </g>
         )
       })}
 
-      {labelsOnHover &&
-        paths.map((p) =>
-          p && p.lines && hover === p.e.id ? (
-            <EdgeLabel key={`l-${p.e.id}`} x={p.lbl.x} y={p.lbl.y} lines={p.lines} dim={false} />
-          ) : null
-        )}
+      {paths.map((p) =>
+        p?.e.lines && hover === p.e.id ? (
+          <EdgeLabel key={`l-${p.e.id}`} x={p.lbl.x} y={p.lbl.y} lines={p.e.lines} />
+        ) : null
+      )}
 
       {nodes.map((n) => {
         const p = pos[n.id]
@@ -265,7 +211,7 @@ export function FlowGraph({
                 'stroke-2',
                 n.focus
                   ? 'fill-primary stroke-primary'
-                  : 'fill-card stroke-foreground/40 hover:stroke-foreground'
+                  : 'fill-soft stroke-soft hover:stroke-link'
               )}
             />
             <text
@@ -283,7 +229,7 @@ export function FlowGraph({
                 textAnchor='middle'
                 y={above ? -R_NODE - 8 : R_NODE + 16}
                 // a halo in the card colour keeps the text readable where an arrow passes behind it
-                className='fill-muted-foreground stroke-card font-mono text-[11px] [paint-order:stroke]'
+                className='fill-muted-foreground stroke-card text-[11px] tabular-nums [paint-order:stroke]'
                 strokeWidth={4}
                 strokeLinejoin='round'
               >
@@ -303,24 +249,22 @@ function EdgeLabel({
   x,
   y,
   lines,
-  dim,
 }: {
   x: number
   y: number
   lines: string[]
-  dim: boolean
 }) {
   const w = labelWidth(lines)
   const h = lines.length * 15 + 8
   return (
-    <g transform={`translate(${x},${y})`} opacity={dim ? 0.35 : 1}>
+    <g transform={`translate(${x},${y})`}>
       <rect
         x={-w / 2}
         y={-h / 2}
         width={w}
         height={h}
         rx={6}
-        className='fill-background stroke-border'
+        className='fill-popover stroke-border'
       />
       {lines.map((l, i) => (
         <text

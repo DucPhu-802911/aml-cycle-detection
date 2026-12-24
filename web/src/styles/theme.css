@@ -1,68 +1,85 @@
+/* Navy, cobalt, white and pale grey. Orange-red is kept for risk; mint marks the origin account and good news. */
 :root {
   --radius: 0.625rem;
-  --background: oklch(1 0 0);
-  --foreground: oklch(0.129 0.042 264.695);
-  --card: oklch(1 0 0);
-  --card-foreground: oklch(0.129 0.042 264.695);
-  --popover: oklch(1 0 0);
-  --popover-foreground: oklch(0.129 0.042 264.695);
-  --primary: oklch(0.208 0.042 265.755);
-  --primary-foreground: oklch(0.984 0.003 247.858);
-  --secondary: oklch(0.968 0.007 247.896);
-  --secondary-foreground: oklch(0.208 0.042 265.755);
-  --muted: oklch(0.968 0.007 247.896);
-  --muted-foreground: oklch(0.554 0.046 257.417);
-  --accent: oklch(0.968 0.007 247.896);
-  --accent-foreground: oklch(0.208 0.042 265.755);
-  --destructive: oklch(0.577 0.245 27.325);
-  --border: oklch(0.929 0.013 255.508);
-  --input: oklch(0.929 0.013 255.508);
-  --ring: oklch(0.704 0.04 256.788);
-  --chart-1: oklch(0.646 0.222 41.116);
-  --chart-2: oklch(0.6 0.118 184.704);
-  --chart-3: oklch(0.398 0.07 227.392);
-  --chart-4: oklch(0.828 0.189 84.429);
-  --chart-5: oklch(0.769 0.188 70.08);
+  --background: #f2f5fa;
+  --foreground: #10244a;
+  --card: #ffffff;
+  --card-foreground: #10244a;
+  --popover: #ffffff;
+  --popover-foreground: #10244a;
+  --primary: #2055d6;
+  --primary-foreground: #ffffff;
+  --secondary: #e9f0ff;
+  --secondary-foreground: #1f50cb;
+  --muted: #f2f5fa;
+  --muted-foreground: #5a6982;
+  --accent: #e9f0ff;
+  --accent-foreground: #10244a;
+  --destructive: #b8351d;
+  --border: #dfe6f0;
+  --input: #cdd7e6;
+  --ring: #2055d6;
 
-  --sidebar: var(--background);
-  --sidebar-foreground: var(--foreground);
-  --sidebar-primary: var(--primary);
-  --sidebar-primary-foreground: var(--primary-foreground);
-  --sidebar-accent: var(--accent);
-  --sidebar-accent-foreground: var(--accent-foreground);
-  --sidebar-border: var(--border);
-  --sidebar-ring: var(--ring);
+  --link: #2055d6;
+  --soft: #e9f0ff;
+  --mint: #ddf6f2;
+  --mint-ink: #04796f;
+  --violet-soft: #f0eaff;
+  --violet-ink: #7340c4;
+  --risk: #b8351d;
+  --risk-soft: #ffede7;
+  --warn: #8a5300;
+  --warn-soft: #fff1d6;
+
+  --chart-1: #2055d6;
+  --chart-2: #04796f;
+  --chart-3: #7340c4;
+  --chart-4: #8494ad;
+  --chart-5: #b8351d;
 }
 
 .dark {
-  --background: oklch(0.129 0.042 264.695);
-  --foreground: oklch(0.984 0.003 247.858);
-  --card: oklch(0.14 0.04 259.21);
-  --card-foreground: oklch(0.984 0.003 247.858);
-  --popover: oklch(0.208 0.042 265.755);
-  --popover-foreground: oklch(0.984 0.003 247.858);
-  --primary: oklch(0.929 0.013 255.508);
-  --primary-foreground: oklch(0.208 0.042 265.755);
-  --secondary: oklch(0.279 0.041 260.031);
-  --secondary-foreground: oklch(0.984 0.003 247.858);
-  --muted: oklch(0.279 0.041 260.031);
-  --muted-foreground: oklch(0.704 0.04 256.788);
-  --accent: oklch(0.279 0.041 260.031);
-  --accent-foreground: oklch(0.984 0.003 247.858);
-  --destructive: oklch(0.704 0.191 22.216);
-  --border: oklch(1 0 0 / 10%);
-  --input: oklch(1 0 0 / 15%);
-  --ring: oklch(0.551 0.027 264.364);
-  --chart-1: oklch(0.488 0.243 264.376);
-  --chart-2: oklch(0.696 0.17 162.48);
-  --chart-3: oklch(0.769 0.188 70.08);
-  --chart-4: oklch(0.627 0.265 303.9);
-  --chart-5: oklch(0.645 0.246 16.439);
+  color-scheme: dark;
+  --background: #071226;
+  --foreground: #e8effc;
+  --card: #0f1e3a;
+  --card-foreground: #e8effc;
+  --popover: #13254a;
+  --popover-foreground: #e8effc;
+  --primary: #2f62e4;
+  --primary-foreground: #ffffff;
+  --secondary: #1b3260;
+  --secondary-foreground: #b9cffd;
+  --muted: #172a4e;
+  --muted-foreground: #a2b3d0;
+  --accent: #1b3260;
+  --accent-foreground: #e8effc;
+  --destructive: #e4573b;
+  --border: #22375f;
+  --input: #34507f;
+  --ring: #8ab0ff;
+
+  --link: #9dbcff;
+  --soft: #1b3260;
+  --mint: #0c3a3f;
+  --mint-ink: #7fe5d3;
+  --violet-soft: #2e2658;
+  --violet-ink: #c9b1ff;
+  --risk: #ff9d86;
+  --risk-soft: #46221f;
+  --warn: #f5c469;
+  --warn-soft: #3f3015;
+
+  --chart-1: #7aa5ff;
+  --chart-2: #4fd0bd;
+  --chart-3: #c9b1ff;
+  --chart-4: #8fa2c2;
+  --chart-5: #ff9d86;
 }
 
 @theme inline {
-  --font-inter: 'Inter', 'sans-serif';
-  --font-manrope: 'Manrope', 'sans-serif';
+  --font-sans: 'Segoe UI Variable Text', 'Segoe UI', 'Noto Sans', system-ui, sans-serif;
+  --font-display: 'Segoe UI Variable Display', 'Segoe UI', 'Noto Sans', system-ui, sans-serif;
 
   --radius-sm: calc(var(--radius) - 4px);
   --radius-md: calc(var(--radius) - 2px);
@@ -86,43 +103,49 @@
   --color-border: var(--border);
   --color-input: var(--input);
   --color-ring: var(--ring);
+  --color-link: var(--link);
+  --color-soft: var(--soft);
+  --color-mint: var(--mint);
+  --color-mint-ink: var(--mint-ink);
+  --color-violet-soft: var(--violet-soft);
+  --color-violet-ink: var(--violet-ink);
+  --color-risk: var(--risk);
+  --color-risk-soft: var(--risk-soft);
+  --color-warn: var(--warn);
+  --color-warn-soft: var(--warn-soft);
   --color-chart-1: var(--chart-1);
   --color-chart-2: var(--chart-2);
   --color-chart-3: var(--chart-3);
   --color-chart-4: var(--chart-4);
   --color-chart-5: var(--chart-5);
-  --color-sidebar: var(--sidebar);
-  --color-sidebar-foreground: var(--sidebar-foreground);
-  --color-sidebar-primary: var(--sidebar-primary);
-  --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
-  --color-sidebar-accent: var(--sidebar-accent);
-  --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
-  --color-sidebar-border: var(--sidebar-border);
-  --color-sidebar-ring: var(--sidebar-ring);
 }
 
-/* ---- Data-viz roles (validated reference palette; color follows the entity) ---- */
+/* ---- Data-viz roles: the colour follows the entity ---- */
 :root {
-  --viz-method: #1f73d2;     /* cycle rule (slot 1, blue) */
-  --viz-baseline: #f47230;   /* amount baseline (slot 2, orange) */
-  --viz-aux: #00b894;        /* secondary series (slot 3, aqua) */
-  --viz-laundering: #d63536; /* ground-truth laundering (slot 8, red) */
-  --viz-grid: #e7e7e7;
-  --viz-axis: #c2c2c2;
-  --viz-ink-2: #666666;
-  --status-good: #0aac23;
-  --status-warning: #fbb315;
-  --status-serious: #f18a59;
-  --status-critical: #dc3c3d;
+  --viz-method: #2055d6;     /* the cycle rule */
+  --viz-baseline: #8494ad;   /* the amount baseline */
+  --viz-aux: #04796f;        /* a second series */
+  --viz-laundering: #cf4526; /* labelled laundering: a risk, so orange-red */
+  --viz-grid: #e8edf5;
+  --viz-axis: #b9c5d8;
+  --viz-ink-2: #5a6982;
+  --status-good: #04796f;
+  --status-warning: #b87514;
+  --status-serious: #cf4526;
+  --status-critical: #b8351d;
 }
 .dark {
-  --viz-method: #338ced;
-  --viz-baseline: #e76624;
-  --viz-aux: #00a888;
-  --viz-laundering: #eb6263;
-  --viz-grid: #303030;
-  --viz-axis: #474747;
-  --viz-ink-2: #9c9c9c;
+  --viz-method: #7aa5ff;
+  --viz-baseline: #8fa2c2;
+  --viz-aux: #4fd0bd;
+  --viz-laundering: #ff8468;
+  --viz-grid: #1d3158;
+  --viz-axis: #4a628e;
+  --viz-ink-2: #a2b3d0;
+  --status-good: #4fd0bd;
+  --status-warning: #f5c469;
+  --status-serious: #ff9d86;
+  --status-critical: #ff9d86;
 }
 @theme inline {
   --color-viz-method: var(--viz-method);

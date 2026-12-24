@@ -9,7 +9,7 @@ import {
   livePolicy,
   useApi,
 } from '@/lib/api'
-import { fmtInt } from '@/lib/format'
+import { PUBLISHED_ACCOUNTS, fmtInt } from '@/lib/format'
 import { useLastSearch } from '@/lib/list-search'
 import { useDraft } from '@/hooks/use-draft'
 import { Button } from '@/components/ui/button'
@@ -61,7 +61,7 @@ export function Accounts() {
   return (
     <Page
       title='Account lookup'
-      description='The view an AML investigator starts from: pick an account to see its transactions, its counterparties and every round trip it takes part in. Only the 3,930 accounts that appear in at least one cycle are published in this demo.'
+      description={`Pick an account to see its transactions, its counterparties and every round trip it takes part in. This demo publishes the ${fmtInt(PUBLISHED_ACCOUNTS)} accounts that appear in at least one cycle.`}
     >
       <SnapshotNote show={!searching && top.usingSnapshot} />
       <Card>
@@ -108,8 +108,8 @@ function AccountTable({ rows }: { rows: AccountBrief[] }) {
   const navigate = useNavigate()
   if (!rows.length) return <p className='py-8 text-center text-sm text-muted-foreground'>No published account matches.</p>
   return (
-    <div className='overflow-x-auto rounded-md border'>
-      <Table>
+    <div className='overflow-x-auto'>
+      <Table stack>
         <TableHeader>
           <TableRow>
             <TableHead>Account</TableHead>

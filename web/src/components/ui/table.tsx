@@ -1,17 +1,19 @@
 import * as React from 'react'
 import { cn } from '@/lib/utils'
 
-function Table({ className, ...props }: React.ComponentProps<'table'>) {
+/** `stack`: on a phone each row becomes a block of wrapped values instead of a table that scrolls sideways. */
+function Table({ className, stack, ...props }: React.ComponentProps<'table'> & { stack?: boolean }) {
+  const table = React.useRef<HTMLTableElement>(null)
+  // A stacked row has no header above it, so every cell carries the name of its column.
+  React.useLayoutEffect(() => {
+    if (!stack || !table.current?.tHead) return
+    const names = Array.from(table.current.tHead.rows[0].cells, (c) => c.textContent?.trim() ?? '')
+    for (const row of table.current.tBodies[0].rows)
+      Array.from(row.cells).forEach((cell, i) => cell.setAttribute('data-label', cell.colSpan > 1 ? '' : names[i]))
+  })
   return (
-    <div
-      data-slot='table-container'
-      className='relative w-full overflow-x-auto'
-    >
-      <table
-        data-slot='table'
-        className={cn('w-full caption-bottom text-sm', className)}
-        {...props}
-      />
+    <div data-slot='table-container' className='relative w-full overflow-x-auto'>
+      <table ref={table} data-slot='table' className={cn('w-full caption-bottom text-sm', stack && 'stacked', className)} {...props} />
     </div>
   )
 }
@@ -20,7 +22,7 @@ function TableHeader({ className, ...props }: React.ComponentProps<'thead'>) {
   return (
     <thead
       data-slot='table-header'
-      className={cn('[&_tr]:border-b', className)}
+      className={cn('text-xs [&_tr]:hover:bg-transparent', className)}
       {...props}
     />
   )
@@ -30,7 +32,7 @@ function TableBody({ className, ...props }: React.ComponentProps<'tbody'>) {
   return (
     <tbody
       data-slot='table-body'
-      className={cn('[&_tr:last-child]:border-0', className)}
+      className={cn(className)}
       {...props}
     />
   )
@@ -41,7 +43,7 @@ function TableFooter({ className, ...props }: React.ComponentProps<'tfoot'>) {
     <tfoot
       data-slot='table-footer'
       className={cn(
-        'border-t bg-muted/50 font-medium [&>tr]:last:border-b-0',
+        'font-medium',
         className
       )}
       {...props}
@@ -54,7 +56,7 @@ function TableRow({ className, ...props }: React.ComponentProps<'tr'>) {
     <tr
       data-slot='table-row'
       className={cn(
-        'border-b transition-colors hover:bg-muted/50 data-[state=selected]:bg-muted',
+        'transition-colors hover:bg-muted/70 data-[state=selected]:bg-muted',
         className
       )}
       {...props}
@@ -67,7 +69,7 @@ function TableHead({ className, ...props }: React.ComponentProps<'th'>) {
     <th
       data-slot='table-head'
       className={cn(
-        'h-10 px-2 text-start align-middle font-medium whitespace-nowrap text-foreground *:[[role=checkbox]]:translate-y-0.5',
+        'h-9 bg-muted px-2.5 text-start align-middle font-semibold whitespace-nowrap text-muted-foreground first:rounded-l-[0.625rem] first:ps-3 last:rounded-r-[0.625rem] last:pe-3 *:[[role=checkbox]]:translate-y-0.5',
         className
       )}
       {...props}
@@ -80,7 +82,7 @@ function TableCell({ className, ...props }: React.ComponentProps<'td'>) {
     <td
       data-slot='table-cell'
       className={cn(
-        'p-2 align-middle whitespace-nowrap *:[[role=checkbox]]:translate-y-0.5',
+        'px-2.5 py-3 align-middle whitespace-nowrap first:rounded-l-[0.625rem] first:ps-3 last:rounded-r-[0.625rem] last:pe-3 *:[[role=checkbox]]:translate-y-0.5',
         className
       )}
       {...props}

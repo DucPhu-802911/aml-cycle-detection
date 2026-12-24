@@ -232,7 +232,7 @@ export function ScoreData() {
       }
     >
       {/* Stateless privacy & limit notice */}
-      <div className='flex items-start gap-2 rounded-md border bg-muted/40 px-3 py-2 text-xs text-muted-foreground'>
+      <div className='flex items-start gap-2 rounded-xl bg-card px-4 py-3 text-xs text-muted-foreground'>
         <ShieldCheck className='size-4 shrink-0 text-status-good' />
         <span>
           <b>Stateless scoring:</b> uploaded files are processed strictly in memory and never stored.
@@ -253,7 +253,7 @@ export function ScoreData() {
           </CardDescription>
         </CardHeader>
         <CardContent className='space-y-4'>
-          <div className='grid gap-4 md:grid-cols-2'>
+          <div className='grid gap-3 sm:gap-5.5 md:grid-cols-2'>
             <div className='space-y-1.5'>
               <label className='text-xs font-medium text-muted-foreground' htmlFor='main-csv-input'>
                 Transactions CSV (required, ≤ 5 MB)
@@ -328,7 +328,7 @@ export function ScoreData() {
 
       {/* Structured validation / API error display */}
       {error && (
-        <Card className='border-status-critical/50'>
+        <Card>
           <CardHeader className='pb-2'>
             <CardTitle className='flex items-center gap-2 text-base text-status-critical'>
               <AlertTriangle className='size-4' />
@@ -347,7 +347,7 @@ export function ScoreData() {
               <p className='mb-2 text-xs text-muted-foreground'>
                 Showing {error.rowErrors.length} of {error.totalErrors ?? error.rowErrors.length} validation error(s):
               </p>
-              <div className='max-h-64 overflow-auto rounded-md border'>
+              <div className='max-h-64 overflow-auto'>
                 <Table>
                   <TableHeader>
                     <TableRow>
@@ -360,9 +360,9 @@ export function ScoreData() {
                   <TableBody>
                     {error.rowErrors.map((e, i) => (
                       <TableRow key={`${e.row}-${e.field}-${i}`}>
-                        <TableCell className='font-mono text-xs'>{e.row === 0 ? 'header' : e.row}</TableCell>
+                        <TableCell className='tabular-nums text-xs'>{e.row === 0 ? 'header' : e.row}</TableCell>
                         <TableCell className='text-xs'>{e.section ?? 'transactions'}</TableCell>
-                        <TableCell className='font-mono text-xs'>{e.field}</TableCell>
+                        <TableCell className='tabular-nums text-xs'>{e.field}</TableCell>
                         <TableCell className='text-xs'>{e.message}</TableCell>
                       </TableRow>
                     ))}
@@ -377,7 +377,7 @@ export function ScoreData() {
       {/* Ranked results */}
       {response && (
         <>
-          <div className='grid gap-4 sm:grid-cols-2 lg:grid-cols-4'>
+          <div className='grid grid-cols-2 gap-3 sm:gap-5.5 lg:grid-cols-4'>
             <Stat
               label='Scored transactions'
               value={response.summary.scored_rows.toLocaleString()}
@@ -438,7 +438,7 @@ export function ScoreData() {
               </div>
             </CardHeader>
             <CardContent className='space-y-3'>
-              <div className='overflow-x-auto rounded-md border'>
+              <div className='overflow-x-auto'>
                 <Table>
                   <TableHeader>
                     <TableRow>
@@ -463,7 +463,7 @@ export function ScoreData() {
                         const { rank } = row
                         return (
                           <TableRow key={`${row.row_index}-${rank}`}>
-                            <TableCell className='font-mono text-xs text-muted-foreground'>
+                            <TableCell className='tabular-nums text-xs text-muted-foreground'>
                               {rank}
                             </TableCell>
                             <TableCell>
@@ -472,24 +472,24 @@ export function ScoreData() {
                                 {row.flagged && (
                                   <Badge
                                     variant='outline'
-                                    className='w-fit border-status-critical/50 px-1.5 py-0 text-[10px] text-status-critical'
+                                    className='w-fit bg-risk-soft px-1.5 py-0 text-[11px] text-risk'
                                   >
                                     Alert
                                   </Badge>
                                 )}
                               </div>
                             </TableCell>
-                            <TableCell className='font-mono text-xs whitespace-nowrap'>
+                            <TableCell className='tabular-nums text-xs whitespace-nowrap'>
                               {row.timestamp}
                               {row.tx_id && (
                                 <div className='text-[11px] text-muted-foreground'>{row.tx_id}</div>
                               )}
                             </TableCell>
-                            <TableCell className='font-mono text-xs whitespace-nowrap'>
+                            <TableCell className='tabular-nums text-xs whitespace-nowrap'>
                               <div>{row.from_account}</div>
                               <div className='text-muted-foreground'>→ {row.to_account}</div>
                             </TableCell>
-                            <TableCell className='text-right font-mono text-xs whitespace-nowrap'>
+                            <TableCell className='text-right tabular-nums text-xs whitespace-nowrap'>
                               <div>{row.amount_paid.toLocaleString(undefined, { maximumFractionDigits: 2 })}</div>
                               <div className='text-[11px] text-muted-foreground'>{row.payment_currency}</div>
                             </TableCell>
@@ -498,11 +498,11 @@ export function ScoreData() {
                               <ul className='space-y-1 text-xs'>
                                 {row.reasons.map((rs) => (
                                   <li key={rs.code} className='flex flex-wrap items-baseline gap-1.5'>
-                                    <Badge variant='secondary' className='px-1.5 py-0 font-mono text-[10px]'>
+                                    <Badge variant='secondary' className='px-1.5 py-0 tabular-nums text-[10px]'>
                                       {rs.code}
                                     </Badge>
                                     <span>{rs.detail}</span>
-                                    <span className='font-mono text-[10px] text-muted-foreground'>
+                                    <span className='tabular-nums text-[10px] text-muted-foreground'>
                                       ({rs.impact >= 0 ? '+' : ''}{rs.impact.toFixed(2)})
                                     </span>
                                   </li>

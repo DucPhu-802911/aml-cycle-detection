@@ -1,3 +1,6 @@
+/** Accounts with a profile page: the ones that appear in at least one cycle. The API does not send the number. */
+export const PUBLISHED_ACCOUNTS = 3930
+
 const nf = new Intl.NumberFormat('en-US')
 
 /** Compact USD: $950 · $12.3K · $12.3M · $1.52B */
@@ -65,3 +68,7 @@ export const shortAccount = (a: string) => {
   const { bank, number } = splitAccount(a)
   return `${number}·${bank}`
 }
+
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
+/** "2022-09-04 12:53" -> "04 Sep 2022" */
+export const fmtDay = (ts: string) => `${ts.slice(8, 10)} ${MONTHS[Number(ts.slice(5, 7)) - 1]} ${ts.slice(0, 4)}`

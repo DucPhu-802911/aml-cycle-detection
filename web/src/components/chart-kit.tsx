@@ -41,7 +41,7 @@ export function ChartTooltip({
   if (!active || !payload?.length) return null
   const p = payload[0].payload
   return (
-    <div className='rounded-md border bg-popover px-3 py-2 text-xs shadow-md'>
+    <div className='rounded-xl bg-popover px-3.5 py-2.5 text-xs shadow-xl ring-1 ring-border'>
       <div className='mb-1 font-semibold'>
         {labelPrefix}
         {label}

@@ -1,29 +1,18 @@
 import { type ReactNode, useEffect, useRef, useState } from 'react'
-import { useQuery } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
 import {
   AlertTriangle,
-  CheckCircle2,
+  ArrowRight,
   CircleDashed,
   Loader2,
   SearchX,
 } from 'lucide-react'
-import { apiUrl } from '@/lib/api'
 import { cn } from '@/lib/utils'
 import { useAppStore } from '@/stores/app-store'
 import { Badge } from '@/components/ui/badge'
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
+import { Card } from '@/components/ui/card'
 import { Switch } from '@/components/ui/switch'
-import {
-  Tooltip,
-  TooltipContent,
-  TooltipTrigger,
-} from '@/components/ui/tooltip'
-import { ConfigDrawer } from '@/components/config-drawer'
-import { Header } from '@/components/layout/header'
-import { Main } from '@/components/layout/main'
-import { Search } from '@/components/search'
-import { ThemeSwitch } from '@/components/theme-switch'
+import { Breadcrumbs } from '@/components/layout/breadcrumbs'
 
 export function GithubIcon({ className }: { className?: string }) {
   return (
@@ -41,13 +30,19 @@ export const GITHUB_URL =
 
 export function Page({
   title,
+  crumb,
   description,
   actions,
+  home,
   children,
 }: {
   title: ReactNode
+  /** the end of the path above the title, when it is shorter than the title */
+  crumb?: ReactNode
   description?: ReactNode
   actions?: ReactNode
+  /** the home page has no path */
+  home?: boolean
   children: ReactNode
 }) {
   // The tab title follows the heading, whose text can change (a case page shows its id once loaded).
@@ -58,100 +53,53 @@ export function Page({
   })
   return (
     <>
-      <Header fixed>
-        <Search className='me-auto' placeholder='Go to page…' />
-        <ServerStatus />
-        <a
-          href={GITHUB_URL}
-          target='_blank'
-          rel='noreferrer'
-          className='hidden text-muted-foreground hover:text-foreground sm:block'
-          aria-label='Source code on GitHub'
-        >
-          <GithubIcon className='size-5' />
-        </a>
-        <ThemeSwitch />
-        <ConfigDrawer />
-      </Header>
-      <Main>
-        <div className='mb-6 flex flex-wrap items-end justify-between gap-4'>
-          <div className='space-y-1'>
-            <h1 ref={heading} className='text-2xl font-bold tracking-tight'>{title}</h1>
-            {description && (
-              <p className='max-w-3xl text-sm text-muted-foreground'>
-                {description}
-              </p>
-            )}
-          </div>
-          {actions && <div className='flex flex-wrap items-center gap-2'>{actions}</div>}
+      {!home && <Breadcrumbs current={crumb ?? title} />}
+      <div className='mb-4 flex flex-wrap items-center justify-between gap-x-3 gap-y-3 sm:mb-6 sm:gap-x-8'>
+        <div className='max-w-3xl space-y-1.5'>
+          <h1 ref={heading} className='text-[1.625rem] leading-tight font-bold wrap-anywhere sm:text-[2.375rem]'>
+            {title}
+          </h1>
+          {description && <p className='text-[0.9375rem] leading-relaxed text-muted-foreground'>{description}</p>}
         </div>
-        <div className='space-y-4'>{children}</div>
-      </Main>
+        {actions && <div className='flex flex-wrap items-center gap-x-4 gap-y-2'>{actions}</div>}
+      </div>
+      <div className='space-y-3 sm:space-y-6'>{children}</div>
     </>
   )
 }
 
-/* ---------------- Live API status (free Render instance sleeps) ---------------- */
-
-export function ServerStatus() {
-  const [slow, setSlow] = useState(false)
-  const q = useQuery({
-    queryKey: ['health'],
-    queryFn: async () => {
-      const r = await fetch(apiUrl('/api/health'))
-      if (!r.ok) throw new Error('down')
-      return r.json()
-    },
-    retry: 20,
-    retryDelay: 3000,
-    staleTime: 60_000,
-    refetchInterval: 5 * 60_000,
-  })
-  useEffect(() => {
-    const t = setTimeout(() => setSlow(true), 2500)
-    return () => clearTimeout(t)
-  }, [])
-  const state = q.isSuccess ? 'live' : q.isError ? 'down' : 'waking'
-  const text = {
-    live: 'API live',
-    waking: slow ? 'Waking API…' : 'Connecting…',
-    down: 'API offline',
-  }[state]
+/** "Open queue →": the way from a block to its tool. */
+export function More({ to, hash, children }: { to: string; hash?: string; children: ReactNode }) {
   return (
-    <Tooltip>
-      <TooltipTrigger asChild>
-        <span
-          className={cn(
-            'inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium',
-            state === 'live' && 'text-foreground',
-            state !== 'live' && 'text-muted-foreground'
-          )}
-        >
-          {state === 'live' && (
-            <CheckCircle2 className='size-3.5 text-status-good' />
-          )}
-          {state === 'waking' && <Loader2 className='size-3.5 animate-spin' />}
-          {state === 'down' && (
-            <AlertTriangle className='size-3.5 text-status-critical' />
-          )}
-          {text}
-        </span>
-      </TooltipTrigger>
-      <TooltipContent className='max-w-xs'>
-        The API runs on a free Render instance that sleeps when idle; the first
-        request can take ~30–60 s. Cached snapshots are shown meanwhile.
-      </TooltipContent>
-    </Tooltip>
+    <Link to={to} hash={hash} className='inline-flex items-center gap-2.5 rounded text-[13px] font-semibold whitespace-nowrap text-link hover:underline'>
+      {children} <ArrowRight className='size-4' />
+    </Link>
+  )
+}
+
+/** A labelled bar, the length relative to the longest one of its group. */
+export function Bar({ label, value, share, color = 'bg-viz-method' }: { label: ReactNode; value: ReactNode; share: number; color?: string }) {
+  return (
+    <div className='space-y-2'>
+      <div className='flex justify-between gap-3 text-[13px] font-semibold'>
+        <span>{label}</span>
+        <span className='tabular-nums'>{value}</span>
+      </div>
+      <div className='h-2.75 overflow-hidden rounded-[0.3125rem] bg-muted'>
+        <div className={cn('h-full rounded-[0.3125rem]', color)} style={{ width: `${Math.min(100, Math.max(0, share * 100))}%` }} />
+      </div>
+    </div>
   )
 }
 
 export function SnapshotNote({ show }: { show: boolean }) {
-  if (!show) return null
+  const slow = useSlow(show)
+  if (!slow) return null
   return (
-    <div className='flex items-center gap-2 rounded-md border border-dashed px-3 py-2 text-xs text-muted-foreground'>
-      <CircleDashed className='size-3.5 animate-spin' />
-      Showing a pre-computed snapshot while the free API server wakes up. Live
-      data replaces it automatically.
+    <div className='flex items-center gap-2 rounded-xl bg-soft px-4 py-2.5 text-xs text-foreground'>
+      <CircleDashed className='size-3.5 shrink-0 animate-spin' />
+      Showing saved results while the free API server wakes up. Live data replaces
+      them by itself.
     </div>
   )
 }
@@ -172,17 +120,13 @@ export function Stat({
   className?: string
 }) {
   return (
-    <Card className={cn('gap-2', className)}>
-      <CardHeader className='flex flex-row items-center justify-between space-y-0 pb-0'>
-        <CardTitle className='text-sm font-medium text-muted-foreground'>
-          {label}
-        </CardTitle>
-        {icon && <span className='text-muted-foreground'>{icon}</span>}
-      </CardHeader>
-      <CardContent>
-        <div className='text-2xl font-bold'>{value}</div>
-        {hint && <p className='mt-1 text-xs text-muted-foreground'>{hint}</p>}
-      </CardContent>
+    <Card className={cn('gap-0 px-4 py-5 sm:px-6 sm:py-6', className)}>
+      <div className='flex items-center justify-between gap-2 text-[13px] leading-snug font-semibold'>
+        {label}
+        {icon && <span className='text-link'>{icon}</span>}
+      </div>
+      <div className='mt-2.5 font-display text-2xl leading-tight font-bold tracking-[-0.02em] sm:text-[1.75rem]'>{value}</div>
+      {hint && <p className='mt-1.5 text-xs text-muted-foreground'>{hint}</p>}
     </Card>
   )
 }
@@ -205,7 +149,7 @@ export function ErrorBox({
 }) {
   if ((error as { status?: number } | null)?.status === 404) {
     return (
-      <div className='rounded-md border border-dashed p-6 text-sm text-muted-foreground'>
+      <div className='rounded-[1.25rem] bg-card p-6 text-sm text-muted-foreground'>
         <SearchX className='mb-2 size-4' />
         <span className='font-medium text-foreground'>Not found.</span>{' '}
         {notFound}
@@ -213,7 +157,7 @@ export function ErrorBox({
     )
   }
   return (
-    <div className='rounded-md border border-dashed p-6 text-sm text-muted-foreground'>
+    <div className='rounded-[1.25rem] bg-card p-6 text-sm text-muted-foreground'>
       <AlertTriangle className='mb-2 size-4 text-status-critical' />
       Could not load data ({String((error as Error)?.message ?? error)}). The
       free API server may still be waking up — this page keeps trying by itself.
@@ -223,33 +167,28 @@ export function ErrorBox({
 
 /* ---------------- Badges ---------------- */
 
-export function RiskBadge({ score }: { score: number | null | undefined }) {
+/** Red is for high risk only. The band is written out for screen readers and on hover. */
+export function RiskBadge({ score, long }: { score: number | null | undefined; long?: boolean }) {
   if (score === null || score === undefined) return <span>–</span>
   const band = score >= 75 ? 'High' : score >= 45 ? 'Medium' : 'Low'
-  const color =
-    band === 'High'
-      ? 'bg-status-critical'
-      : band === 'Medium'
-        ? 'bg-status-warning'
-        : 'bg-status-good'
+  const color = { High: 'bg-risk-soft text-risk', Medium: 'bg-warn-soft text-warn', Low: 'bg-mint text-mint-ink' }[band]
   return (
-    <span className='inline-flex items-center gap-1.5 text-sm tabular-nums'>
-      <span className={cn('size-2 rounded-full', color)} />
-      <span className='font-semibold'>{score}</span>
-      <span className='text-xs text-muted-foreground'>{band}</span>
+    <span
+      title={`${band} risk`}
+      className={cn('inline-flex h-7 items-center gap-1.5 rounded-lg px-2.5 text-[13px] font-bold whitespace-nowrap tabular-nums', color)}
+    >
+      <span className='size-1.75 rounded-full bg-current' />
+      {long ? `${band} risk · ${score} / 100` : score}
+      {!long && <span className='sr-only'> {band}</span>}
     </span>
   )
 }
 
 export function LabelBadge({ laundering }: { laundering: boolean }) {
   const show = useAppStore((s) => s.showLabels)
-  if (!show)
-    return <span className='text-xs text-muted-foreground'>hidden</span>
+  if (!show) return <span className='text-xs text-muted-foreground'>hidden</span>
   return laundering ? (
-    <Badge
-      variant='outline'
-      className='border-viz-laundering/50 text-viz-laundering'
-    >
+    <Badge variant='outline' className='bg-risk-soft text-risk'>
       Laundering
     </Badge>
   ) : (
@@ -274,7 +213,7 @@ export function CycleLink({ id }: { id: string }) {
     <Link
       to='/cycles/$cycleId'
       params={{ cycleId: id }}
-      className='font-mono text-sm font-medium text-viz-method hover:underline'
+      className='text-[13px] font-semibold whitespace-nowrap text-link tabular-nums hover:underline'
     >
       {id}
     </Link>
@@ -307,7 +246,7 @@ export function AccountLink({
   if (!published)
     return (
       <span
-        className='font-mono text-xs text-muted-foreground'
+        className='text-[13px] text-muted-foreground tabular-nums'
         title={`${id} · profile not published`}
       >
         {short ? id.slice(i + 1) : <AccountKey id={id} />}
@@ -317,7 +256,7 @@ export function AccountLink({
     <Link
       to='/accounts/$accountId'
       params={{ accountId: id }}
-      className='font-mono text-xs hover:underline'
+      className='text-[13px] tabular-nums hover:underline'
       title={id}
     >
       {short ? id.slice(i + 1) : <AccountKey id={id} />}
@@ -372,7 +311,7 @@ export function WindowSlider({
           step={1}
           value={value}
           onChange={(e) => onChange(Number(e.target.value))}
-          className='w-40 accent-[var(--viz-method)] md:w-56'
+          className='w-40 accent-primary md:w-56'
           aria-label='Detection window in hours'
         />
         <span className='w-12 text-sm font-semibold tabular-nums'>{value} h</span>

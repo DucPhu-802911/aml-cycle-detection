@@ -1,13 +1,11 @@
 import { useState } from 'react'
 import { Link, useNavigate } from '@tanstack/react-router'
-import { ArrowDownLeft, ArrowLeft, ArrowUpRight } from 'lucide-react'
+import { ArrowDownLeft, ArrowUpRight } from 'lucide-react'
 import { type AccountDetail as Detail, buildPath, useApi } from '@/lib/api'
 import { getRiskScore } from '@/lib/risk'
 import { fmtAmount, fmtHours, fmtInt, shortAccount } from '@/lib/format'
-import { useLastSearch } from '@/lib/list-search'
 import { useAppStore } from '@/stores/app-store'
 import { Badge } from '@/components/ui/badge'
-import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import {
   Table,
@@ -38,21 +36,12 @@ import {
 
 export function AccountDetail({ accountId }: { accountId: string }) {
   const { windowHours, setWindowHours } = useAppStore()
-  const list = useLastSearch((s) => s.accounts)
   const w = useDebounced(windowHours)
   const q = useApi<Detail>(buildPath(`/api/accounts/${encodeURIComponent(accountId)}`, { window: w }))
   return (
     <Page
-      title={
-        <span className='flex items-center gap-3'>
-          <Button variant='ghost' size='icon' asChild>
-            <Link to='/accounts' search={list} aria-label='Back to accounts'>
-              <ArrowLeft className='size-5' />
-            </Link>
-          </Button>
-          <span className='font-mono'>{accountId}</span>
-        </span>
-      }
+      title={`Account ${accountId}`}
+      crumb={accountId}
       description={q.data ? `${q.data.account.entity_name} · ${q.data.account.bank_name}` : undefined}
       actions={
         <>
@@ -107,7 +96,7 @@ function Body({ d, accountId, window }: { d: Detail; accountId: string; window: 
 
   return (
     <>
-      <div className='grid gap-4 sm:grid-cols-2 lg:grid-cols-4'>
+      <div className='grid grid-cols-2 gap-3 sm:gap-5.5 lg:grid-cols-4'>
         <Stat
           label='Highest risk (PIT 7d)'
           value={<RiskBadge score={s.max_risk_pit ?? s.max_risk} />}
@@ -128,15 +117,16 @@ function Body({ d, accountId, window }: { d: Detail; accountId: string; window: 
             <CardTitle>Network around this account</CardTitle>
             <CardDescription>Arrows aggregate all transactions between two accounts — hover or tap an arrow for counts, click a node to move to that account if its profile is published.</CardDescription>
           </div>
-          <div className='flex gap-1 rounded-md border p-0.5 text-xs'>
+          <div className='flex rounded-[0.625rem] bg-muted p-0.75 text-xs font-semibold'>
             {[
               [true, 'Cycle links'],
               [false, 'All counterparties'],
             ].map(([v, l]) => (
               <button
                 key={String(v)}
+                aria-pressed={onlyCycle === v}
                 onClick={() => setOnlyCycle(v as boolean)}
-                className={`rounded px-2 py-1 ${onlyCycle === v ? 'bg-muted font-medium' : 'text-muted-foreground'}`}
+                className={`rounded-lg px-2.5 py-1 ${onlyCycle === v ? 'bg-card' : 'text-muted-foreground hover:text-foreground'}`}
               >
                 {l as string}
               </button>
@@ -153,11 +143,9 @@ function Body({ d, accountId, window }: { d: Detail; accountId: string; window: 
           />
           {edges.length ? (
             <FlowGraph
-              layout='radial'
               nodes={nodes}
               edges={edges}
               height={nodes.length > 12 ? 620 : 480}
-              labelsOnHover
               onNodeClick={(id) => id !== accountId && navigate({ to: '/accounts/$accountId', params: { accountId: id } })}
             />
           ) : (
@@ -175,7 +163,7 @@ function Body({ d, accountId, window }: { d: Detail; accountId: string; window: 
         <TabsContent value='cycles'>
           <Card>
             <CardContent className='overflow-x-auto'>
-              <Table>
+              <Table stack>
                 <TableHeader>
                   <TableRow>
                     <TableHead>Cycle</TableHead>
@@ -194,7 +182,7 @@ function Body({ d, accountId, window }: { d: Detail; accountId: string; window: 
                       <TableCell><CycleLink id={c.cycle_id} /></TableCell>
                       <TableCell><RiskBadge score={getRiskScore(c, 'pit')} /></TableCell>
                       <TableCell className='text-xs text-muted-foreground tabular-nums'>{getRiskScore(c, 'batch')}</TableCell>
-                      <TableCell className='font-mono text-xs'>
+                      <TableCell className='text-xs tabular-nums'>
                         {[...c.path, c.path[0]].map((a) => (a === accountId ? 'You' : a.slice(a.indexOf('_') + 1))).join(' → ')}
                       </TableCell>
                       <TableCell className='text-xs tabular-nums'><DateTime value={c.start_ts} /></TableCell>
@@ -211,7 +199,7 @@ function Body({ d, accountId, window }: { d: Detail; accountId: string; window: 
         <TabsContent value='tx'>
           <Card>
             <CardContent className='overflow-x-auto'>
-              <Table>
+              <Table stack>
                 <TableHeader>
                   <TableRow>
                     <TableHead>Time</TableHead>

@@ -101,5 +101,5 @@ figures are on the 2026-12-21 OFAC SDN + UN snapshot; latency figures are single
 - Python: **645** tests collected (2026-12-23, after the audit fixes; `pytest --collect-only -q tests`), of which
   **341** are in `tests/db` and `tests/test_detection_e2e.py`, which run against PostgreSQL 16 in CI job
   `test-db-postgres` (they skip without `AML_TEST_DATABASE_URL`).
-- Web: **51** vitest tests (`cd web; npx vitest run`) for the monitoring API client and pages, the four-eyes
-  permission rules, the session/cache rules, the alert queue and the shared page components.
+- Web: **83** vitest tests (`cd web; npx vitest run`) for the monitoring API client and pages, the four-eyes
+  permission rules, the session/cache rules, the alert queue, the home page, the search panel and the shared page components.

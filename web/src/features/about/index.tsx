@@ -43,7 +43,7 @@ export function About() {
 
   return (
     <Page title='About this project' description='Method, measured model performance, honest limits and how to reproduce.'>
-      <div className='grid gap-4 lg:grid-cols-2'>
+      <div className='grid gap-3 sm:gap-5.5 lg:grid-cols-2'>
         <Card>
           <CardHeader>
             <CardTitle>Question &amp; evolution</CardTitle>
@@ -107,7 +107,7 @@ export function About() {
           </CardDescription>
         </CardHeader>
         <CardContent className='space-y-4'>
-          <div className='overflow-x-auto rounded-md border'>
+          <div className='overflow-x-auto'>
             <Table>
               <TableHeader>
                 <TableRow>
@@ -123,64 +123,64 @@ export function About() {
               <TableBody className='text-xs'>
                 <TableRow className='bg-muted/40 font-medium'>
                   <TableCell className='min-w-48 whitespace-normal'>LightGBM (70 past-only features) — HI-Small Test (Days 9–10, 863k tx)</TableCell>
-                  <TableCell className='text-right font-mono'>{test ? test.pr_auc.toFixed(4) : '0.5488'}</TableCell>
-                  <TableCell className='text-right font-mono'>{test ? pct(test.at_threshold.f1) : '60.03%'}</TableCell>
-                  <TableCell className='text-right font-mono'>{test ? pct(test.at_threshold.precision) : '85.19%'}</TableCell>
-                  <TableCell className='text-right font-mono'>{test ? pct(test.at_threshold.recall) : '46.34%'}</TableCell>
-                  <TableCell className='text-right font-mono'>
+                  <TableCell className='text-right tabular-nums'>{test ? test.pr_auc.toFixed(4) : '0.5488'}</TableCell>
+                  <TableCell className='text-right tabular-nums'>{test ? pct(test.at_threshold.f1) : '60.03%'}</TableCell>
+                  <TableCell className='text-right tabular-nums'>{test ? pct(test.at_threshold.precision) : '85.19%'}</TableCell>
+                  <TableCell className='text-right tabular-nums'>{test ? pct(test.at_threshold.recall) : '46.34%'}</TableCell>
+                  <TableCell className='text-right tabular-nums'>
                     {test ? `${pct(test.precision_at_k['100']?.precision, 1)} / ${pct(test.precision_at_k['500']?.precision, 1)}` : '99.0% / 87.4%'}
                   </TableCell>
-                  <TableCell className='text-right font-mono'>
+                  <TableCell className='text-right tabular-nums'>
                     {test ? pct(test.daily_alert_budget['250']?.recall) : '46.34%'}
                   </TableCell>
                 </TableRow>
                 <TableRow>
                   <TableCell className='min-w-48 whitespace-normal'>Baseline: Degree-only LightGBM (HI-Small Test)</TableCell>
-                  <TableCell className='text-right font-mono'>{base ? base.degree_only_lgbm.pr_auc.toFixed(4) : '0.0753'}</TableCell>
-                  <TableCell className='text-right font-mono'>{base ? pct(base.degree_only_lgbm.at_threshold.f1) : '15.88%'}</TableCell>
-                  <TableCell className='text-right font-mono'>{base ? pct(base.degree_only_lgbm.at_threshold.precision) : '19.28%'}</TableCell>
-                  <TableCell className='text-right font-mono'>{base ? pct(base.degree_only_lgbm.at_threshold.recall) : '13.49%'}</TableCell>
-                  <TableCell className='text-right font-mono'>
+                  <TableCell className='text-right tabular-nums'>{base ? base.degree_only_lgbm.pr_auc.toFixed(4) : '0.0753'}</TableCell>
+                  <TableCell className='text-right tabular-nums'>{base ? pct(base.degree_only_lgbm.at_threshold.f1) : '15.88%'}</TableCell>
+                  <TableCell className='text-right tabular-nums'>{base ? pct(base.degree_only_lgbm.at_threshold.precision) : '19.28%'}</TableCell>
+                  <TableCell className='text-right tabular-nums'>{base ? pct(base.degree_only_lgbm.at_threshold.recall) : '13.49%'}</TableCell>
+                  <TableCell className='text-right tabular-nums'>
                     {base ? `${pct(base.degree_only_lgbm.precision_at_k['100']?.precision, 1)} / ${pct(base.degree_only_lgbm.precision_at_k['500']?.precision, 1)}` : '47.0% / 23.2%'}
                   </TableCell>
-                  <TableCell className='text-right font-mono'>
+                  <TableCell className='text-right tabular-nums'>
                     {base ? pct(base.degree_only_lgbm.daily_alert_budget['250']?.recall) : '14.23%'}
                   </TableCell>
                 </TableRow>
                 <TableRow>
                   <TableCell className='min-w-48 whitespace-normal'>Baseline: 2–3 hop Cycle Rule ≤ 24h (HI-Small Test)</TableCell>
-                  <TableCell className='text-right font-mono'>—</TableCell>
-                  <TableCell className='text-right font-mono'>{base ? pct(base.cycle_rule_24h.f1) : '5.73%'}</TableCell>
-                  <TableCell className='text-right font-mono'>{base ? pct(base.cycle_rule_24h.precision) : '11.04%'}</TableCell>
-                  <TableCell className='text-right font-mono'>{base ? pct(base.cycle_rule_24h.recall) : '3.87%'}</TableCell>
-                  <TableCell className='text-right font-mono'>—</TableCell>
-                  <TableCell className='text-right font-mono'>—</TableCell>
+                  <TableCell className='text-right tabular-nums'>—</TableCell>
+                  <TableCell className='text-right tabular-nums'>{base ? pct(base.cycle_rule_24h.f1) : '5.73%'}</TableCell>
+                  <TableCell className='text-right tabular-nums'>{base ? pct(base.cycle_rule_24h.precision) : '11.04%'}</TableCell>
+                  <TableCell className='text-right tabular-nums'>{base ? pct(base.cycle_rule_24h.recall) : '3.87%'}</TableCell>
+                  <TableCell className='text-right tabular-nums'>—</TableCell>
+                  <TableCell className='text-right tabular-nums'>—</TableCell>
                 </TableRow>
                 <TableRow>
                   <TableCell className='min-w-48 whitespace-normal'>Baseline: Amount-only USD (HI-Small Test)</TableCell>
-                  <TableCell className='text-right font-mono'>{base ? base.amount_only_usd.pr_auc.toFixed(4) : '0.0021'}</TableCell>
-                  <TableCell className='text-right font-mono'>{base ? pct(base.amount_only_usd.at_threshold.f1) : '0.66%'}</TableCell>
-                  <TableCell className='text-right font-mono'>{base ? pct(base.amount_only_usd.at_threshold.precision) : '0.43%'}</TableCell>
-                  <TableCell className='text-right font-mono'>{base ? pct(base.amount_only_usd.at_threshold.recall) : '1.46%'}</TableCell>
-                  <TableCell className='text-right font-mono'>
+                  <TableCell className='text-right tabular-nums'>{base ? base.amount_only_usd.pr_auc.toFixed(4) : '0.0021'}</TableCell>
+                  <TableCell className='text-right tabular-nums'>{base ? pct(base.amount_only_usd.at_threshold.f1) : '0.66%'}</TableCell>
+                  <TableCell className='text-right tabular-nums'>{base ? pct(base.amount_only_usd.at_threshold.precision) : '0.43%'}</TableCell>
+                  <TableCell className='text-right tabular-nums'>{base ? pct(base.amount_only_usd.at_threshold.recall) : '1.46%'}</TableCell>
+                  <TableCell className='text-right tabular-nums'>
                     {base ? `${pct(base.amount_only_usd.precision_at_k['100']?.precision, 1)} / ${pct(base.amount_only_usd.precision_at_k['500']?.precision, 1)}` : '0.0% / 0.2%'}
                   </TableCell>
-                  <TableCell className='text-right font-mono'>
+                  <TableCell className='text-right tabular-nums'>
                     {base ? pct(base.amount_only_usd.daily_alert_budget['250']?.recall) : '0.42%'}
                   </TableCell>
                 </TableRow>
-                <TableRow className='border-t-2'>
+                <TableRow>
                   <TableCell className='min-w-48 font-medium whitespace-normal'>
                     Out-of-sample (frozen): LI-Small Active Days 1–10 (6.92 M tx, 0.050% base rate)
                   </TableCell>
-                  <TableCell className='text-right font-mono'>{liActive ? liActive.pr_auc.toFixed(4) : '0.2282'}</TableCell>
-                  <TableCell className='text-right font-mono'>{liActive ? pct(liActive.at_threshold.f1) : '28.31%'}</TableCell>
-                  <TableCell className='text-right font-mono'>{liActive ? pct(liActive.at_threshold.precision) : '63.45%'}</TableCell>
-                  <TableCell className='text-right font-mono'>{liActive ? pct(liActive.at_threshold.recall) : '18.22%'}</TableCell>
-                  <TableCell className='text-right font-mono'>
+                  <TableCell className='text-right tabular-nums'>{liActive ? liActive.pr_auc.toFixed(4) : '0.2282'}</TableCell>
+                  <TableCell className='text-right tabular-nums'>{liActive ? pct(liActive.at_threshold.f1) : '28.31%'}</TableCell>
+                  <TableCell className='text-right tabular-nums'>{liActive ? pct(liActive.at_threshold.precision) : '63.45%'}</TableCell>
+                  <TableCell className='text-right tabular-nums'>{liActive ? pct(liActive.at_threshold.recall) : '18.22%'}</TableCell>
+                  <TableCell className='text-right tabular-nums'>
                     {liActive ? `${pct(liActive.precision_at_k['100']?.precision, 1)} / ${pct(liActive.precision_at_k['500']?.precision, 1)}` : '99.0% / 88.4%'}
                   </TableCell>
-                  <TableCell className='text-right font-mono'>
+                  <TableCell className='text-right tabular-nums'>
                     {liActive ? pct(liActive.daily_alert_budget['250']?.recall) : '22.38%'}
                   </TableCell>
                 </TableRow>
@@ -188,14 +188,14 @@ export function About() {
                   <TableCell className='min-w-48 whitespace-normal'>
                     Separate tail (excluded from headline): HI-Small Days 11–18 (1,108 tx, 59.1% base rate)
                   </TableCell>
-                  <TableCell className='text-right font-mono'>{tail11 ? tail11.pr_auc.toFixed(4) : '0.9847'}</TableCell>
-                  <TableCell className='text-right font-mono'>{tail11 ? pct(tail11.at_threshold.f1) : '88.83%'}</TableCell>
-                  <TableCell className='text-right font-mono'>{tail11 ? pct(tail11.at_threshold.precision) : '98.69%'}</TableCell>
-                  <TableCell className='text-right font-mono'>{tail11 ? pct(tail11.at_threshold.recall) : '80.76%'}</TableCell>
-                  <TableCell className='text-right font-mono'>
+                  <TableCell className='text-right tabular-nums'>{tail11 ? tail11.pr_auc.toFixed(4) : '0.9847'}</TableCell>
+                  <TableCell className='text-right tabular-nums'>{tail11 ? pct(tail11.at_threshold.f1) : '88.83%'}</TableCell>
+                  <TableCell className='text-right tabular-nums'>{tail11 ? pct(tail11.at_threshold.precision) : '98.69%'}</TableCell>
+                  <TableCell className='text-right tabular-nums'>{tail11 ? pct(tail11.at_threshold.recall) : '80.76%'}</TableCell>
+                  <TableCell className='text-right tabular-nums'>
                     {tail11 ? `${pct(tail11.precision_at_k['100']?.precision, 1)} / ${pct(tail11.precision_at_k['500']?.precision, 1)}` : '100.0% / 99.6%'}
                   </TableCell>
-                  <TableCell className='text-right font-mono'>
+                  <TableCell className='text-right tabular-nums'>
                     {tail11 ? pct(tail11.daily_alert_budget['250']?.recall) : '97.56%'}
                   </TableCell>
                 </TableRow>
@@ -210,7 +210,7 @@ export function About() {
         </CardContent>
       </Card>
 
-      <div className='grid gap-4 lg:grid-cols-2'>
+      <div className='grid gap-3 sm:gap-5.5 lg:grid-cols-2'>
         <Card>
           <CardHeader>
             <CardTitle>Limitations</CardTitle>

@@ -10,7 +10,7 @@ A production-style Medallion data pipeline (**PySpark → Parquet → dbt-duckdb
 
 > Free hosting: the API sleeps after 15 minutes idle and takes ~30–60 s to wake up. The dashboard ships pre-computed static snapshots, so every main page and the What-If simulator load instantly while the API wakes up.
 
-![Overview](docs/screenshots/overview.png)
+![Investigation desk: the highest risk cycle with its money flow, the alert queue and the detection figures](docs/screenshots/overview.png)
 
 ## Key Results (all rules calibrated strictly on dev day `2022-09-05`, evaluated across 18 days)
 
@@ -86,19 +86,23 @@ The heavy PySpark job never runs per request. The serving layer reads ~3 MB of P
 
 | Page | What it shows |
 |---|---|
-| **Overview** | Executive Summary & 1-click jump to the top 3-hop laundering case, KPIs, daily trends, baseline comparison, payment formats |
-| **Alert queue & Simulator** | Point-in-Time (7d) vs Whole-period toggle, **live What-If weight & capacity simulator** with USD captured, analyst workload, and browser-saved case decisions |
+| **Investigation desk** (home) | The highest risk cycle as a money-flow ring, the top of the alert queue, detection figures, a live window slider, recall by rule, and the way into every tool. There is no sidebar: `Ctrl K` finds any tool, cycle (`c3 289`) or account |
+| **Cycle alerts & Risk simulator** | Point-in-Time (7d) vs Whole-period toggle, **live What-If weight & capacity simulator** with USD captured, analyst workload, and browser-saved case decisions |
 | **Multi-typology** | Side-by-side Precision/Recall/USD lift across Round-Trip, Fan-Out, Gather-Scatter, and Combined Ensemble + filterable typology alerts |
 | **Cycle explorer** | Server-side filtering, sorting, pagination and CSV export for all 4,232 cycles (≤ 72 h) |
-| **Cycle detail & SAR** | Interactive money-flow graph (`A → B → C → A`), dual PIT/Batch score breakdown, and **1-click SAR (.md) download & clipboard export** |
+| **Cycle detail & SAR** | Money-flow ring (`A → B → C → A`), 7-day and batch score breakdown, review decision, transaction trail, next case in the queue, and **1-click SAR (.md) download & clipboard export** |
 | **Account lookup** | Investigator ego network, profile, cycles and transaction history |
-| **Window sensitivity** | Precision / recall / baseline trade-off from 1 h to 72 h |
+| **Window sensitivity** | Precision / recall / baseline trade-off from 1 h to 72 h, cycles per day, payment formats and laundering schemes |
 | **Data pipeline** | Bronze → Silver → Gold Medallion architecture, 6-layer cleaning funnel, dbt-duckdb model/test catalog, Spark benchmarks |
 
 | | |
 |---|---|
-| ![Alert queue — PIT vs Batch toggle + What-If simulator](docs/screenshots/alerts.png) | ![Multi-typology — recall 5.1% → 14.2%, $528M captured](docs/screenshots/typologies.png) |
+| ![Cycle alerts — PIT vs Batch toggle + What-If simulator](docs/screenshots/alerts.png) | ![Multi-typology — recall 5.1% → 14.2%, $528M captured](docs/screenshots/typologies.png) |
 | ![Cycle C3-00289 — A → B → C → A flow, PIT/Batch score, SAR export](docs/screenshots/cycle-detail.png) | ![Data pipeline — Medallion + dbt-duckdb 38 tests](docs/screenshots/pipeline.png) |
+
+On a phone, tables become stacked rows and the ring gets its own drawing. Light and dark themes.
+
+![Home and cycle detail on a phone](docs/screenshots/phone.png)
 
 ## Run Locally
 
