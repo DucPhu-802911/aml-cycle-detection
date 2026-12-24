@@ -20,6 +20,7 @@ vi.mock('@/lib/api', async (original) => ({
 vi.mock('@/components/shared', () => ({
   Page: ({ actions, children }: { actions: React.ReactNode; children: React.ReactNode }) => <main>{actions}{children}</main>,
   Stat: () => null,
+  BandPill: ({ children }: { children: React.ReactNode }) => <span>{children}</span>,
 }))
 const csv = vi.hoisted(() => vi.fn())
 vi.mock('@/lib/csv-safe', async (original) => ({ ...(await original<object>()), triggerCsvDownload: csv }))

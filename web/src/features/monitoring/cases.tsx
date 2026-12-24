@@ -128,7 +128,7 @@ function CasesBody() {
 
       <Card>
         <CardHeader className='flex flex-row items-center justify-between space-y-0 pb-3'>
-          <CardTitle className='text-base'>
+          <CardTitle>
             Cases{' '}
             <span className='font-normal text-muted-foreground tabular-nums'>
               ({cases.length} loaded
