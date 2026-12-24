@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react'
-import { Check, Clock, Eye, RotateCcw, ShieldAlert, X } from 'lucide-react'
+import { Check, Clock, Eye, RotateCcw, X } from 'lucide-react'
 import {
   CartesianGrid,
   Line,
@@ -73,8 +73,8 @@ export function Alerts() {
   const q = useApi<AlertsT>('/api/alerts?window=24&limit=300')
   return (
     <Page
-      title='Alert queue'
-      description='How the rule would be used by an AML team: every cycle (≤ 24 h per step) becomes a case, ranked by an explainable, label-free risk score. Mark cases as you review them — decisions are stored in your browser only.'
+      title='Cycle alerts'
+      description='Every cycle with at most 24 h between transfers is a case, ranked by a risk score that never uses the label. Mark cases as you review them; your decisions stay in this browser.'
       actions={<LabelToggle />}
     >
       <SnapshotNote show={q.usingSnapshot} />
@@ -109,13 +109,13 @@ export function Body({ d }: { d: AlertsT }) {
     <>
       {hasPit && (
         <div className='flex flex-wrap items-center gap-x-4 gap-y-2'>
-          <div className='inline-flex flex-wrap rounded-md border p-0.5' role='group' aria-label='Risk score mode'>
+          <div className='flex max-w-full flex-wrap rounded-xl bg-card p-1' role='group' aria-label='Risk score mode'>
             {(['pit', 'batch'] as Mode[]).map((m) => (
               <Button
                 key={m}
                 size='sm'
                 variant={mode === m ? 'default' : 'ghost'}
-                className='h-7'
+                className='h-8 rounded-lg'
                 aria-pressed={mode === m}
                 onClick={() => setMode(m)}
               >
@@ -133,20 +133,20 @@ export function Body({ d }: { d: AlertsT }) {
         </div>
       )}
 
-      <div className='grid gap-4 sm:grid-cols-2 lg:grid-cols-4'>
+      <div className='grid grid-cols-2 gap-3 sm:gap-5.5 lg:grid-cols-4'>
         {(Object.keys(STATUS) as AlertStatus[]).map((s) => (
-          <button key={s} onClick={() => setFilter(filter === s ? 'all' : s)} className='text-start'>
+          <button key={s} onClick={() => setFilter(filter === s ? 'all' : s)} className='rounded-[1.25rem] text-start'>
             <Stat
               label={STATUS[s].label}
               value={fmtInt(counts[s])}
               hint={s === 'new' ? `of top ${ranked.length} (${fmtInt(d.total)} cases in total)` : 'click to filter'}
-              className={cn(filter === s && 'ring-2 ring-viz-method')}
+              className={cn(filter === s && 'outline-2 outline-primary')}
             />
           </button>
         ))}
       </div>
 
-      <div className='grid gap-4 lg:grid-cols-5'>
+      <div className='grid gap-3 sm:gap-5.5 lg:grid-cols-5'>
         <Simulator d={d} mode={mode} />
         <Card className='lg:col-span-2'>
           <CardHeader>
@@ -166,7 +166,7 @@ export function Body({ d }: { d: AlertsT }) {
                 <span className='font-semibold tabular-nums'>+{s.points}</span>
               </div>
             ))}
-            <div className='mt-3 grid grid-cols-3 gap-2 border-t pt-3 text-center'>
+            <div className='mt-4 grid grid-cols-3 gap-2 rounded-xl bg-muted p-3 text-center'>
               {['High', 'Medium', 'Low'].map((b) => {
                 const x = bands.find((y) => y.band === b)
                 return (
@@ -189,7 +189,7 @@ export function Body({ d }: { d: AlertsT }) {
         <CardHeader className='flex flex-row flex-wrap items-center justify-between gap-2'>
           <div className='space-y-1.5'>
             <CardTitle className='flex items-center gap-2'>
-              <ShieldAlert className='size-4' /> Cases {filter !== 'all' && `· ${STATUS[filter].label}`}
+              Cases {filter !== 'all' && `· ${STATUS[filter].label}`}
             </CardTitle>
             <CardDescription>
               Top {ranked.length} by {mode === 'pit' ? 'point-in-time' : 'batch'} risk score, then by{' '}
@@ -210,7 +210,7 @@ export function Body({ d }: { d: AlertsT }) {
           />
         </CardHeader>
         <CardContent className='overflow-x-auto'>
-          <Table>
+          <Table stack>
             <TableHeader>
               <TableRow>
                 <TableHead>#</TableHead>
@@ -279,7 +279,7 @@ export function Body({ d }: { d: AlertsT }) {
 
 function Decision({ icon, label, active, onClick }: { icon: React.ReactNode; label: string; active: boolean; onClick: () => void }) {
   return (
-    <Button variant={active ? 'default' : 'outline'} size='icon' className='size-7' onClick={onClick} title={active ? `${label} — click again to undo` : label} aria-label={label} aria-pressed={active}>
+    <Button variant={active ? 'default' : 'outline'} size='icon' className='size-8' onClick={onClick} title={active ? `${label} — click again to undo` : label} aria-label={label} aria-pressed={active}>
       {icon}
     </Button>
   )
@@ -374,7 +374,7 @@ function Simulator({ d, mode }: { d: AlertsT; mode: Mode }) {
   const showPit = sim !== null || hasPitCurve
 
   return (
-    <Card className='lg:col-span-3'>
+    <Card id='simulator' className='scroll-mt-24 lg:col-span-3'>
       <CardHeader className='flex flex-row flex-wrap items-start justify-between gap-2'>
         <div className='space-y-1.5'>
           <CardTitle>What-if risk & capacity simulator</CardTitle>
@@ -393,7 +393,7 @@ function Simulator({ d, mode }: { d: AlertsT; mode: Mode }) {
         <div className='flex flex-wrap items-center gap-x-6 gap-y-2 text-sm'>
           <label className='flex items-center gap-2'>
             Review the top
-            <input type='range' min={10} max={Math.ceil(maxK / 10) * 10} step={10} value={Math.min(k, maxK)} onChange={(e) => setK(Number(e.target.value))} className='w-36 accent-[var(--viz-method)]' aria-label='Review capacity K' />
+            <input type='range' min={10} max={Math.ceil(maxK / 10) * 10} step={10} value={Math.min(k, maxK)} onChange={(e) => setK(Number(e.target.value))} className='w-36 accent-primary' aria-label='Review capacity K' />
             <b className='w-12 tabular-nums'>{fmtInt(kk)}</b> cases
           </label>
           <label className='flex items-center gap-2'>
@@ -404,7 +404,7 @@ function Simulator({ d, mode }: { d: AlertsT; mode: Mode }) {
         </div>
 
         {pool && (
-          <div className='grid grid-cols-2 gap-x-6 gap-y-2 rounded-md border bg-muted/30 p-3 sm:grid-cols-4'>
+          <div className='grid grid-cols-2 gap-x-6 gap-y-2 rounded-xl bg-muted p-4 sm:grid-cols-4'>
             {W_LABEL.map(([key, label]) => (
               <label key={key} className='space-y-1 text-xs'>
                 <span className='flex justify-between text-muted-foreground'>
@@ -418,7 +418,7 @@ function Simulator({ d, mode }: { d: AlertsT; mode: Mode }) {
                   step={5}
                   value={w[key]}
                   onChange={(e) => setW({ ...w, [key]: Number(e.target.value) })}
-                  className='w-full accent-[var(--viz-method)]'
+                  className='w-full accent-primary'
                   aria-label={`${label} weight`}
                 />
               </label>
@@ -486,8 +486,8 @@ function Simulator({ d, mode }: { d: AlertsT; mode: Mode }) {
 
 function Kpi({ value, label, accent }: { value: React.ReactNode; label: string; accent?: boolean }) {
   return (
-    <div className={cn('rounded-md border p-2', accent && 'border-viz-method/50')}>
-      <div className={cn('text-xl font-bold tabular-nums', accent && 'text-viz-method')}>{value}</div>
+    <div className={cn('rounded-xl p-3', accent ? 'bg-soft' : 'bg-muted')}>
+      <div className={cn('text-xl font-bold tabular-nums', accent && 'text-link')}>{value}</div>
       <div className='text-xs text-muted-foreground'>{label}</div>
     </div>
   )

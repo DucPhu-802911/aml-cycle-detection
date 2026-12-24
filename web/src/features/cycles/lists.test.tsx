@@ -1,8 +1,7 @@
 // @vitest-environment jsdom
-import { type ReactNode } from 'react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { Outlet, RouterProvider, createMemoryHistory, createRootRoute, createRoute, createRouter } from '@tanstack/react-router'
-import { act, cleanup, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { parseAccountsSearch, parseCyclesSearch } from '@/lib/list-search'
@@ -10,13 +9,6 @@ import { useAppStore } from '@/stores/app-store'
 import { Accounts } from '../accounts'
 import { Cycles } from '.'
 import { CycleDetail } from './detail'
-
-vi.mock('@/components/shared', async (original) => ({
-  ...(await original<object>()),
-  Page: ({ title, actions, children }: { title: ReactNode; actions?: ReactNode; children: ReactNode }) => (
-    <main>{title}{actions}{children}</main>
-  ),
-}))
 
 beforeAll(() => {
   window.scrollTo = () => undefined
@@ -116,7 +108,7 @@ describe('cycle explorer', () => {
     expect((await screen.findByPlaceholderText<HTMLInputElement>(/account number/)).value).toBe('C3-0')
 
     await act(() => router.navigate({ to: '/cycles/X' } as never))
-    await userEvent.click(await screen.findByRole('link', { name: 'Back to cycles' }))
+    await userEvent.click(await screen.findByRole('link', { name: 'Cycle explorer' }))
     await waitFor(() => expect(router.state.location.search).toEqual(list))
   })
 
@@ -168,7 +160,7 @@ describe('account lookup', () => {
     expect(await screen.findByText('Showing 20 of 25 accounts')).toBeTruthy()
     await userEvent.click(screen.getByRole('button', { name: 'Show 5 more' }))
     expect(await screen.findByText('Showing 25 of 25 accounts')).toBeTruthy()
-    expect(screen.getAllByRole('link')).toHaveLength(25)
+    expect(within(screen.getByRole('table')).getAllByRole('link')).toHaveLength(25)
     expect(screen.queryByRole('button', { name: /more$/ })).toBeNull()
   })
 

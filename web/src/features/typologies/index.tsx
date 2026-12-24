@@ -88,7 +88,7 @@ function Body({ d }: { d: TypologiesResponse }) {
   return (
     <>
       {all && (
-        <div className='grid gap-4 sm:grid-cols-2 lg:grid-cols-4'>
+        <div className='grid grid-cols-2 gap-3 sm:gap-5.5 lg:grid-cols-4'>
           <Stat
             label='Ensemble recall'
             value={
@@ -136,7 +136,7 @@ function Body({ d }: { d: TypologiesResponse }) {
         </div>
       )}
 
-      <div className='grid gap-4 lg:grid-cols-5'>
+      <div className='grid gap-3 sm:gap-5.5 lg:grid-cols-5'>
         <Card className='min-w-0 lg:col-span-3'>
           <CardHeader>
             <CardTitle>Rule comparison</CardTitle>
@@ -298,7 +298,7 @@ export function AlertTable({
         </div>
       </CardHeader>
       <CardContent className='overflow-x-auto'>
-        <Table>
+        <Table stack>
           <TableHeader>
             <TableRow>
               <TableHead>Alert</TableHead>
@@ -314,7 +314,7 @@ export function AlertTable({
           <TableBody>
             {rows.map((a) => (
               <TableRow key={a.alert_id}>
-                <TableCell className='font-mono text-sm'>{a.alert_id}</TableCell>
+                <TableCell className='tabular-nums text-sm'>{a.alert_id}</TableCell>
                 <TableCell><Badge variant='secondary'>{TYPOLOGY_LABEL[a.typology] ?? a.typology}</Badge></TableCell>
                 <TableCell><AccountLink id={a.account} published={a.account_published === true} /></TableCell>
                 <TableCell className='text-xs whitespace-nowrap tabular-nums' title={`${a.start_ts} → ${a.end_ts}`}>{a.day}</TableCell>

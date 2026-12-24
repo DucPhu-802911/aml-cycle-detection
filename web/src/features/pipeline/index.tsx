@@ -67,7 +67,7 @@ function Architecture({ models }: { models: PipelineT['dbt_models'] }) {
         <ol className='flex flex-col gap-2 lg:flex-row lg:items-stretch'>
           {steps.map(([layer, t, s], i) => (
             <li key={t} className='flex items-center gap-2 lg:flex-1'>
-              <div className='flex-1 rounded-lg border bg-muted/30 p-3'>
+              <div className='flex-1 rounded-xl bg-muted p-3'>
                 <div className='text-[11px] font-semibold tracking-wider text-muted-foreground uppercase'>{layer}</div>
                 <div className='text-sm font-semibold'>{t}</div>
                 <div className='text-xs text-muted-foreground'>{s}</div>
@@ -93,14 +93,14 @@ function Body({ d }: { d: PipelineT }) {
   const partGain = b.partitions ? Math.max(...b.partitions.map((x) => x.seconds)) / Math.min(...b.partitions.map((x) => x.seconds)) : null
   return (
     <>
-      <div className='grid gap-4 sm:grid-cols-2 lg:grid-cols-4'>
+      <div className='grid grid-cols-2 gap-3 sm:gap-5.5 lg:grid-cols-4'>
         <Stat label='End-to-end batch run' value={`${d.runtime.total_s.toFixed(0)} s`} hint={`Spark ${d.runtime.spark} · ${d.runtime.cores} cores · driver ${d.runtime.driver_memory}`} />
         <Stat label='2-step paths joined' value={fmtInt(d.cycle_search.paths2)} hint={`at ≤ ${d.params.max_window_hours} h, searched once; smaller windows are filters`} />
         <Stat label='Caching speed-up' value={cacheGain ? `${cacheGain.toFixed(1)}×` : '–'} hint='cached clean edges vs recomputing from CSV' />
         <Stat label='Partition tuning' value={partGain ? `${partGain.toFixed(1)}×` : '–'} hint='best vs worst spark.sql.shuffle.partitions' />
       </div>
 
-      <div className='grid gap-4 lg:grid-cols-2'>
+      <div className='grid gap-3 sm:gap-5.5 lg:grid-cols-2'>
         <Card>
           <CardHeader>
             <CardTitle>Cleaning funnel</CardTitle>
@@ -141,7 +141,7 @@ function Body({ d }: { d: PipelineT }) {
                 <span className='ms-auto text-xs text-muted-foreground'>{ok ? 'pass' : 'fail'}</span>
               </div>
             ))}
-            <div className='border-t pt-3 text-xs text-muted-foreground'>
+            <div className='pt-1 text-xs text-muted-foreground'>
               Stage timings:{' '}
               {Object.entries(d.runtime.timings_s).map(([k, v]) => `${k.replace('_', ' ')} ${v}s`).join(' · ')}
             </div>
@@ -152,7 +152,7 @@ function Body({ d }: { d: PipelineT }) {
       {d.dbt_models?.length ? <DbtCard models={d.dbt_models} /> : null}
 
       {b.scaling && (
-        <div className='grid gap-4 lg:grid-cols-3'>
+        <div className='grid gap-3 sm:gap-5.5 lg:grid-cols-3'>
           <BenchCard
             title='Scaling with data size'
             desc='Cycle search (24 h). Rows grow ~10×, time ~3×: fixed Spark overhead dominates small inputs.'
@@ -202,12 +202,12 @@ function DbtCard({ models }: { models: NonNullable<PipelineT['dbt_models']> }) {
                   <TableCell>
                     <Badge
                       variant='outline'
-                      className={m.layer === 'Gold' ? 'border-status-warning/60 text-foreground' : 'text-muted-foreground'}
+                      className={m.layer === 'Gold' ? 'bg-warn-soft text-warn' : 'text-muted-foreground'}
                     >
                       {m.layer}
                     </Badge>
                   </TableCell>
-                  <TableCell className='font-mono text-xs'>{m.name}</TableCell>
+                  <TableCell className='tabular-nums text-xs'>{m.name}</TableCell>
                   <TableCell className='min-w-56 text-sm whitespace-normal'>{m.desc}</TableCell>
                   <TableCell className='text-end tabular-nums'>{m.tests}</TableCell>
                 </TableRow>
@@ -215,7 +215,7 @@ function DbtCard({ models }: { models: NonNullable<PipelineT['dbt_models']> }) {
             </TableBody>
           </Table>
         </div>
-        <div className='grid gap-2 border-t pt-3 text-xs text-muted-foreground sm:grid-cols-2'>
+        <div className='grid gap-2 rounded-xl bg-muted p-4 text-xs text-muted-foreground sm:grid-cols-2'>
           <div className='flex items-start gap-2'>
             <CheckCircle2 className='mt-0.5 size-3.5 shrink-0 text-status-good' />
             <span>

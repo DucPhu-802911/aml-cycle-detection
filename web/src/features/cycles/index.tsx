@@ -199,9 +199,9 @@ export function Cycles() {
           {shown && (
             <div
               aria-busy={data.isPrevious}
-              className={cn('overflow-x-auto rounded-md border', data.isFetching && 'opacity-70')}
+              className={cn('overflow-x-auto', data.isFetching && 'opacity-70')}
             >
-              <Table>
+              <Table stack>
                 <TableHeader>
                   <TableRow>
                     <TableHead>Cycle</TableHead>
@@ -307,7 +307,7 @@ function Filter({
 }) {
   return (
     <Select value={value} onValueChange={onChange}>
-      <SelectTrigger size='sm' className={cn('h-8 min-w-28', value !== ALL && 'border-viz-method')}>
+      <SelectTrigger size='sm' className={cn('h-8 min-w-28', value !== ALL && 'border-primary')}>
         <SelectValue placeholder={label} />
       </SelectTrigger>
       <SelectContent>

@@ -45,7 +45,7 @@ export function MonitoringCases() {
         <Button variant='outline' size='sm' asChild>
           <Link to='/monitoring/alerts'>
             <ShieldAlert className='size-4' />
-            Alert queue
+            Bank alerts
           </Link>
         </Button>
       }
@@ -82,7 +82,7 @@ function CasesBody() {
     <>
       <div className='flex flex-wrap items-center justify-between gap-3'>
         <div
-          className='inline-flex rounded-md border p-0.5'
+          className='inline-flex flex-wrap rounded-xl bg-card p-1'
           role='group'
           aria-label='Filter cases by status'
         >
@@ -144,14 +144,14 @@ function CasesBody() {
               <p>No cases match the current status filter.</p>
               <Button variant='link' size='sm' asChild>
                 <Link to='/monitoring/alerts'>
-                  Go to the alert queue to open a case
+                  Go to the bank alerts to open a case
                 </Link>
               </Button>
             </div>
           ) : (
             <div className='space-y-3'>
               <div className='overflow-x-auto'>
-                <Table>
+                <Table stack>
                   <TableHeader>
                     <TableRow>
                       <TableHead>Title</TableHead>
@@ -170,22 +170,22 @@ function CasesBody() {
                           <Link
                             to='/monitoring/cases/$caseId'
                             params={{ caseId: c.id }}
-                            className='font-medium text-viz-method hover:underline'
+                            className='font-medium text-link hover:underline'
                           >
                             {c.title}
                           </Link>
-                          <div className='font-mono text-[11px] text-muted-foreground'>
+                          <div className='tabular-nums text-[11px] text-muted-foreground'>
                             {c.id}
                           </div>
                         </TableCell>
                         <TableCell>
                           <CaseStatusBadge status={c.status} />
                         </TableCell>
-                        <TableCell className='font-mono text-xs tabular-nums'>
+                        <TableCell className='text-xs tabular-nums'>
                           r{c.revision}
                         </TableCell>
                         <TableCell
-                          className='font-mono text-xs text-muted-foreground'
+                          className='tabular-nums text-xs text-muted-foreground'
                           title={c.assigned_to ?? undefined}
                         >
                           {shortUuid(c.assigned_to, userId)}

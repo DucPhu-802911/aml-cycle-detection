@@ -82,7 +82,7 @@ export function MonitoringShell({
         <SignInCard />
       ) : (
         <>
-          <div className='flex flex-wrap items-center justify-between gap-3 rounded-lg border bg-card px-3 py-2 text-sm'>
+          <div className='flex flex-wrap items-center justify-between gap-3 rounded-[1.25rem] bg-card px-4 py-3 text-sm sm:px-6'>
             <div className='flex flex-wrap items-center gap-2.5'>
               <span className='inline-flex items-center gap-1.5 text-xs font-medium text-muted-foreground'>
                 <Building2 className='size-3.5' />
@@ -130,7 +130,7 @@ export function MonitoringShell({
               <Button
                 variant='outline'
                 size='sm'
-                className='h-7 text-xs'
+                className='text-xs'
                 onClick={() => void signOut()}
               >
                 <LogOut className='size-3.5' />
@@ -224,8 +224,7 @@ function NotConfiguredState() {
           ) and rebuild or restart the dev server.
         </p>
         <p className='text-xs'>
-          The research dashboard pages under Analysis and Engineering remain
-          available without sign-in.
+          The research pages stay available without sign-in.
         </p>
       </CardContent>
     </Card>
@@ -318,7 +317,7 @@ function SignInCard() {
           </Button>
         </form>
         {demoPassword && (
-          <div className='mt-5 space-y-3 border-t pt-4'>
+          <div className='mt-5 space-y-3 rounded-xl bg-muted p-4'>
             <p className='text-sm text-muted-foreground'>
               No account? Try the demo bank. The analyst opens cases and
               proposes a decision, the reviewer approves or returns it. The data

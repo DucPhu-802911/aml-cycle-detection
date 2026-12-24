@@ -66,7 +66,7 @@ const PAGE_LIMIT = 50
 export function MonitoringAlerts() {
   return (
     <MonitoringShell
-      title='Monitoring alert queue'
+      title='Bank alerts'
       description='Live tenant alerts from the transaction model, typology detectors, and sanctions screening. Select open alerts to open an investigation case.'
       actions={
         <Button variant='outline' size='sm' asChild>
@@ -233,7 +233,7 @@ function AlertsBody() {
     <>
       <div className='flex flex-wrap items-center justify-between gap-3'>
         <div
-          className='inline-flex rounded-md border p-0.5'
+          className='inline-flex flex-wrap rounded-xl bg-card p-1'
           role='group'
           aria-label='Filter alerts by status'
         >
@@ -324,7 +324,7 @@ function AlertsBody() {
           ) : (
             <div className='space-y-3'>
               <div className='overflow-x-auto'>
-                <Table>
+                <Table stack>
                   <TableHeader>
                     <TableRow>
                       <TableHead className='w-10'>
@@ -375,10 +375,10 @@ function AlertsBody() {
                           <TableCell>
                             <SeverityBadge severity={a.severity} />
                           </TableCell>
-                          <TableCell className='font-mono text-xs'>
+                          <TableCell className='tabular-nums text-xs'>
                             {a.account ?? '–'}
                           </TableCell>
-                          <TableCell className='text-right font-mono text-xs tabular-nums'>
+                          <TableCell className='text-right text-xs tabular-nums'>
                             {formatScore(a.score)}
                           </TableCell>
                           <TableCell className='text-xs whitespace-nowrap text-muted-foreground tabular-nums'>

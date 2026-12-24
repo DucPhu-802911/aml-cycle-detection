@@ -3,7 +3,6 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
 import {
   AlertTriangle,
-  ArrowLeft,
   CheckCircle2,
   Clock,
   FileCode2,
@@ -87,16 +86,7 @@ type ActionBanner = {
 export function MonitoringCaseDetail({ caseId }: { caseId: string }) {
   return (
     <MonitoringShell
-      title={
-        <span className='flex items-center gap-2.5'>
-          <Button variant='ghost' size='icon' asChild>
-            <Link to='/monitoring/cases' aria-label='Back to cases'>
-              <ArrowLeft className='size-5' />
-            </Link>
-          </Button>
-          <span>Case detail</span>
-        </span>
-      }
+      title='Case detail'
       description='Inspect linked alerts, transactions, and audit timeline; record notes, proposals, and four-eyes review decisions.'
     >
       <CaseDetailBody caseId={caseId} />
@@ -369,11 +359,11 @@ function CaseDetailBody({ caseId }: { caseId: string }) {
             <div className='flex flex-wrap items-center gap-2'>
               <CardTitle className='text-xl'>{c.title}</CardTitle>
               <CaseStatusBadge status={c.status} />
-              <Badge variant='outline' className='font-mono text-xs tabular-nums'>
+              <Badge variant='outline' className='text-xs tabular-nums'>
                 rev {c.revision}
               </Badge>
             </div>
-            <CardDescription className='font-mono text-xs'>
+            <CardDescription className='tabular-nums text-xs'>
               Case {c.id} · Opened {formatUtcTimestamp(c.created_at)}
               {c.closed_at ? ` · Closed ${formatUtcTimestamp(c.closed_at)}` : ''}
             </CardDescription>
@@ -392,11 +382,11 @@ function CaseDetailBody({ caseId }: { caseId: string }) {
           </Button>
         </CardHeader>
         <CardContent>
-          <div className='grid gap-3 sm:grid-cols-2 lg:grid-cols-4'>
+          <div className='grid grid-cols-2 gap-3 lg:grid-cols-4'>
             <MetaCell
               label='Assignee'
               value={
-                <span className='font-mono text-xs' title={c.assigned_to ?? undefined}>
+                <span className='tabular-nums text-xs' title={c.assigned_to ?? undefined}>
                   {shortUuid(c.assigned_to, userId)}
                 </span>
               }
@@ -487,7 +477,7 @@ function CaseDetailBody({ caseId }: { caseId: string }) {
           </div>
         </CardHeader>
         <CardContent>
-          <Alert className='border-status-warning/60 bg-status-warning/5'>
+          <Alert className='bg-warn-soft'>
             <ShieldAlert className='size-4 text-status-warning' />
             <AlertTitle className='line-clamp-none text-sm'>
               Draft notice — not an official State Bank of Vietnam form
@@ -500,10 +490,10 @@ function CaseDetailBody({ caseId }: { caseId: string }) {
       </Card>
 
       {/* Role-based Actions Grid */}
-      <div className='grid gap-4 lg:grid-cols-2'>
+      <div className='grid gap-3 sm:gap-5.5 lg:grid-cols-2'>
         {/* Reviewer Decision Panel (reviewer/admin on under_review) */}
         {perms.canSeeReview && (
-          <Card className='border-viz-method/50 lg:col-span-2'>
+          <Card className='lg:col-span-2'>
             <CardHeader className='pb-3'>
               <div className='flex flex-wrap items-center justify-between gap-2'>
                 <div>
@@ -518,7 +508,7 @@ function CaseDetailBody({ caseId }: { caseId: string }) {
                         : 'No action'}
                     </strong>{' '}
                     by {shortUuid(c.proposed_by, userId)} (expected revision{' '}
-                    <span className='font-mono'>r{c.revision}</span>).
+                    <span className='tabular-nums'>r{c.revision}</span>).
                   </CardDescription>
                 </div>
                 <RoleBadge role={activeMembership?.role ?? 'reviewer'} />
@@ -526,7 +516,7 @@ function CaseDetailBody({ caseId }: { caseId: string }) {
             </CardHeader>
             <CardContent className='space-y-4'>
               {c.proposal_reason && (
-                <div className='rounded-md border bg-muted/40 p-3 text-sm'>
+                <div className='rounded-xl bg-muted p-4 text-sm'>
                   <div className='mb-1 text-xs font-medium text-muted-foreground'>
                     Analyst proposal rationale
                   </div>
@@ -535,7 +525,7 @@ function CaseDetailBody({ caseId }: { caseId: string }) {
               )}
 
               {perms.isProposer && (
-                <Alert className='border-status-warning/60 bg-status-warning/5'>
+                <Alert className='bg-warn-soft'>
                   <AlertTriangle className='size-4 text-status-warning' />
                   <AlertTitle>Four-eyes rule enforced</AlertTitle>
                   <AlertDescription>
@@ -599,7 +589,7 @@ function CaseDetailBody({ caseId }: { caseId: string }) {
               <CardTitle className='text-base'>Propose decision</CardTitle>
               <CardDescription>
                 Submit a recommendation for four-eyes review (sends revision{' '}
-                <span className='font-mono'>r{c.revision}</span>).
+                <span className='tabular-nums'>r{c.revision}</span>).
               </CardDescription>
             </CardHeader>
             <CardContent>
@@ -666,7 +656,7 @@ function CaseDetailBody({ caseId }: { caseId: string }) {
               <CardTitle className='text-base'>Assign case</CardTitle>
               <CardDescription>
                 Assign to a member UUID of this tenant (sends revision{' '}
-                <span className='font-mono'>r{c.revision}</span>).
+                <span className='tabular-nums'>r{c.revision}</span>).
               </CardDescription>
             </CardHeader>
             <CardContent className='space-y-3'>
@@ -681,7 +671,7 @@ function CaseDetailBody({ caseId }: { caseId: string }) {
                     value={assigneeInput}
                     onChange={(e) => setAssigneeInput(e.target.value)}
                     placeholder='00000000-0000-0000-0000-000000000000'
-                    className='font-mono text-xs'
+                    className='tabular-nums text-xs'
                     list='monitoring-known-actors'
                     disabled={busyAction !== null}
                   />
@@ -725,7 +715,7 @@ function CaseDetailBody({ caseId }: { caseId: string }) {
               <CardTitle className='text-base'>Add investigation note</CardTitle>
               <CardDescription>
                 Appends an immutable note to the audit trail and increments the
-                case revision (sends <span className='font-mono'>r{c.revision}</span>).
+                case revision (sends <span className='tabular-nums'>r{c.revision}</span>).
               </CardDescription>
             </CardHeader>
             <CardContent>
@@ -782,7 +772,7 @@ function MetaCell({
   hint?: string
 }) {
   return (
-    <div className='rounded-md border bg-muted/20 p-3'>
+    <div className='rounded-xl bg-muted p-4'>
       <div className='text-xs font-medium text-muted-foreground'>{label}</div>
       <div className='mt-1'>{value}</div>
       {hint && (
@@ -810,7 +800,7 @@ function CaseAlertsCard({ detail }: { detail: CaseDetailResponse }) {
           <p className='text-sm text-muted-foreground'>No alerts linked.</p>
         ) : (
           <div className='overflow-x-auto'>
-            <Table>
+            <Table stack>
               <TableHeader>
                 <TableRow>
                   <TableHead>Source</TableHead>
@@ -833,10 +823,10 @@ function CaseAlertsCard({ detail }: { detail: CaseDetailResponse }) {
                       <TableCell>
                         <SeverityBadge severity={a.severity} />
                       </TableCell>
-                      <TableCell className='font-mono text-xs'>
+                      <TableCell className='tabular-nums text-xs'>
                         {a.account ?? '–'}
                       </TableCell>
-                      <TableCell className='text-right font-mono text-xs tabular-nums'>
+                      <TableCell className='text-right text-xs tabular-nums'>
                         {formatScore(a.score)}
                       </TableCell>
                       <TableCell className='text-xs whitespace-nowrap text-muted-foreground tabular-nums'>
@@ -845,7 +835,7 @@ function CaseAlertsCard({ detail }: { detail: CaseDetailResponse }) {
                       <TableCell>
                         <AlertReasons alert={a} />
                       </TableCell>
-                      <TableCell className='text-right font-mono text-xs tabular-nums'>
+                      <TableCell className='text-right text-xs tabular-nums'>
                         {a.tx_external_ids?.length ?? 0}
                       </TableCell>
                       <TableCell>
@@ -881,7 +871,7 @@ function CaseTransactionsCard({ detail }: { detail: CaseDetailResponse }) {
           </p>
         ) : (
           <div className='overflow-x-auto'>
-            <Table>
+            <Table stack>
               <TableHeader>
                 <TableRow>
                   <TableHead>External ID</TableHead>
@@ -897,22 +887,22 @@ function CaseTransactionsCard({ detail }: { detail: CaseDetailResponse }) {
               <TableBody>
                 {detail.transactions.map((tx) => (
                   <TableRow key={tx.external_id}>
-                    <TableCell className='font-mono text-xs font-medium'>
+                    <TableCell className='tabular-nums text-xs font-medium'>
                       {tx.external_id}
                     </TableCell>
                     <TableCell className='text-xs whitespace-nowrap text-muted-foreground tabular-nums'>
                       {formatUtcTimestamp(tx.ts)}
                     </TableCell>
-                    <TableCell className='font-mono text-xs'>
+                    <TableCell className='tabular-nums text-xs'>
                       {tx.from_account}
                     </TableCell>
-                    <TableCell className='font-mono text-xs'>
+                    <TableCell className='tabular-nums text-xs'>
                       {tx.to_account}
                     </TableCell>
-                    <TableCell className='text-right font-mono text-xs whitespace-nowrap tabular-nums'>
+                    <TableCell className='text-right text-xs whitespace-nowrap tabular-nums'>
                       {formatDecimalAmount(tx.amount, tx.currency)}
                     </TableCell>
-                    <TableCell className='text-right font-mono text-xs whitespace-nowrap text-muted-foreground tabular-nums'>
+                    <TableCell className='text-right text-xs whitespace-nowrap text-muted-foreground tabular-nums'>
                       {tx.amount_received !== null &&
                       tx.amount_received !== undefined
                         ? formatDecimalAmount(
@@ -979,7 +969,7 @@ function CaseTimelineCard({
                       </Badge>
                       <RoleBadge role={ev.actor_role} />
                       <span
-                        className='font-mono text-xs text-muted-foreground'
+                        className='tabular-nums text-xs text-muted-foreground'
                         title={ev.actor_id}
                       >
                         {shortUuid(ev.actor_id, userId)}
@@ -1019,7 +1009,7 @@ function EventPayloadSummary({
     return (
       <p className='text-xs text-muted-foreground'>
         Assigned to{' '}
-        <span className='font-mono text-foreground' title={p.assignee}>
+        <span className='tabular-nums text-foreground' title={p.assignee}>
           {shortUuid(p.assignee, userId)}
         </span>
       </p>

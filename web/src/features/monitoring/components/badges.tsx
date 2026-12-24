@@ -22,11 +22,11 @@ export function SourceBadge({ source }: { source: AlertSource }) {
     <Badge
       variant='outline'
       className={cn(
-        'font-mono text-[11px]',
+        'tabular-nums text-[11px]',
         source === 'sanctions' &&
-          'border-status-critical/50 text-status-critical',
-        source === 'typology' && 'border-viz-method/50 text-viz-method',
-        source === 'tx_model' && 'border-viz-baseline/50 text-viz-baseline'
+          'bg-risk-soft text-risk',
+        source === 'typology' && 'bg-soft text-link',
+        source === 'tx_model' && 'bg-violet-soft text-violet-ink'
       )}
     >
       {SOURCE_LABELS[source] ?? source}
@@ -59,8 +59,8 @@ export function AlertStatusBadge({ status }: { status: MonitoringAlertStatus }) 
       variant='outline'
       className={cn(
         'text-[11px]',
-        status === 'open' && 'border-status-warning/60 text-status-warning',
-        status === 'in_case' && 'border-viz-method/60 text-viz-method',
+        status === 'open' && 'bg-warn-soft text-warn',
+        status === 'in_case' && 'bg-soft text-link',
         status === 'closed' && 'text-muted-foreground'
       )}
     >
@@ -81,9 +81,9 @@ export function CaseStatusBadge({ status }: { status: CaseStatus }) {
       variant='outline'
       className={cn(
         'text-[11px]',
-        status === 'open' && 'border-status-warning/60 text-status-warning',
-        status === 'under_review' && 'border-viz-method/60 text-viz-method',
-        status === 'closed' && 'border-status-good/60 text-status-good'
+        status === 'open' && 'bg-warn-soft text-warn',
+        status === 'under_review' && 'bg-soft text-link',
+        status === 'closed' && 'bg-mint text-mint-ink'
       )}
     >
       {label}
@@ -103,8 +103,8 @@ export function DecisionBadge({
       className={cn(
         'text-[11px]',
         decision === 'str_filed'
-          ? 'border-status-critical/60 text-status-critical'
-          : 'border-status-good/60 text-status-good'
+          ? 'bg-risk-soft text-risk'
+          : 'bg-mint text-mint-ink'
       )}
     >
       {decision === 'str_filed' ? 'STR filed' : 'No action'}

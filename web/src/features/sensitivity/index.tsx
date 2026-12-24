@@ -22,6 +22,7 @@ import {
 } from '@/components/ui/table'
 import { ChartTooltip, axisProps, gridProps } from '@/components/chart-kit'
 import { ErrorBox, Legend, Loading, Page, SnapshotNote, Stat, WindowSlider, useDebounced } from '@/components/shared'
+import { Results } from './results'
 
 export function Sensitivity() {
   const { windowHours, setWindowHours } = useAppStore()
@@ -33,12 +34,12 @@ export function Sensitivity() {
   return (
     <Page
       title='Window sensitivity'
-      description='How far apart may two steps of a round trip be? A short window gives few, very precise alerts; a long one catches more laundering but buries it in noise. Drag the slider — every number is recomputed live by the API.'
+      description='How far apart may two steps of a round trip be? A short window gives few, very precise alerts; a long one catches more laundering but buries it in noise. Move the slider and the API recomputes the figures.'
       actions={<WindowSlider value={windowHours} onChange={setWindowHours} />}
     >
       <SnapshotNote show={s.usingSnapshot} />
       {m && (
-        <div className='grid gap-4 sm:grid-cols-2 lg:grid-cols-4'>
+        <div className='grid grid-cols-2 gap-3 sm:gap-5.5 lg:grid-cols-4'>
           <Stat label={`Alerts at ≤ ${m.window_hours} h`} value={fmtInt(m.flagged)} hint={`transactions inside ${fmtInt(m.cycles2 + m.cycles3)} cycles`} />
           <Stat label='Precision' value={fmtPct(m.precision)} hint={`baseline with same budget: ${fmtPct(m.baseline_precision)} (${fmtX(m.vs_baseline)})`} />
           <Stat label='Recall' value={fmtPct(m.recall)} hint={`${fmtInt(m.true_pos)} laundering transactions caught`} />
@@ -48,6 +49,7 @@ export function Sensitivity() {
       {!s.data && s.isLoading && <Loading />}
       {!s.data && s.isError && <ErrorBox error={s.error} />}
       {s.data && <Charts rows={s.data} w={windowHours} />}
+      {live.data && <Results d={live.data} />}
     </Page>
   )
 }
@@ -65,7 +67,7 @@ function Charts({ rows, w }: { rows: WindowMetrics[]; w: number }) {
   const last = data[data.length - 1]
   return (
     <>
-      <div className='grid gap-4 lg:grid-cols-2'>
+      <div className='grid gap-3 sm:gap-5.5 lg:grid-cols-2'>
         <Card>
           <CardHeader>
             <CardTitle>Precision: cycle rule vs baseline</CardTitle>
