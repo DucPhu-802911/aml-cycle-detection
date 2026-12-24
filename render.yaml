@@ -10,6 +10,9 @@ services:
     startCommand: uvicorn api.main:app --host 0.0.0.0 --port $PORT
     healthCheckPath: /api/health
     autoDeploy: true
+    # Changes the API does not use do not restart it. Keep in step with .github/workflows/deploy_awake.yml.
+    buildFilter:
+      ignoredPaths: ["web/**", "docs/**", "agent-log/**", ".github/**", "tests/**", "dbt/**", "ops/**", "*.md"]
     envVars:
       - key: PYTHON_VERSION
         value: 3.12.10
