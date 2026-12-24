@@ -42,6 +42,7 @@ const auth = vi.hoisted(() => ({
   listener: null as AuthListener | null,
   signOutResult: { error: null } as { error: unknown },
   signOut: vi.fn(),
+  signInWithPassword: vi.fn(),
 }))
 
 vi.mock('@/lib/supabase', () => {
@@ -55,7 +56,7 @@ vi.mock('@/lib/supabase', () => {
         return { data: { subscription: { unsubscribe: () => undefined } } }
       },
       signOut: auth.signOut,
-      signInWithPassword: vi.fn(),
+      signInWithPassword: auth.signInWithPassword,
     },
   }
   return {
@@ -431,6 +432,32 @@ describe('tenant switching on a case page', () => {
   })
 })
 
+/* ---------------- Demo accounts ---------------- */
+
+describe('demo sign-in', () => {
+  afterEach(() => vi.unstubAllEnvs())
+
+  it('signs in as the chosen demo user', async () => {
+    vi.stubEnv('VITE_AML_DEMO_PASSWORD', 'demo-pass')
+    auth.signInWithPassword.mockResolvedValue({ error: null })
+    const { user } = renderMonitoring(`/monitoring/cases/${CASE_ID}`)
+    await user.click(
+      await screen.findByRole('button', { name: 'Demo reviewer' })
+    )
+    expect(auth.signInWithPassword).toHaveBeenCalledWith({
+      email: 'demo.reviewer@aml-cycle.example',
+      password: 'demo-pass',
+    })
+  })
+
+  it('offers no demo when the build has no demo password', async () => {
+    vi.stubEnv('VITE_AML_DEMO_PASSWORD', '')
+    renderMonitoring(`/monitoring/cases/${CASE_ID}`)
+    expect(await screen.findByText('Sign in to Monitoring')).toBeTruthy()
+    expect(screen.queryByRole('button', { name: /^Demo/ })).toBeNull()
+  })
+})
+
 /* ---------------- (d) Sign-out and session end ---------------- */
 
 describe('sign-out', () => {
@@ -451,7 +478,8 @@ describe('sign-out', () => {
     await user.click(screen.getByRole('button', { name: /Sign out/ }))
 
     expect(await screen.findByText('Sign in to Monitoring')).toBeTruthy()
-    expect(auth.signOut).toHaveBeenCalledTimes(1)
+    // Only this browser: the demo accounts are shared.
+    expect(auth.signOut).toHaveBeenCalledExactlyOnceWith({ scope: 'local' })
     expect(cachedMonitoringData(queryClient)).toEqual([])
     expect(window.localStorage.getItem(TENANT_STORAGE_KEY)).toBeNull()
     expect(window.localStorage.getItem(USER_STORAGE_KEY)).toBeNull()

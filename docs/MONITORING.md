@@ -70,7 +70,7 @@ failure does not skip detection but fails the workflow at the end.
 
 | Part | Code | Notes |
 |---|---|---|
-| Schema and RPCs | `supabase/migrations/20261221_aml_core.sql` … `20270101_aml_job_health.sql` | Twelve migrations; `supabase/schema.sql` is their concatenation (checked by a parity test). |
+| Schema and RPCs | `supabase/migrations/20261221_aml_core.sql` … `20270102_aml_demo_tenant.sql` | Thirteen migrations; `supabase/schema.sql` is their concatenation (checked by a parity test). |
 | Ingest API | `api/aml_service/ingest.py`, `routes.py` | API-key auth (prefix + SHA-256, never the key itself), JSON and CSV. |
 | Screening | `api/aml_service/screening.py`, `aml_sanctions/` | Committed snapshot (20,643 entries on 2026-12-21; the current count is in `data/sanctions/manifest.json`), threshold 0.93 from `config/sanctions.yml`. |
 | Background screening | `api/aml_service/screening_worker.py`, `scripts/run_screening.py` | Large batches queued by the ingest; run hourly before detection. |
@@ -89,7 +89,7 @@ failure does not skip detection but fails the workflow at the end.
 - **Four-eyes:** a case closes only through `aml_case_review` by a reviewer or admin who is not the proposer.
   The database enforces it; the web UI only mirrors the rule and fails closed.
 - **Audit:** `case_events`, `aml_alert_events` and `aml_detection_runs` are append-only (UPDATE, DELETE and
-  TRUNCATE raise); `batch_screenings` records which list versions screened each batch. Assign, notes,
+  TRUNCATE raise; the one exception is the nightly reset of a demo tenant's own `case_events`); `batch_screenings` records which list versions screened each batch. Assign, notes,
   propose and review on an existing case carry `expected_revision`; a stale one is a 409.
 - **Errors:** database errors are tagged (`[AML_VALIDATION]` 422, `[AML_CONFLICT]` 409, `[AML_FORBIDDEN]` 403,
   `[AML_NOT_FOUND]` 404); anything untagged is a 503 without internals.
@@ -170,6 +170,10 @@ development). Server-to-server calls send no `Origin` and are not affected.
   deploy (applied).
 - **Sanctions refresh:** `.github/workflows/sanctions_refresh.yml` rebuilds the snapshot daily and refuses
   a list whose size drifts more than 20%.
+- **Demo.** The tenant "Demo bank" (`tenants.is_demo`) has two public accounts, an analyst and a reviewer, behind the
+  buttons on the sign-in card (`VITE_AML_DEMO_PASSWORD`). Its transactions are a replay of HI-Small rows. Every night at
+  00:17 ICT `aml_reset_demo()` deletes its cases and leaves three example cases; it takes at most 500 case actions in 24
+  hours. The case log of every other tenant stays append-only. Setup: [`ops/aml_demo.sql`](../ops/aml_demo.sql).
 - **Tests:** `pytest` runs everything; the PostgreSQL tests (`tests/db`, `tests/test_detection_e2e.py`) need
   `AML_TEST_DATABASE_URL` pointing at a disposable PostgreSQL 16 and run in CI job `test-db-postgres`.
 

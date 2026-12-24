@@ -12,14 +12,7 @@ import {
   createMonitoringClient,
   shouldRetryMonitoringQuery,
 } from '@/lib/monitoring-api'
-import {
-  getSupabaseClient,
-  isMonitoringAuthConfigured,
-} from '@/lib/supabase'
-import {
-  MonitoringContext,
-  type MonitoringContextValue,
-} from './use-monitoring'
+import { getSupabaseClient, isMonitoringAuthConfigured } from '@/lib/supabase'
 import {
   type KeyValueStorage,
   TENANT_STORAGE_KEY,
@@ -30,6 +23,10 @@ import {
   signOutAndClear,
   switchTenant,
 } from './session-cache'
+import {
+  MonitoringContext,
+  type MonitoringContextValue,
+} from './use-monitoring'
 
 function localStore(): KeyValueStorage | null {
   try {
@@ -80,7 +77,9 @@ export function MonitoringProvider({ children }: { children: ReactNode }) {
       .catch(() => apply(null)) // never leave the page loading forever
     const {
       data: { subscription },
-    } = supabase.auth.onAuthStateChange((_event, nextSession) => apply(nextSession ?? null))
+    } = supabase.auth.onAuthStateChange((_event, nextSession) =>
+      apply(nextSession ?? null)
+    )
     return () => {
       active = false
       subscription.unsubscribe()
@@ -158,7 +157,9 @@ export function MonitoringProvider({ children }: { children: ReactNode }) {
   const signOut = useCallback(async () => {
     // Local cleanup always runs; a failed server sign-out is reported as a warning, never thrown.
     const { remoteError } = await signOutAndClear(
-      supabase ? rejectOnAuthError(() => supabase.auth.signOut()) : null,
+      supabase
+        ? rejectOnAuthError(() => supabase.auth.signOut({ scope: 'local' }))
+        : null,
       queryClient,
       localStore()
     )

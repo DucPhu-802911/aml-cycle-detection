@@ -9,7 +9,7 @@ figures are on the 2026-12-21 OFAC SDN + UN snapshot; latency figures are single
 | `README.md` "Key Results", `docs/EVALUATION.md`, `web/public/snapshot/typologies.json` (`COMBINED`: `alerts` 2,026, `flagged_tx` 5,516, `true_pos` 645, `precision` 0.116933, `recall` 0.14229, `vs_baseline` 23.04) | Detector counts, precision / recall / lift per typology, point-in-time risk score |
 | `docs/MODEL_CARD.md`, `data/processed/model_eval.json` | LightGBM transaction model, chronological split, serving artifact |
 | `docs/SANCTIONS.md`, `data/sanctions/eval_report.json`, `data/sanctions/bench_screening.json` | Sanctions snapshot size, dev/test matching metrics, latency before and after pruning |
-| `docs/MONITORING.md`, `supabase/migrations/` | Monitoring service design, security model, the twelve migrations |
+| `docs/MONITORING.md`, `supabase/migrations/` | Monitoring service design, security model, the thirteen migrations |
 | `pytest --collect-only -q` and `npx vitest run` after the audit fixes (2026-12-23) | Test counts (see section 4) |
 
 > **Honesty guardrails for interviews**

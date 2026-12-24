@@ -63,7 +63,10 @@ export function MonitoringShell({
 
   async function handleTenantChange(nextTenantId: string) {
     // Leave a case page first: the old case id must never be requested under the new tenant.
-    if (pathname.startsWith('/monitoring/cases/') && pathname !== '/monitoring/cases/') {
+    if (
+      pathname.startsWith('/monitoring/cases/') &&
+      pathname !== '/monitoring/cases/'
+    ) {
       await navigate({ to: '/monitoring/cases' })
     }
     setSelectedTenantId(nextTenantId)
@@ -229,8 +232,14 @@ function NotConfiguredState() {
   )
 }
 
+const DEMO_USERS = [
+  { role: 'analyst', email: 'demo.analyst@aml-cycle.example' },
+  { role: 'reviewer', email: 'demo.reviewer@aml-cycle.example' },
+]
+
 function SignInCard() {
   const { signIn } = useMonitoring()
+  const demoPassword = (import.meta.env.VITE_AML_DEMO_PASSWORD ?? '').trim()
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [submitting, setSubmitting] = useState(false)
@@ -238,14 +247,18 @@ function SignInCard() {
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault()
-    setError(null)
     if (!email.trim() || !password) {
       setError('Enter both email and password.')
       return
     }
+    await submit(email, password)
+  }
+
+  async function submit(asEmail: string, withPassword: string) {
+    setError(null)
     setSubmitting(true)
     try {
-      const res = await signIn(email, password)
+      const res = await signIn(asEmail, withPassword)
       if (res.error) {
         setError(res.error)
       }
@@ -304,6 +317,28 @@ function SignInCard() {
             Sign in
           </Button>
         </form>
+        {demoPassword && (
+          <div className='mt-5 space-y-3 border-t pt-4'>
+            <p className='text-sm text-muted-foreground'>
+              No account? Try the demo bank. The analyst opens cases and
+              proposes a decision, the reviewer approves or returns it. The data
+              is synthetic and resets every night.
+            </p>
+            <div className='grid gap-2 sm:grid-cols-2'>
+              {DEMO_USERS.map((user) => (
+                <Button
+                  key={user.role}
+                  type='button'
+                  variant='outline'
+                  disabled={submitting}
+                  onClick={() => void submit(user.email, demoPassword)}
+                >
+                  Demo {user.role}
+                </Button>
+              ))}
+            </div>
+          </div>
+        )}
       </CardContent>
     </Card>
   )

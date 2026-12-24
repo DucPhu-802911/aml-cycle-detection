@@ -59,7 +59,7 @@ ENTRY_POINTS = (
     "aml_late_transaction_days(uuid, timestamptz, timestamptz, timestamptz, integer)",
 )
 HELPERS = (
-    "aml_reject_mutation()",
+    "aml_reject_mutation()", "aml_guard_case_events()", "aml_reset_demo()",
     "aml_member_role(uuid, uuid)",
     "aml_require_role(uuid, uuid, text[])",
     "aml_append_case_event(uuid, uuid, uuid, text, text, jsonb)",
