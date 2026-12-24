@@ -173,7 +173,7 @@ export function MonitoringShell({
           ) : memberships.length === 0 ? (
             <Card>
               <CardHeader>
-                <CardTitle className='text-base'>
+                <CardTitle>
                   No tenant memberships
                 </CardTitle>
                 <CardDescription>
@@ -198,7 +198,7 @@ function NotConfiguredState() {
       <CardHeader>
         <div className='flex items-center gap-2'>
           <ShieldOff className='size-5 text-status-warning' />
-          <CardTitle className='text-base'>
+          <CardTitle>
             Monitoring sign-in is not configured
           </CardTitle>
         </div>
@@ -271,7 +271,7 @@ function SignInCard() {
       <CardHeader>
         <div className='flex items-center gap-2'>
           <KeyRound className='size-4 text-muted-foreground' />
-          <CardTitle className='text-base'>Sign in to Monitoring</CardTitle>
+          <CardTitle>Sign in to Monitoring</CardTitle>
         </div>
         <CardDescription>
           Sign in with your AML monitoring email and password to view tenant

@@ -167,20 +167,31 @@ export function ErrorBox({
 
 /* ---------------- Badges ---------------- */
 
-/** Red is for high risk only. The band is written out for screen readers and on hover. */
-export function RiskBadge({ score, long }: { score: number | null | undefined; long?: boolean }) {
-  if (score === null || score === undefined) return <span>–</span>
-  const band = score >= 75 ? 'High' : score >= 45 ? 'Medium' : 'Low'
+export type Band = 'High' | 'Medium' | 'Low'
+
+/** Red is for high risk only. */
+export function BandPill({ band, children }: { band: Band; children: ReactNode }) {
   const color = { High: 'bg-risk-soft text-risk', Medium: 'bg-warn-soft text-warn', Low: 'bg-mint text-mint-ink' }[band]
   return (
     <span
       title={`${band} risk`}
-      className={cn('inline-flex h-7 items-center gap-1.5 rounded-lg px-2.5 text-[13px] font-bold whitespace-nowrap tabular-nums', color)}
+      className={cn('inline-flex h-7 w-fit items-center gap-1.5 rounded-lg px-2.5 text-[13px] font-bold whitespace-nowrap tabular-nums', color)}
     >
       <span className='size-1.75 rounded-full bg-current' />
+      {children}
+    </span>
+  )
+}
+
+/** The band is written out for screen readers and on hover. */
+export function RiskBadge({ score, long }: { score: number | null | undefined; long?: boolean }) {
+  if (score === null || score === undefined) return <span>–</span>
+  const band = score >= 75 ? 'High' : score >= 45 ? 'Medium' : 'Low'
+  return (
+    <BandPill band={band}>
       {long ? `${band} risk · ${score} / 100` : score}
       {!long && <span className='sr-only'> {band}</span>}
-    </span>
+    </BandPill>
   )
 }
 

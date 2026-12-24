@@ -303,7 +303,7 @@ function AlertsBody() {
 
       <Card>
         <CardHeader className='flex flex-row items-center justify-between space-y-0 pb-3'>
-          <CardTitle className='text-base'>
+          <CardTitle>
             Alerts{' '}
             <span className='font-normal text-muted-foreground tabular-nums'>
               ({alerts.length} loaded
@@ -340,6 +340,7 @@ function AlertsBody() {
                           disabled={openAlerts.length === 0}
                           onCheckedChange={(v) => toggleAllOpen(v === true)}
                         />
+                        <span aria-hidden className='ms-2 sm:hidden'>Select all open</span>
                       </TableHead>
                       <TableHead>Source</TableHead>
                       <TableHead>Severity</TableHead>

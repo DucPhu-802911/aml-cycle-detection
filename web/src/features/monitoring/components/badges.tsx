@@ -9,6 +9,7 @@ import {
 } from '@/lib/monitoring-api'
 import { cn } from '@/lib/utils'
 import { Badge } from '@/components/ui/badge'
+import { BandPill } from '@/components/shared'
 import { formatReason, sanctionsMatch } from '../format'
 
 const SOURCE_LABELS: Record<AlertSource, string> = {
@@ -34,21 +35,10 @@ export function SourceBadge({ source }: { source: AlertSource }) {
   )
 }
 
+const SEVERITY = { high: 'High', medium: 'Medium', low: 'Low' } as const
+
 export function SeverityBadge({ severity }: { severity: AlertSeverity }) {
-  const dotColor =
-    severity === 'high'
-      ? 'bg-status-critical'
-      : severity === 'medium'
-        ? 'bg-status-warning'
-        : 'bg-status-good'
-  const label =
-    severity === 'high' ? 'High' : severity === 'medium' ? 'Medium' : 'Low'
-  return (
-    <span className='inline-flex items-center gap-1.5 text-xs font-medium capitalize'>
-      <span className={cn('size-2 rounded-full', dotColor)} />
-      {label}
-    </span>
-  )
+  return <BandPill band={SEVERITY[severity]}>{SEVERITY[severity]}</BandPill>
 }
 
 export function AlertStatusBadge({ status }: { status: MonitoringAlertStatus }) {

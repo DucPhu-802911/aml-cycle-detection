@@ -12,10 +12,9 @@ import {
   scoreCsvUpload,
   type ScoreApiError,
   type ScoreResponse,
-  type ScoreResultRow,
 } from '@/lib/api'
 import { buildSafeCsv, triggerCsvDownload } from '@/lib/csv-safe'
-import { Page, Stat } from '@/components/shared'
+import { type Band, BandPill, Page, Stat } from '@/components/shared'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import {
@@ -34,7 +33,6 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table'
-import { cn } from '@/lib/utils'
 
 const MAX_BYTES = 5 * 1024 * 1024
 const PAGE_SIZE = 50
@@ -67,19 +65,11 @@ const TEMPLATE_CSV = [
   '2022-09-09 15:20,060,80006001,199,80019001,13300.00,US Dollar,13300.00,US Dollar,ACH,TX-1005,false',
 ].join('\r\n') + '\r\n'
 
-function BandBadge({ band, score }: { band: ScoreResultRow['risk_band']; score: number }) {
-  const dot =
-    band === 'High'
-      ? 'bg-status-critical'
-      : band === 'Medium'
-        ? 'bg-status-warning'
-        : 'bg-status-good'
+function BandBadge({ band, score }: { band: Band; score: number }) {
   return (
-    <span className='inline-flex items-center gap-1.5 text-sm tabular-nums'>
-      <span className={cn('size-2 rounded-full', dot)} />
-      <span className='font-semibold'>{score.toFixed(1)}</span>
-      <span className='text-xs text-muted-foreground'>{band}</span>
-    </span>
+    <BandPill band={band}>
+      {score.toFixed(1)} <span className='font-medium'>{band}</span>
+    </BandPill>
   )
 }
 
@@ -245,7 +235,7 @@ export function ScoreData() {
       {/* Upload form card */}
       <Card>
         <CardHeader>
-          <CardTitle className='text-base'>Upload transaction CSV</CardTitle>
+          <CardTitle>Upload transaction CSV</CardTitle>
           <CardDescription>
             Required columns: <code>timestamp</code>, <code>from_bank</code>, <code>from_account</code>,{' '}
             <code>to_bank</code>, <code>to_account</code>, <code>amount_paid</code>, <code>payment_currency</code>,{' '}
@@ -330,7 +320,7 @@ export function ScoreData() {
       {error && (
         <Card>
           <CardHeader className='pb-2'>
-            <CardTitle className='flex items-center gap-2 text-base text-status-critical'>
+            <CardTitle className='flex items-center gap-2 text-status-critical'>
               <AlertTriangle className='size-4' />
               {error.status === 422
                 ? 'CSV validation failed'
@@ -407,7 +397,7 @@ export function ScoreData() {
           <Card>
             <CardHeader className='flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between'>
               <div>
-                <CardTitle className='text-base'>Ranked alerts & plain-language reasons</CardTitle>
+                <CardTitle>Ranked alerts & plain-language reasons</CardTitle>
                 <CardDescription>
                   Sorted highest risk first. Reasons reflect exact tree-path (Saabas) feature contributions.
                 </CardDescription>
@@ -439,7 +429,7 @@ export function ScoreData() {
             </CardHeader>
             <CardContent className='space-y-3'>
               <div className='overflow-x-auto'>
-                <Table>
+                <Table stack>
                   <TableHeader>
                     <TableRow>
                       <TableHead className='w-12'>#</TableHead>

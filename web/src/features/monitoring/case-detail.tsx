@@ -354,7 +354,7 @@ function CaseDetailBody({ caseId }: { caseId: string }) {
     <>
       {/* Case Header Card */}
       <Card>
-        <CardHeader className='flex flex-wrap items-start justify-between gap-3 pb-3'>
+        <CardHeader className='flex flex-wrap items-start justify-between gap-3'>
           <div className='space-y-1'>
             <div className='flex flex-wrap items-center gap-2'>
               <CardTitle className='text-xl'>{c.title}</CardTitle>
@@ -436,10 +436,10 @@ function CaseDetailBody({ caseId }: { caseId: string }) {
 
       {/* STR Draft Export Card */}
       <Card>
-        <CardHeader className='pb-3'>
+        <CardHeader>
           <div className='flex flex-wrap items-center justify-between gap-3'>
             <div className='space-y-0.5'>
-              <CardTitle className='text-base'>STR draft export</CardTitle>
+              <CardTitle>STR draft export</CardTitle>
               <CardDescription>
                 {c.status === 'closed'
                   ? 'Final decision recorded. Export the structured draft for compliance review.'
@@ -494,10 +494,10 @@ function CaseDetailBody({ caseId }: { caseId: string }) {
         {/* Reviewer Decision Panel (reviewer/admin on under_review) */}
         {perms.canSeeReview && (
           <Card className='lg:col-span-2'>
-            <CardHeader className='pb-3'>
+            <CardHeader>
               <div className='flex flex-wrap items-center justify-between gap-2'>
                 <div>
-                  <CardTitle className='text-base'>
+                  <CardTitle>
                     Four-eyes reviewer decision
                   </CardTitle>
                   <CardDescription>
@@ -585,8 +585,8 @@ function CaseDetailBody({ caseId }: { caseId: string }) {
         {/* Analyst Propose Decision Panel */}
         {perms.canPropose && (
           <Card>
-            <CardHeader className='pb-3'>
-              <CardTitle className='text-base'>Propose decision</CardTitle>
+            <CardHeader>
+              <CardTitle>Propose decision</CardTitle>
               <CardDescription>
                 Submit a recommendation for four-eyes review (sends revision{' '}
                 <span className='tabular-nums'>r{c.revision}</span>).
@@ -652,8 +652,8 @@ function CaseDetailBody({ caseId }: { caseId: string }) {
         {/* Assign Case Panel */}
         {perms.canAssign && (
           <Card>
-            <CardHeader className='pb-3'>
-              <CardTitle className='text-base'>Assign case</CardTitle>
+            <CardHeader>
+              <CardTitle>Assign case</CardTitle>
               <CardDescription>
                 Assign to a member UUID of this tenant (sends revision{' '}
                 <span className='tabular-nums'>r{c.revision}</span>).
@@ -711,8 +711,8 @@ function CaseDetailBody({ caseId }: { caseId: string }) {
         {/* Add Note Panel */}
         {perms.canNote && (
           <Card className={!perms.canPropose && !perms.canAssign ? 'lg:col-span-2' : ''}>
-            <CardHeader className='pb-3'>
-              <CardTitle className='text-base'>Add investigation note</CardTitle>
+            <CardHeader>
+              <CardTitle>Add investigation note</CardTitle>
               <CardDescription>
                 Appends an immutable note to the audit trail and increments the
                 case revision (sends <span className='tabular-nums'>r{c.revision}</span>).
@@ -790,8 +790,8 @@ function MetaCell({
 function CaseAlertsCard({ detail }: { detail: CaseDetailResponse }) {
   return (
     <Card>
-      <CardHeader className='pb-3'>
-        <CardTitle className='text-base'>
+      <CardHeader>
+        <CardTitle>
           Linked alerts ({detail.alerts.length})
         </CardTitle>
       </CardHeader>
@@ -856,8 +856,8 @@ function CaseAlertsCard({ detail }: { detail: CaseDetailResponse }) {
 function CaseTransactionsCard({ detail }: { detail: CaseDetailResponse }) {
   return (
     <Card>
-      <CardHeader className='pb-3'>
-        <CardTitle className='text-base'>
+      <CardHeader>
+        <CardTitle>
           Transactions ({detail.transactions.length})
         </CardTitle>
         <CardDescription>
@@ -946,8 +946,8 @@ function CaseTimelineCard({
 }) {
   return (
     <Card>
-      <CardHeader className='pb-3'>
-        <CardTitle className='text-base'>
+      <CardHeader>
+        <CardTitle>
           Audit timeline ({events.length})
         </CardTitle>
         <CardDescription>
