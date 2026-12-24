@@ -131,3 +131,7 @@ jobs:
           git add data/sanctions/entries.parquet data/sanctions/manifest.json
           git commit -m "chore(sanctions): refresh OFAC SDN and UN snapshot"
           git push
+
+      # A push made with the workflow token starts no other workflow, but Render does deploy it.
+      - name: Keep the API awake while Render deploys the snapshot
+        run: bash scripts/keep_api_awake.sh

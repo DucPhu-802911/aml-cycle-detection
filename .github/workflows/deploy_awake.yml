@@ -1,0 +1,23 @@
+name: Keep the API awake during a deploy
+
+# Same paths as buildFilter of aml-cycle-api in render.yaml: no visits when Render does not deploy the API.
+on:
+  push:
+    branches: [main]
+    paths-ignore: ["web/**", "docs/**", "agent-log/**", ".github/**", "tests/**", "dbt/**", "ops/**", "*.md"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-awake
+  cancel-in-progress: true
+
+jobs:
+  visit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+      - run: bash scripts/keep_api_awake.sh
