@@ -12,7 +12,9 @@ A production-style Medallion data pipeline (**PySpark → Parquet → dbt-duckdb
 
 ![Investigation desk: the highest risk cycle with its money flow, the alert queue and the detection figures](docs/screenshots/overview.png)
 
-## Key Results (all rules calibrated strictly on dev day `2022-09-05`, evaluated across 18 days)
+## Key Results
+
+### Rule detectors (calibrated strictly on dev day `2022-09-05`, evaluated across 18 days)
 
 | Metric | Result |
 |---|---|
@@ -23,6 +25,22 @@ A production-style Medallion data pipeline (**PySpark → Parquet → dbt-duckdb
 | **Combined multi-typology ensemble** | **2,026** alerts · precision **11.7%** (**23.0×** baseline) · recall **14.2%** (**2.8×** vs cycles alone) · **~$528.1M** USD laundering flow captured |
 | **Point-in-time risk score** (trailing 7-day closed cycles, `end_ts <= t`) | Hold-out top 200 cases: **91.0%** laundering (outperforming whole-period batch **87.5%** vs **19.1%** random) |
 | **dbt-duckdb Medallion tests** | **5** Silver/Gold models · **38** schema + singular PIT-integrity tests (`dbt build` on main in CI, dbt-tests job log of 2026-12-21: **PASS=43**, models + tests; job green again in [run 51082863339](https://github.com/DucPhu-802911/aml-cycle-detection/actions/runs/51082863339)) |
+
+### Transaction model (LightGBM, 70 past-only features)
+
+Trained on days 1–6, threshold frozen on days 7–8, then tested on days it had never seen
+([docs/MODEL_CARD.md](docs/MODEL_CARD.md)):
+
+| Test set | Laundering caught at 250 alerts/day | Recall at the frozen threshold | Precision at the frozen threshold | PR-AUC |
+|---|---:|---:|---:|---:|
+| **HI-Small, days 9–10** (862,792 transactions, 956 laundering) | **46.3%** (443 of 956, precision **88.6%**) | 46.3% | 85.2% | 0.549 |
+| **LI-Small, days 1–10**, another simulated bank with less laundering, no retraining (6,923,826 transactions) | **22.4%** | 18.2% | 63.5% | 0.228 |
+
+- The model does not carry over unchanged: on the second dataset it catches about half as much. A real bank would
+  have to recalibrate or retrain it on its own cases.
+- Do not read 14.2% → 46.3% as an improvement. The rules are scored on 18 days and the model on two; on those same
+  two days the cycle rule alone catches 3.9%.
+- All data is synthetic (IBM AML), with complete labels that a real bank never has.
 
 ## Transaction Monitoring Service (multi-tenant)
 
