@@ -70,6 +70,8 @@ class PostgrestRepo:
         self._base = url.rstrip("/") + "/rest/v1/rpc/"
         self._client = httpx.Client(
             timeout=timeout_s,
+            # Opening the connection only: a request that was sent is never repeated.
+            transport=httpx.HTTPTransport(retries=4),
             headers={
                 "apikey": service_key,
                 "Authorization": f"Bearer {service_key}",
